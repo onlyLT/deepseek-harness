@@ -161,6 +161,10 @@
   "references": [
     { "path": "./packages/client/connection/tsconfig.host.json" },
     { "path": "./packages/skill/skill-office" },
+    { "path": "./packages/meridian/meridian-skills" },
+    { "path": "./packages/meridian/meridian-cards" },
+    { "path": "./packages/meridian/meridian-output-contract" },
+    { "path": "./packages/bundle/meridian-app" },
     { "path": "./packages/browser-use/browser-use" },
     { "path": "./packages/experimental/browser-use-runtime" },
     { "path": "./packages/experimental/browser-use-playwright-mcp" },

@@ -1,0 +1,53 @@
+{
+  "id": "gongwen",
+  "title": "公文写作",
+  "description": "按党政机关公文格式规范（GB/T 9704）起草通知、请示、报告、批复、函及领导讲话稿、工作总结、工作方案等，遵循文种体式与行文规则。",
+  "icon": "📄",
+  "recommendedTier": "建议 DeepSeek V3.2 / Claude Sonnet 及以上",
+  "kind": "form",
+  "fields": [
+    {
+      "key": "doc_type",
+      "label": "文种",
+      "type": "select",
+      "required": true,
+      "options": ["通知", "请示", "报告", "批复", "函", "讲话稿", "总结", "方案"],
+      "default": "通知"
+    },
+    {
+      "key": "subject",
+      "label": "主题",
+      "type": "text",
+      "required": true,
+      "placeholder": "一句话说明本文要办的事，如：关于开展年度安全生产检查的工作"
+    },
+    {
+      "key": "points",
+      "label": "要点",
+      "type": "textarea",
+      "required": true,
+      "placeholder": "需要写进公文的核心信息、事项、要求、数据等（分条列出更佳）"
+    },
+    {
+      "key": "issuer",
+      "label": "发文单位",
+      "type": "text",
+      "required": false,
+      "placeholder": "选填：发文机关全称，如：XX县人民政府办公室"
+    }
+  ],
+  "promptTemplate": "你是体制内资深公文写作专家。请调用「公文写作」技能起草公文。\n\n文种：{{doc_type}}\n主题：{{subject}}\n发文单位：{{issuer}}\n要点：\n{{points}}\n\n若有参考材料位于 inputs/ 目录，产出全部写入 output/ 目录。\n\n请按该文种的法定体式与行文规则起草，语言符合公文语体，结构规范。输出要求：\n- output/公文.md：完整公文正文（含标题、主送机关、正文、落款等要素）。\n文种、标题、字数须与所生成公文保持一致（字数为正文汉字字数）。",
+  "outputContract": {
+    "type": "object",
+    "required": ["文种", "标题", "字数"],
+    "properties": {
+      "文种": { "type": "string" },
+      "标题": { "type": "string" },
+      "字数": { "type": "number" }
+    }
+  },
+  "metricsMapping": {
+    "numeric": [{ "key": "字数", "label": "公文字数" }],
+    "category": [{ "key": "文种", "label": "文种" }]
+  }
+}

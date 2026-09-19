@@ -1,0 +1,51 @@
+{
+  "id": "drone-review",
+  "title": "无人机服务评审",
+  "description": "审查政务无人机购买服务项目（巡查 / 测绘 / 应急 / 警务 / 专项），核验飞行工作量、机巢与设备配置、执照空域与数据安全，输出结构化审查意见与核减建议。",
+  "icon": "🛸",
+  "recommendedTier": "建议 DeepSeek V3.2 / Claude Sonnet 及以上",
+  "kind": "form",
+  "fields": [
+    {
+      "key": "materials",
+      "label": "申报材料",
+      "type": "files",
+      "required": true,
+      "placeholder": "服务方案 / 采购需求 / 报价清单 / 飞行量测算表 等"
+    },
+    {
+      "key": "project_name",
+      "label": "项目名称",
+      "type": "text",
+      "required": false,
+      "placeholder": "选填，留空则从材料中提取，如：XX县河道巡查无人机服务采购"
+    },
+    {
+      "key": "review_focus",
+      "label": "评审重点",
+      "type": "textarea",
+      "required": false,
+      "placeholder": "选填：需重点关注的科目、疑点或核减方向（如飞行小时单价、驻点人力）"
+    }
+  ],
+  "promptTemplate": "你是资深政务无人机购买服务评审专家。请调用「无人机服务评审」技能，对本次申报材料进行评审。\n\n待审项目：{{project_name}}\n评审重点：{{review_focus}}\n\n输入材料位于 inputs/ 目录（申报材料原件），产出全部写入 output/ 目录。\n\n请严格按技能中的审查框架，完成服务必要性、飞行工作量（架次/飞行小时/覆盖面积/驻点天数）合理性、机巢与设备/载荷配置、执照与空域资质、数据安全、单价与市场对标审查，逐项给出核减判断与依据。输出要求：\n- output/审查报告.md：完整审查意见，含问题清单、逐项核减明细表、核减合计与总体结论。\n项目名称、申报金额、核减金额、核减率、问题列表须与审查报告保持一致。",
+  "outputContract": {
+    "type": "object",
+    "required": ["项目名称", "申报金额", "核减金额", "核减率", "问题列表"],
+    "properties": {
+      "项目名称": { "type": "string" },
+      "申报金额": { "type": "number" },
+      "核减金额": { "type": "number" },
+      "核减率": { "type": "number" },
+      "问题列表": { "type": "array", "items": { "type": "string" } }
+    }
+  },
+  "metricsMapping": {
+    "numeric": [
+      { "key": "申报金额", "label": "申报金额(元)" },
+      { "key": "核减金额", "label": "核减金额(元)" },
+      { "key": "核减率", "label": "核减率(%)" }
+    ],
+    "category": [{ "key": "问题列表", "label": "问题类型" }]
+  }
+}

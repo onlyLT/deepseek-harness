@@ -1,0 +1,32 @@
+{
+  "id": "fund-measure",
+  "title": "专项资金管理办法起草",
+  "description": "按县级财政专项资金管理办法总纲，起草某一领域的专项资金管理办法草案，结合参考政策文件对标，输出可编辑的 Markdown 草案。",
+  "icon": "📑",
+  "recommendedTier": "建议 DeepSeek V3.2 / Claude Sonnet 及以上",
+  "kind": "form",
+  "fields": [
+    {
+      "key": "domain",
+      "label": "领域",
+      "type": "text",
+      "required": true,
+      "placeholder": "如：工业发展、农业产业、文化旅游、科技创新"
+    },
+    {
+      "key": "department",
+      "label": "主管部门",
+      "type": "text",
+      "required": true,
+      "placeholder": "如：县经济和信息化局"
+    },
+    {
+      "key": "references",
+      "label": "参考文件",
+      "type": "files",
+      "required": false,
+      "placeholder": "选填：上位政策、同类办法、既有扶持政策等"
+    }
+  ],
+  "promptTemplate": "你是县级财政专项资金制度起草专家。请调用「专项资金管理办法起草」技能，起草一份专项资金管理办法草案。\n\n领域：{{domain}}\n主管部门：{{department}}\n\n参考文件（若有）位于 inputs/ 目录，产出全部写入 output/ 目录。\n\n请依据技能中的总纲框架与分则起草要点，结合参考文件对标，生成结构完整的办法草案。缺少数据处用【填】占位并在文末列出待补清单。输出要求：\n- output/专项资金管理办法（草案）.md：完整办法草案（含总则、支持范围与标准、申报与审核、资金拨付、监督管理、附则等章节）。"
+}

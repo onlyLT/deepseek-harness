@@ -1725,6 +1725,44 @@ export interface ReconnectConfig {
 
 Source: [`packages/mcp/mcp-client/src/index.ts:104`](../packages/mcp/mcp-client/src/index.ts)
 
+<a id="deepseek-aidsh-meridian-cards"></a>
+
+## `@deepseek-ai/dsh-meridian-cards`
+
+Requires: `agents` · `agentDefaultModel` · `storageDomain` · `workspaceRegistry`
+
+```ts config-catalog
+/** Deployment paths for cards and runs. */
+export interface Config {
+  /** Extra absolute card roots scanned after the built-in and user roots. */
+  cardRoots?: string[]
+  /** Absolute directory of user-authored cards; defaults to `<DSH_HOME>/meridian/cards`. */
+  userCardsRoot?: string
+  /** Absolute directory that receives one subdirectory per run; defaults to `<DSH_HOME>/meridian/runs`. */
+  runsRoot?: string
+  /** Whether the cards bundled with `dsh-meridian-skills` are scanned first; defaults to `true`. */
+  includeBuiltinCards?: boolean
+}
+```
+
+Source: [`packages/meridian/meridian-cards/src/index.ts:61`](../packages/meridian/meridian-cards/src/index.ts)
+
+<a id="deepseek-aidsh-meridian-skills"></a>
+
+## `@deepseek-ai/dsh-meridian-skills`
+
+Requires: `skills`
+
+```ts config-catalog
+/** Skill resource location. */
+export interface Config {
+  /** Absolute assets directory containing one folder per skill; defaults to packaged assets. */
+  assetRoot?: string
+}
+```
+
+Source: [`packages/meridian/meridian-skills/src/index.ts:36`](../packages/meridian/meridian-skills/src/index.ts)
+
 <a id="deepseek-aidsh-message-feedback"></a>
 
 ## `@deepseek-ai/dsh-message-feedback`
@@ -3844,6 +3882,8 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-llm` ([`packages/llm/llm/src/index.ts`](../packages/llm/llm/src/index.ts))
 - `@deepseek-ai/dsh-lsp` ([`packages/lsp/lsp/src/index.ts`](../packages/lsp/lsp/src/index.ts))
 - `@deepseek-ai/dsh-mcp-resources` — requires `tools` ([`packages/mcp/mcp-resources/src/index.ts`](../packages/mcp/mcp-resources/src/index.ts))
+- `@deepseek-ai/dsh-meridian-client-ui-cards` ([`packages/meridian/meridian-client-ui-cards/src/index.ts`](../packages/meridian/meridian-client-ui-cards/src/index.ts))
+- `@deepseek-ai/dsh-meridian-output-contract` — requires `agents` · `meridianRuns` ([`packages/meridian/meridian-output-contract/src/index.ts`](../packages/meridian/meridian-output-contract/src/index.ts))
 - `@deepseek-ai/dsh-sandbox-ssh` — requires `ssh` ([`packages/ssh/sandbox-ssh/src/index.ts`](../packages/ssh/sandbox-ssh/src/index.ts))
 - `@deepseek-ai/dsh-schedule` — requires `agents` · `sessions` · `tools` · `sessionPersistence` ([`packages/schedule/schedule/src/index.ts`](../packages/schedule/schedule/src/index.ts))
 - `@deepseek-ai/dsh-session` ([`packages/core/session/src/index.ts`](../packages/core/session/src/index.ts))
@@ -3916,6 +3956,7 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 - `@deepseek-ai/dsh-lazy-require` ([`packages/util/lazy-require/src/index.ts`](../packages/util/lazy-require/src/index.ts))
 - `@deepseek-ai/dsh-llm-mock-server` ([`packages/test-support/llm-mock-server/src/index.ts`](../packages/test-support/llm-mock-server/src/index.ts))
 - `@deepseek-ai/dsh-loader-smoke` ([`packages/test-support/loader-smoke/src/index.ts`](../packages/test-support/loader-smoke/src/index.ts))
+- `@deepseek-ai/dsh-meridian-app` ([`packages/bundle/meridian-app/src/index.ts`](../packages/bundle/meridian-app/src/index.ts))
 - `@deepseek-ai/dsh-native-command` ([`packages/util/native-command/src/index.ts`](../packages/util/native-command/src/index.ts))
 - `@deepseek-ai/dsh-output-retention` ([`packages/util/output-retention/src/index.ts`](../packages/util/output-retention/src/index.ts))
 - `@deepseek-ai/dsh-package-manifest` ([`packages/util/package-manifest/src/index.ts`](../packages/util/package-manifest/src/index.ts))

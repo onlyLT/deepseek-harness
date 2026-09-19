@@ -1,0 +1,27 @@
+{
+  "name": "paper-press",
+  "description": "纸质书印刷感、米色底、深墨字、暗红重点",
+  "colors": {
+    "ink": "#1a1a1a",
+    "ink-soft": "#444444",
+    "ink-faint": "#777777",
+    "paper": "#fafaf7",
+    "accent": "#a23434",
+    "rule": "#dddddd",
+    "callout-bg": "#f5f2e8"
+  },
+  "type": {
+    "family": "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif",
+    "h1": "28px",
+    "h2": "22px",
+    "h3": "18px",
+    "body": "16px",
+    "small": "14px",
+    "line-height": "1.78"
+  },
+  "spacing": {
+    "paragraph": "1.5em",
+    "section": "2.5em",
+    "callout-padding": "16px 20px"
+  }
+}

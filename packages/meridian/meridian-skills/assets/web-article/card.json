@@ -1,0 +1,25 @@
+{
+  "id": "web-article",
+  "title": "网页文章",
+  "description": "把 PDF / DOCX / Markdown / 纯文本等素材，编辑设计成一篇可离线打开、可分享的单文件 HTML 网页文章，默认长文、信息完整保留。",
+  "icon": "🎨",
+  "recommendedTier": "建议 DeepSeek V3.2 / Claude Sonnet 及以上",
+  "kind": "form",
+  "fields": [
+    {
+      "key": "materials",
+      "label": "素材",
+      "type": "files",
+      "required": true,
+      "placeholder": "源文章 / PDF / DOCX / Markdown / 纯文本 等"
+    },
+    {
+      "key": "style",
+      "label": "风格要求",
+      "type": "textarea",
+      "required": false,
+      "placeholder": "选填：主题气质、配色、排版偏好，或指定文章类型（长文/解释文/复盘等）"
+    }
+  ],
+  "promptTemplate": "你是网页文章的编辑与视觉设计者。请调用「网页文章」技能，把素材做成一篇美丽的单文件 HTML 网页文章。\n\n风格要求：{{style}}\n\n素材位于 inputs/ 目录，产出全部写入 output/ 目录。\n\n请先把素材转为结构化正文，规划文章类型与主题，再生成语义清晰、排版考究、信息 100% 保留的长文。成品必须是自包含单文件（内联 CSS，图片以 data URI 内嵌），可离线打开。输出要求：\n- output/article.html：自包含的单文件 HTML 网页文章。"
+}

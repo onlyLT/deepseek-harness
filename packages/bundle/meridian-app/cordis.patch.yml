@@ -1,0 +1,13 @@
+# The dsh-meridian bundle patch: government-affairs skills, card runs, the
+# output-contract driver, and the browser cards page. Apply after dsh-base and
+# dsh-web-app; every row here is additive.
+
+- insert:
+    - id: meridian-skills
+      name: '@deepseek-ai/dsh-meridian-skills'
+    - id: meridian-cards
+      name: '@deepseek-ai/dsh-meridian-cards'
+    - id: meridian-output-contract
+      name: '@deepseek-ai/dsh-meridian-output-contract'
+    - id: ui-meridian-cards
+      name: '@deepseek-ai/dsh-meridian-client-ui-cards'

@@ -1387,6 +1387,82 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'meridianCards',
+    summary: 'Card catalog plus the run launcher exposed as the `meridianCards` Remote.',
+    description: 'Card catalog plus the run launcher exposed as the `meridianCards` Remote.',
+    methods: [
+      {
+        signature: '@Remote(\'list\') list(): CardSummary[]',
+        description: 'List every discoverable card.',
+        parameters: [],
+        returns: 'card rows in root precedence order.',
+      },
+      {
+        signature: '@Remote(\'get\') get(cardId: string): CardDef',
+        description: 'Read one full card definition.',
+        parameters: [{ name: 'cardId', description: 'the card id.' }],
+        returns: 'the card.',
+        throws: ['{RemoteError} `gateway/bad-request` when no root supplies the id.'],
+      },
+      {
+        signature: '@Remote(\'listRuns\') listRuns(): RunRecord[]',
+        description: 'Snapshot every recorded run.',
+        parameters: [],
+        returns: 'run records, newest first.',
+      },
+      {
+        signature: '@Remote(\'run\') async run(request: RunCardRequest, signal: AbortSignal): Promise<RunCardValue>',
+        description: 'Start one card run: validate the form, create the run directory and Workspace, create the Session, record the run, and enqueue the first user message.',
+        parameters: [{ name: 'request', description: 'card id, field values, and inline uploads.' }, { name: 'signal', description: 'creation-only cancellation; the Session outlives the call.' }],
+        returns: 'the run id and the Session id that executes it.',
+        throws: ['{RemoteError} `gateway/bad-request` for an unknown card, an unknown template key, a missing required field, or a `file` field with several uploads; nothing is created in that case.'],
+      },
+    ],
+  },
+  {
+    key: 'meridianRuns',
+    summary: 'Durable run records keyed by run id, opened over the routed storage backend.',
+    description: 'Durable run records keyed by run id, opened over the routed storage backend.',
+    methods: [
+      {
+        signature: 'get(runId: string): RunRecord | undefined',
+        description: 'Read one run record.',
+        parameters: [{ name: 'runId', description: 'run identity.' }],
+        returns: 'the record, or `undefined` when unknown.',
+      },
+      {
+        signature: 'bySession(sessionId: SessionId): RunRecord | undefined',
+        description: 'Read the run that executes in one Session.',
+        parameters: [{ name: 'sessionId', description: 'Session identity.' }],
+        returns: 'the record, or `undefined` when the Session is not a card run.',
+      },
+      {
+        signature: 'list(): RunRecord[]',
+        description: 'Snapshot every run, newest first.',
+        parameters: [],
+        returns: 'the records ordered by `createdAt` descending.',
+      },
+      {
+        signature: 'async put(record: RunRecord): Promise<void>',
+        description: 'Insert or replace one run record durably.',
+        parameters: [{ name: 'record', description: 'the full record.' }],
+      },
+      {
+        signature: 'async update(runId: string, patch: RunPatch): Promise<RunRecord>',
+        description: 'Change the mutable fields of one run durably.',
+        parameters: [{ name: 'runId', description: 'run identity.' }, { name: 'patch', description: 'fields to overwrite; `undefined` values are ignored.' }],
+        returns: 'the updated record.',
+        throws: ['when the run is unknown.'],
+      },
+      {
+        signature: 'async delete(runId: string): Promise<boolean>',
+        description: 'Remove one run record durably.',
+        parameters: [{ name: 'runId', description: 'run identity.' }],
+        returns: 'whether a record existed.',
+      },
+    ],
+  },
+  {
     key: 'messageFeedback',
     summary: 'Session-log service; cold operations never construct a Session or Agent.',
     description: 'Session-log service; cold operations never construct a Session or Agent.',
@@ -3729,6 +3805,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'options', description: 'the full request. A LOOP-built request carries the process-local {@link markAgentLoopRequest} identity and arrives deep-frozen (mutation throws): its content is a pure function of the session log (the reconstructability Agent Note), so listeners read it, never rewrite it. Hand-built calls do not carry that marker; their messages already obey the immutable creation contract.' }],
   },
   {
+    name: 'meridian/run-changed',
+    mode: 'emit',
+    signature: '\'meridian/run-changed\'(record: RunRecord): void',
+    summary: 'One run record was created or changed.',
+    description: 'One run record was created or changed.',
+    parameters: [{ name: 'record', description: 'the new durable record.' }],
+  },
+  {
     name: 'permission-presets/catalog-changed',
     mode: 'emit',
     signature: '\'permission-presets/catalog-changed\'(): void',
@@ -4243,6 +4327,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'BundleRowInfo',
     declaration: 'export interface BundleRowInfo {\n    rowId: string;\n    moduleName: string;\n    entryId?: PluginEntryId;\n}',
+  },
+  {
+    name: 'CardDef',
+    declaration: 'export interface CardDef {\n    readonly id: string;\n    readonly title: string;\n    readonly description: string;\n    readonly icon: string;\n    readonly recommendedTier?: string | undefined;\n    readonly kind: \'form\';\n    readonly fields: readonly CardField[];\n    readonly promptTemplate: string;\n    readonly outputContract?: JsonObject | undefined;\n    readonly metricsMapping?: MetricsMapping | undefined;\n}',
+  },
+  {
+    name: 'CardField',
+    declaration: 'export interface CardField {\n    readonly key: string;\n    readonly label: string;\n    readonly type: CardFieldType;\n    readonly required: boolean;\n    readonly options?: readonly string[] | undefined;\n    readonly default?: string | undefined;\n    readonly placeholder?: string | undefined;\n}',
+  },
+  {
+    name: 'CardFieldType',
+    declaration: 'export type CardFieldType = \'file\' | \'files\' | \'text\' | \'textarea\' | \'select\' | \'dir\';',
+  },
+  {
+    name: 'CardSummary',
+    declaration: 'export type CardSummary = Omit<CardDef, \'promptTemplate\' | \'outputContract\' | \'metricsMapping\'> & {\n    readonly hasContract: boolean;\n};',
   },
   {
     name: 'ChangeResult',
@@ -4941,6 +5041,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type JobStatus = \'running\' | \'stopping\' | \'completed\' | \'killed\' | \'failed\';',
   },
   {
+    name: 'JsonObject',
+    declaration: 'export type JsonObject = {\n    [key: string]: JsonValue;\n};',
+  },
+  {
     name: 'JsonSchemaNode',
     declaration: 'export interface JsonSchemaNode {\n    type?: JsonSchemaType;\n    oneOf?: JsonSchemaNode[];\n    properties?: Record<string, JsonSchemaNode>;\n    required?: string[];\n    additionalProperties?: boolean;\n    items?: JsonSchemaNode;\n    enum?: JsonSchemaScalar[];\n    const?: JsonSchemaScalar;\n    description?: string;\n    title?: string;\n    default?: JsonValue;\n    examples?: JsonValue;\n}',
   },
@@ -4951,10 +5055,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'JsonSchemaType',
     declaration: 'export type JsonSchemaType = \'object\' | \'array\' | \'string\' | \'number\' | \'integer\' | \'boolean\' | \'null\';',
-  },
-  {
-    name: 'JsonValue',
-    declaration: 'export type JsonValue = null | boolean | number | string | JsonValue[] | {\n    [key: string]: JsonValue;\n};',
   },
   {
     name: 'KvFacet',
@@ -5187,6 +5287,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MessageSourceMap',
     declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n    };\n    plugin: {\n        kind: \'plugin\';\n        plugin: string;\n    } & ContextFormed;\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n}',
+  },
+  {
+    name: 'MetricsMapping',
+    declaration: 'export interface MetricsMapping {\n    readonly numeric: readonly {\n        readonly key: string;\n        readonly label: string;\n    }[];\n    readonly category: readonly {\n        readonly key: string;\n        readonly label: string;\n    }[];\n}',
   },
   {
     name: 'ModelCatalog',
@@ -5581,8 +5685,32 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type RpcId = Branded<\'rpc-id\'>;',
   },
   {
+    name: 'RunCardRequest',
+    declaration: 'export interface RunCardRequest {\n    readonly cardId: string;\n    readonly values: Readonly<Record<string, string | readonly string[]>>;\n    readonly files: readonly RunFileInput[];\n}',
+  },
+  {
+    name: 'RunCardValue',
+    declaration: 'export interface RunCardValue {\n    readonly runId: string;\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'RunFileInput',
+    declaration: 'export interface RunFileInput {\n    readonly fieldKey: string;\n    readonly name: string;\n    readonly data: string;\n}',
+  },
+  {
     name: 'RunnerFailureRule',
     declaration: 'export interface RunnerFailureRule {\n    allowedExitCodes?: readonly number[];\n    fatalSignatures: readonly string[];\n    informationalLines?: readonly string[];\n}',
+  },
+  {
+    name: 'RunPatch',
+    declaration: 'export type RunPatch = Partial<Pick<RunRecord, \'status\' | \'attempts\' | \'endedAt\' | \'error\'>>;',
+  },
+  {
+    name: 'RunRecord',
+    declaration: 'export interface RunRecord {\n    readonly runId: string;\n    readonly cardId: string;\n    readonly cardTitle: string;\n    readonly sessionId: SessionId;\n    readonly cwd: string;\n    readonly status: RunStatus;\n    readonly contract?: JsonObject | undefined;\n    readonly attempts: number;\n    readonly createdAt: string;\n    readonly endedAt?: string | undefined;\n    readonly error?: string | undefined;\n}',
+  },
+  {
+    name: 'RunStatus',
+    declaration: 'export type RunStatus = \'running\' | \'succeeded\' | \'failed\' | \'cancelled\' | \'interrupted\' | \'incomplete-output\';',
   },
   {
     name: 'SandboxEnforcement',

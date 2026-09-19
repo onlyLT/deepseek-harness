@@ -665,6 +665,22 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Owns the implicit-root roster, durable peer mailbox, shared task DAG, continuable-child lifecycle, and generated Team Remote methods; tool-agent-team contributes model controls and client-ui-agent-team mounts the browser contribution.',
   },
   {
+    key: 'meridianCards',
+    pkg: 'meridian-cards',
+    title: 'Meridian card catalog and run launcher',
+    mode: 'core',
+    consumers: ['meridian-client-ui-cards'],
+    note: 'Discovers card.json forms beside the bundled skills, assembles the first user message, creates the per-run Workspace and Session, and exposes the generated meridianCards Remote the browser Cards page mounts.',
+  },
+  {
+    key: 'meridianRuns',
+    pkg: 'meridian-cards',
+    title: 'Meridian run records',
+    mode: 'core',
+    consumers: ['meridian-output-contract'],
+    note: 'Owns the meridian_runs storage domain; the output-contract plugin settles run statuses through it.',
+  },
+  {
     key: 'inspector',
     pkg: 'inspector',
     title: 'Cross-realm runtime inspection',

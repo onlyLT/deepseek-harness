@@ -1,0 +1,51 @@
+{
+  "id": "egov-review",
+  "title": "电子政务评审",
+  "description": "审查电子政务 / 数字政府项目的方案、可研与预算，覆盖信创国产化、政务云、等保密评、人月单价与运维费，输出结构化审查意见与核减建议。",
+  "icon": "🖥️",
+  "recommendedTier": "建议 DeepSeek V3.2 / Claude Sonnet 及以上",
+  "kind": "form",
+  "fields": [
+    {
+      "key": "materials",
+      "label": "申报材料",
+      "type": "files",
+      "required": true,
+      "placeholder": "项目方案 / 可研报告 / 初步设计 / 概算明细表 等"
+    },
+    {
+      "key": "project_name",
+      "label": "项目名称",
+      "type": "text",
+      "required": false,
+      "placeholder": "选填，留空则从材料中提取，如：XX市一网通办平台升级"
+    },
+    {
+      "key": "review_focus",
+      "label": "评审重点",
+      "type": "textarea",
+      "required": false,
+      "placeholder": "选填：需重点关注的科目、疑点或核减方向（如软件开发人月、运维费率）"
+    }
+  ],
+  "promptTemplate": "你是资深电子政务 / 数字政府项目评审专家。请调用「电子政务评审」技能，对本次申报材料进行评审。\n\n待审项目：{{project_name}}\n评审重点：{{review_focus}}\n\n输入材料位于 inputs/ 目录（申报材料原件），产出全部写入 output/ 目录。\n\n请严格按技能中的审查框架，完成软硬件配置合理性、软件开发功能点/人月测算、政务云与安全（等保密评）、运维费率、重复建设与共享对标审查，逐项给出核减判断与依据。输出要求：\n- output/审查报告.md：完整审查意见，含问题清单、逐项核减明细表、核减合计与总体结论。\n项目名称、申报金额、核减金额、核减率、问题列表须与审查报告保持一致。",
+  "outputContract": {
+    "type": "object",
+    "required": ["项目名称", "申报金额", "核减金额", "核减率", "问题列表"],
+    "properties": {
+      "项目名称": { "type": "string" },
+      "申报金额": { "type": "number" },
+      "核减金额": { "type": "number" },
+      "核减率": { "type": "number" },
+      "问题列表": { "type": "array", "items": { "type": "string" } }
+    }
+  },
+  "metricsMapping": {
+    "numeric": [
+      { "key": "申报金额", "label": "申报金额(元)" },
+      { "key": "核减金额", "label": "核减金额(元)" },
+      { "key": "核减率", "label": "核减率(%)" }
+    ],
+    "category": [{ "key": "问题列表", "label": "问题类型" }]
+  }
+}

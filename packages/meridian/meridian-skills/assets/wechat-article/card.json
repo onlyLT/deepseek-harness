@@ -1,0 +1,25 @@
+{
+  "id": "wechat-article",
+  "title": "公众号文章",
+  "description": "把技术博客、论文、研报或播客转写等源材料，改写成一篇可贴入微信公众号编辑器的学术解读文章，生成带内联样式的 HTML。",
+  "icon": "📱",
+  "recommendedTier": "建议 DeepSeek V3.2 / Claude Sonnet 及以上",
+  "kind": "form",
+  "fields": [
+    {
+      "key": "materials",
+      "label": "素材文件",
+      "type": "files",
+      "required": true,
+      "placeholder": "源文章 / 论文 PDF / 研报 / 播客转写稿 等"
+    },
+    {
+      "key": "issue",
+      "label": "期数",
+      "type": "text",
+      "required": false,
+      "placeholder": "选填：如「第 12 期」，用于文末栏目信息"
+    }
+  ],
+  "promptTemplate": "你是公众号学术解读栏目的主笔。请调用「公众号文章」技能，把源材料改写成一篇公众号解读文章。\n\n期数：{{issue}}\n\n源材料位于 inputs/ 目录，产出全部写入 output/ 目录。\n\n请提炼源材料的核心论点，按钩子题—导入—主体—收尾的结构成文，配必要的示意图，并保证在公众号编辑器中样式兼容。输出要求：\n- output/article.html：可直接贴入公众号编辑器的内联样式 HTML 全文。\n- output/大纲.md：文章大纲与要点（便于复核）。"
+}
