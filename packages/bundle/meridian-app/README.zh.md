@@ -28,8 +28,11 @@ kind: "package-bundle"
 ### 启动随附 profile
 
 ```sh
-pnpm dsh --profile meridian
+pnpm run build
+pnpm run meridian
 ```
+
+`pnpm run meridian` 启动的是构建好的 CLI（`node apps/cli/lib/bin.js --profile meridian`）。不要在源码检出里用 `pnpm dsh` 启动该 profile：`tsx` 加载器会把仓库 tsconfig 的路径别名应用到已构建的 `lib/*.js` 上，导致 `@deepseek-ai/dsh-tools` 被加载两份（一份来自 `src`，一份来自 `lib`），所有工具调用都会以 `Cannot read properties of undefined (reading 'prepare')` 失败。
 
 `meridian` 模板依次组合 `dsh-base`、`dsh-web-app` 和本包。Web 侧栏会多出一个**卡片**入口；每次卡片运行都是一个普通 Session，其工作目录为 `$DSH_HOME/meridian/runs/<runId>/`。
 

@@ -28,8 +28,11 @@ English | [中文](README.zh.md)
 ### Start the shipped profile
 
 ```sh
-pnpm dsh --profile meridian
+pnpm run build
+pnpm run meridian
 ```
+
+`pnpm run meridian` starts the built CLI (`node apps/cli/lib/bin.js --profile meridian`). Do not start the profile through `pnpm dsh` from a source checkout: the `tsx` loader applies the repository's tsconfig path aliases to the already-built `lib/*.js` files, so `@deepseek-ai/dsh-tools` is loaded twice (once from `src`, once from `lib`) and every tool call fails with `Cannot read properties of undefined (reading 'prepare')`.
 
 The `meridian` template composes `dsh-base`, `dsh-web-app`, and this bundle in that order. The Web sidebar gains a **Cards** entry; every card run opens as an ordinary Session whose working directory is `$DSH_HOME/meridian/runs/<runId>/`.
 
