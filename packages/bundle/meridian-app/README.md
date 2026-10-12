@@ -51,6 +51,37 @@ dsh plugin --profile web add @deepseek-ai/dsh-meridian-app
 | `meridian-output-contract` | [`@deepseek-ai/dsh-meridian-output-contract`](../../meridian/meridian-output-contract/README.md) | `output/result.json` validation and one corrective retry per run |
 | `ui-meridian-cards` | [`@deepseek-ai/dsh-meridian-client-ui-cards`](../../meridian/meridian-client-ui-cards/README.md) | The browser Cards page |
 
+### Deploy on an intranet server
+
+[`apps/cli/config/examples/meridian-intranet/`](../../../apps/cli/config/examples/meridian-intranet/) holds everything for a Linux server that has no internet access and is reached through a bastion host: a packing script for the build machine, an install script for the server, the home-level patch, a settings file for a self-hosted model, and a systemd unit. The flow has three fixed points.
+
+**Build on the same platform.** The dependency tree carries prebuilt native packages (node-pty, koffi, sharp, ripgrep) and pnpm installs only the current platform's copies, so the package must be produced on a Linux machine of the same CPU architecture as the server. On that machine:
+
+```sh
+git clone -b meridian-v3 <your fork> dsh && cd dsh
+corepack enable && corepack prepare pnpm@11.7.0 --activate
+bash apps/cli/config/examples/meridian-intranet/pack-offline.sh
+```
+
+`pack-offline.sh` installs, builds, dumps the composed configuration as a smoke test, downloads the matching Node.js tarball (`NODE_TARBALL=` reuses a local copy), and writes `dist/intranet/` with the application archive, the runtime, the four deployment files, and `SHA256SUMS`. Upload that directory through the bastion host; split the archive with `split -b 200m` when the transfer caps file size.
+
+**Install with the script.** On the server, as root, from the uploaded directory:
+
+```sh
+sudo bash install.sh --trusted-host 10.20.30.40:3080 \
+  --presets ./agent-presets --cards ./cards
+```
+
+`--trusted-host` is the address users type into the browser; the server binds every interface but the `/api` trust fence still rejects any Host it was not told about. `--presets` and `--cards` seed `$DSH_HOME/.agent-presets` and `$DSH_HOME/meridian/cards` from copies of your workstation's folders on first install only. The script unpacks Node.js to `/opt/node` and the application to `/opt/dsh`, creates the `dsh` service account with `DSH_HOME=/var/lib/dsh/home`, copies the patch and settings there when absent, writes a placeholder `.env`, installs `dsh-meridian.service`, composes the profile once as a smoke test, and starts the service. A second run upgrades `/opt/dsh` and leaves the home untouched.
+
+**Point it at the model server.** Edit `$DSH_HOME/settings.yaml`: the `llm-pi-ai.providers.intranet` route's `baseURL` (the OpenAI-compatible root of vLLM, SGLang, or the gateway), its model id and `contextWindow`, and the same id under `agent-default-model`. The OpenAI-compatible client always sends a bearer token, so `$DSH_HOME/.env` must hold a value for `INTRANET_LLM_API_KEY` even when the server checks none. Settings reload on the next request. Then read the login URL from the journal and hand it out with the server address in place of `127.0.0.1`:
+
+```sh
+journalctl -u dsh-meridian -n 50 | grep 'dsh web:'
+```
+
+The token in that URL changes on every restart, but a browser that used it once holds a 30-day cookie signed by a key persisted in `$DSH_HOME/.credentials.yaml`, so restarts do not log users out. The shipped patch also disables the DeepSeek web-search route, which would otherwise time out on every search call; delete that row when the server reaches `api.deepseek.com` through a proxy named in `.env` or the unit file. The server speaks plain HTTP without a path prefix: a TLS reverse proxy in front must forward `Host` and `Origin` unchanged, pass WebSocket upgrades, and have its public name listed in `--trusted-host`. The trust model is the single shared token described under known limitations; it does not distinguish users.
+
 -----
 
 <a id="understand-the-implementation"></a>

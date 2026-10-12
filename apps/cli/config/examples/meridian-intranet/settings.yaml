@@ -1,0 +1,38 @@
+# Intranet settings for the `meridian` profile. Copy this file to
+# `$DSH_HOME/settings.yaml` on the server and edit the three values marked
+# CHANGE. Settings are hot-reloaded: a later edit takes effect on the next
+# request without a restart. The Web UI's Settings → Models page writes the
+# same file, so either route works.
+
+# One custom route to the self-hosted model server. `openai-completions` is
+# what vLLM, SGLang, Xinference, and most intranet gateways speak; use
+# `anthropic-messages` only when the gateway serves the Anthropic Messages API.
+llm-pi-ai:
+  providers:
+    intranet:
+      displayName: 内网模型
+      api: openai-completions
+      baseURL: http://10.0.0.10:8000/v1        # CHANGE: the model server's OpenAI-compatible root
+      # The OpenAI-compatible client always sends a bearer token. Point this at
+      # a variable in `$DSH_HOME/.env`; a server that checks no key still needs
+      # a placeholder value there.
+      apiKeyEnv: INTRANET_LLM_API_KEY
+      models:
+        - id: deepseek-v3                       # CHANGE: the model id the server serves
+          name: DeepSeek V3
+          contextWindow: 131072                 # CHANGE: match the server's deployed context length
+          maxTokens: 8192
+
+# New sessions and card runs start on this route and model.
+agent-default-model:
+  provider: intranet
+  model: deepseek-v3                            # CHANGE: same id as above
+
+# Agent preset every browser session composes. `tizhi` is the user preset
+# installed under `$DSH_HOME/.agent-presets/tizhi`; drop this section to use
+# the shipped `standard` preset instead.
+agent-presets:
+  default: tizhi
+
+locale:
+  preference: zh

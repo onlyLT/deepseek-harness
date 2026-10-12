@@ -1,0 +1,36 @@
+# systemd unit for the `meridian` profile on an intranet server.
+# install.sh copies it to /etc/systemd/system/dsh-meridian.service and fills
+# the placeholders in angle brackets from its arguments.
+
+[Unit]
+Description=dsh-meridian (DeepSeek Harness, meridian profile)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dsh
+Group=dsh
+WorkingDirectory=<APP_DIR>
+Environment=PATH=<NODE_DIR>/bin:/usr/local/bin:/usr/bin:/bin
+Environment=DSH_HOME=<DSH_HOME>
+Environment=DSH_TELEMETRY_DISABLED=1
+Environment=NODE_ENV=production
+# Uncomment when the model server is reached through a proxy; `.env` works too.
+# Environment=HTTPS_PROXY=http://proxy.internal:3128
+# Environment=NO_PROXY=127.0.0.1,localhost,10.0.0.0/8
+ExecStart=<NODE_DIR>/bin/node apps/cli/lib/bin.js --profile meridian --no-open --trusted-host <TRUSTED_HOST>
+Restart=on-failure
+RestartSec=5
+# Session logs, run workspaces, and uploads live under DSH_HOME; everything
+# else is read-only to the service.
+ProtectSystem=full
+ReadWritePaths=<DSH_HOME>
+NoNewPrivileges=true
+# Browser sessions are authenticated by a startup token printed once; keep
+# the journal readable by the operators who hand the URL out.
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

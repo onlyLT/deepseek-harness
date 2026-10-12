@@ -51,6 +51,37 @@ dsh plugin --profile web add @deepseek-ai/dsh-meridian-app
 | `meridian-output-contract` | [`@deepseek-ai/dsh-meridian-output-contract`](../../meridian/meridian-output-contract/README.zh.md) | `output/result.json` 校验与每次运行一次纠正重试 |
 | `ui-meridian-cards` | [`@deepseek-ai/dsh-meridian-client-ui-cards`](../../meridian/meridian-client-ui-cards/README.zh.md) | 浏览器卡片页 |
 
+### 部署到内网服务器
+
+[`apps/cli/config/examples/meridian-intranet/`](../../../apps/cli/config/examples/meridian-intranet/) 收齐了部署到一台不能访问外网、只能经堡垒机进入的 Linux 服务器所需的全部文件：打包机用的打包脚本、服务器用的安装脚本、home 级补丁、面向自建模型的设置文件，以及 systemd 单元。流程有三个固定点。
+
+**在同平台上构建。** 依赖树里带有预编译的原生包（node-pty、koffi、sharp、ripgrep），而 pnpm 只安装当前平台的那一份，因此离线包必须在与服务器 CPU 架构相同的 Linux 机器上生成。在那台机器上：
+
+```sh
+git clone -b meridian-v3 <your fork> dsh && cd dsh
+corepack enable && corepack prepare pnpm@11.7.0 --activate
+bash apps/cli/config/examples/meridian-intranet/pack-offline.sh
+```
+
+`pack-offline.sh` 依次安装、构建、导出组合后的配置做冒烟检查、下载对应的 Node.js 压缩包（`NODE_TARBALL=` 可复用本地副本），最后在 `dist/intranet/` 写出应用归档、运行时、四个部署文件和 `SHA256SUMS`。把整个目录经堡垒机上传；传输有单文件大小上限时用 `split -b 200m` 分卷。
+
+**用脚本安装。** 在服务器上以 root 身份进入上传目录执行：
+
+```sh
+sudo bash install.sh --trusted-host 10.20.30.40:3080 \
+  --presets ./agent-presets --cards ./cards
+```
+
+`--trusted-host` 是用户在浏览器里输入的地址；服务会绑定全部网卡，但 `/api` 的信任栅栏仍会拒绝没有告知过的 Host。`--presets` 与 `--cards` 只在首次安装时把你工作站上对应文件夹的副本填入 `$DSH_HOME/.agent-presets` 和 `$DSH_HOME/meridian/cards`。脚本把 Node.js 解压到 `/opt/node`、应用解压到 `/opt/dsh`，创建 `dsh` 服务账户并设 `DSH_HOME=/var/lib/dsh/home`，在补丁与设置文件缺失时复制过去，写一个占位 `.env`，安装 `dsh-meridian.service`，组合一次 profile 做冒烟检查，然后启动服务。再次运行只升级 `/opt/dsh`，home 目录保持不动。
+
+**指向模型服务器。** 编辑 `$DSH_HOME/settings.yaml`：`llm-pi-ai.providers.intranet` 路由的 `baseURL`（vLLM、SGLang 或网关的 OpenAI 兼容根地址）、其模型 id 与 `contextWindow`，以及 `agent-default-model` 下相同的 id。OpenAI 兼容客户端总会发送 bearer token，所以即便服务器不校验密钥，`$DSH_HOME/.env` 里也必须给 `INTRANET_LLM_API_KEY` 一个值。设置在下一次请求时重新加载。然后从日志里取登录地址，把 `127.0.0.1` 换成服务器地址发给用户：
+
+```sh
+journalctl -u dsh-meridian -n 50 | grep 'dsh web:'
+```
+
+地址里的 token 每次重启都会变，但用它打开过一次的浏览器会持有一个 30 天的 cookie，签名密钥持久化在 `$DSH_HOME/.credentials.yaml`，所以重启不会让用户掉线。随附补丁还禁用了 DeepSeek 网页搜索路由，否则每次搜索调用都会超时；当服务器能经 `.env` 或单元文件里指定的代理访问 `api.deepseek.com` 时，删掉那一行即可。服务只说无路径前缀的明文 HTTP：前面若挂 TLS 反向代理，必须原样转发 `Host` 与 `Origin`、放行 WebSocket 升级，并把对外名称列入 `--trusted-host`。信任模型就是已知限制里说的单一共享 token，不区分用户。
+
 -----
 
 <a id="understand-the-implementation"></a>
