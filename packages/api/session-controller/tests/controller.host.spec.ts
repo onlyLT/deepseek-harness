@@ -16,6 +16,40 @@ const defaults = {
 }
 
 describe('SessionController facade', () => {
+  it('keeps workspace-free background runs out of ordinary chat discovery and lifecycle notifications', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(AgentRegistry)
+    const controller = createSessionTestController(ctx, defaults)
+    const added = vi.fn<(summary: { sessionId: SessionId }) => void>()
+    const status = vi.fn()
+    const failure = vi.fn()
+    const activity = vi.fn()
+    ctx.on('api-session/added', added)
+    ctx.on('api-session/status', status)
+    ctx.on('api-session/error', failure)
+    ctx.on('api-session/activity', activity)
+    try {
+      const internal = ctx.sessions.create(SessionId('internal-background'))
+      internal.append('turn/start', { turn: 0 })
+      internal.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'background input' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
+      const agent = { id: internal.id, session: internal, status: 'idle', ctx } as Agent
+      await ctx.agents.register(agent)
+      expect(await controller.resolveAgent(internal.id)).toMatchObject({ error: { code: 'session/not-found' } })
+      ctx.emit('agent/status', { agent, status: 'running' })
+      ctx.emit('agent/error', { agent, turn: 0, step: 0, error: new Error('task-only failure') })
+      expect((await controller.list({}, new AbortController().signal)).items).toEqual([])
+      expect(added).not.toHaveBeenCalled()
+      expect(status).not.toHaveBeenCalled()
+      expect(failure).not.toHaveBeenCalled()
+      expect(activity).not.toHaveBeenCalled()
+      const ordinary = ctx.sessions.create(SessionId('ordinary-chat'), { meta: { cwd: '/workspace' } })
+      expect(added).toHaveBeenCalledOnce()
+      expect(added.mock.calls[0]?.[0].sessionId).toBe(ordinary.id)
+      expect((await controller.list({}, new AbortController().signal)).items.map(item => item.sessionId)).toEqual([ordinary.id])
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('does not require the Tools service', () => {
     expect(SessionController.inject).not.toContain('tools')
   })

@@ -374,6 +374,20 @@ describe('UiWorkspaceService', () => {
     expect(b.sessions.create).not.toHaveBeenCalled()
   })
 
+  it('keeps a global panel selected while saved Session catalogs are loading', () => {
+    persistSelection({ sessionId: sid('saved') })
+    const b = bench()
+    const panel = 'global-panel' as MainPanelId
+    b.layout.selectPanel(panel)
+
+    b.workspaces.list.set(workspaceState([workspace('a', [sid('saved')])]))
+    b.sessions.list.set(sessionState([summary('saved')]))
+
+    expect(b.selectPanel).toHaveBeenCalledExactlyOnceWith(panel)
+    expect(b.sessions.retain).not.toHaveBeenCalled()
+    expect(b.sessions.create).not.toHaveBeenCalled()
+  })
+
   it('forwards fork policy and rejects a failed fork', async () => {
     const b = bench()
     await b.uiWorkspace.forkSession(sid('source'))
@@ -498,6 +512,25 @@ describe('UiWorkspaceService', () => {
     await b.uiWorkspace.connectWorkspace(wid('a'))
 
     expect(b.sessions.retain.mock.calls.map(([target]) => target)).toEqual([sid('chosen')])
+  })
+
+  it('keeps a global panel selected when a pending startup Workspace finishes', async () => {
+    const created = Promise.withResolvers<SessionId>()
+    const b = bench({
+      workspaces: workspaceState([workspace('a')]),
+      sessions: sessionState(),
+      configureSessions: (sessions) => { sessions.create.mockReturnValue(created.promise) },
+    })
+    expect(b.sessions.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: wid('a') })
+    const panel = 'global-panel' as MainPanelId
+    b.layout.selectPanel(panel)
+
+    created.resolve(sid('automatic'))
+    await b.uiWorkspace.connectWorkspace(wid('a'))
+    b.sessions.list.set(sessionState([summary('automatic')]))
+
+    expect(b.selectPanel).toHaveBeenCalledExactlyOnceWith(panel)
+    expect(b.sessions.retain).not.toHaveBeenCalled()
   })
 
   it('restores a persisted subagent address without a parent catalog', () => {

@@ -1,0 +1,50 @@
+- heading "整编中心" [level=2]
+- button "刷新"
+- paragraph: 仅显示新上传或明确提交过整编的资料，按需要整编和已完成整编查看；历史导入资料可在资料列表按需发起整编。
+- tablist "整编任务":
+  - tab "需要整编 · 1" [selected]
+  - tab "已完成整编 · 0"
+- tabpanel "需要整编 · 1":
+  - button "运行中 0":
+    - text: 运行中
+    - strong: "0"
+  - button "排队中 0":
+    - text: 排队中
+    - strong: "0"
+  - button "失败待处理 0":
+    - text: 失败待处理
+    - strong: "0"
+  - group:
+    - text: 上传批次与进度
+    - paragraph: 批量文件由独立子智能体处理，并发数遵循服务器设置。仅修改各自资料，统一校验后完成；关闭页面不影响后台执行。
+    - button "刷新"
+    - heading "上传批次 · 3 份文件" [level=3]
+    - progressbar "批次已处理进度"
+    - paragraph: 已跳过重复文件 2 份
+    - button "查看批次文件"
+    - paragraph: subagent 批量整编
+    - paragraph: 已收录 1 · 选中文件 3 · 已整编 0 · 运行中 0 · 排队 0 · 异常 0 · 待处理 1
+    - button "处理未完成项"
+  - text: 搜索整编文件
+  - searchbox "搜索整编文件"
+  - text: 整编状态
+  - combobox "整编状态":
+    - option "全部待处理状态" [selected]
+    - option "待整编"
+    - option "等待 Agent 整编"
+    - option "Agent 正在整编"
+    - option "整编失败，可重试"
+    - option "正文不可用"
+    - option "整编草稿"
+  - button "显示全部批次的文件"
+  - article:
+    - strong: 年度预算说明
+    - text: 项目库 TXT 上传时间：
+    - time: <UPLOAD_TIME>
+    - text: 待整编
+    - button "整编结果"
+    - button "查看整编记录"
+    - button "查看任务记录"
+  - button "上一页" [disabled]
+  - text: 共 1 份资料
+  - button "下一页" [disabled]

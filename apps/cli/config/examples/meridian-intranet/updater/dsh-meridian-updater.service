@@ -1,0 +1,23 @@
+[Unit]
+Description=Meridian offline update administrator
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/dsh-meridian-updater/python.sh /opt/dsh-meridian-updater/server.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+TimeoutStopSec=1800
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/opt /var/lib /var/backups
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

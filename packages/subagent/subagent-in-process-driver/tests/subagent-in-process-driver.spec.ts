@@ -54,6 +54,41 @@ function text(blocks: readonly { type: string; text?: string }[]): string {
 }
 
 describe('startInProcessRun', () => {
+  it('awaits trusted setup before publishing or requesting a model', async () => {
+    const { ctx, parent, adapter } = await setup([textResponse('configured child')])
+    const prepared = Promise.withResolvers<SessionId>()
+    const release = Promise.withResolvers<undefined>()
+    const starting = startInProcessRun(request(parent), { setup: async (_childCtx, child) => {
+      prepared.resolve(child.session.id)
+      await release.promise
+    } })
+    try {
+      const id = await prepared.promise
+      expect(ctx.agents.get(id)).toBeUndefined()
+      expect(ctx.sessions.get(id)).toBeUndefined()
+      expect(adapter.requests).toHaveLength(0)
+      release.resolve(undefined)
+      const run = await starting
+      try { expect((await run.result).stopReason).toBe('completed') }
+      finally { await run.dispose() }
+    } finally {
+      release.resolve(undefined)
+      await starting.catch(() => undefined)
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('rolls back a rejected trusted setup without publishing a child or calling the model', async () => {
+    const { ctx, parent, adapter } = await setup([])
+    const before = { agents: ctx.agents.list().length, sessions: ctx.sessions.list().length }
+    try {
+      await expect(startInProcessRun(request(parent), { setup: () => { throw new Error('scope setup refused') } })).rejects.toThrow('scope setup refused')
+      expect(ctx.agents.list()).toHaveLength(before.agents)
+      expect(ctx.sessions.list()).toHaveLength(before.sessions)
+      expect(adapter.requests).toHaveLength(0)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('returns only after publication, drives a fresh child, and disposes it', async () => {
     const { ctx, parent } = await setup([textResponse('driver answer')])
     const run = await startInProcessRun(request(parent), {})

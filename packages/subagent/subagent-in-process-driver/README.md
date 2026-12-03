@@ -33,7 +33,7 @@ One call starts and drives one one-shot child. Fulfillment means the child is al
 
 ### The one input
 
-`InProcessRunOptions` is `{ seed?: SessionEvent[] }` — a fork seed of balanced parent events. Spawn omits it; fork supplies the completed-turn prefix and records its length so the result reader never mistakes seeded parent messages for child output.
+`InProcessRunOptions.seed` accepts balanced parent events. Spawn omits it; fork supplies the completed-turn prefix and records its length so the result reader never mistakes seeded parent messages for child output. The optional trusted `setup` hook is an `AgentSetup`, awaited before publication or prompting; rejection rolls back creation. It can install scoped services and restrictions, and its owner must log any model-visible input.
 
 ### What the child gets
 
@@ -55,7 +55,7 @@ The driver follows this sequence:
 
 1. Validate the parent depth and optional absolute `maxDepth`, then derive child depth as parent depth plus one and persist it in the child session header.
 2. Create the child through the host agent factory with the caller's required signal threaded into the creation transaction.
-3. During that transaction's unpublished setup window, install the requested persona, tool restriction, and structured-output runtime.
+3. During that transaction's unpublished setup window, install the requested persona, tool restriction, and structured-output runtime, then await the trusted setup hook.
 4. Publish the child, retain the returned handle, and drive one task.
 5. Read the child's own output — its last non-empty assistant message, or its accumulated assistant text when none exists — and the final durable turn reason from the complete owned run, excluding any fork seed.
 

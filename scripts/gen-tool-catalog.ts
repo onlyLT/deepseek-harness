@@ -66,6 +66,8 @@ import * as ToolTeam from '@deepseek-ai/dsh-experimental-tool-agent-team'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
 import type PluginManager from '@deepseek-ai/dsh-plugin-manager'
 import * as PluginManagerTools from '@deepseek-ai/dsh-plugin-manager/tools'
+import type MeridianKnowledge from '@deepseek-ai/dsh-meridian-knowledge'
+import * as KnowledgeTools from '@deepseek-ai/dsh-meridian-knowledge/tools'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import McpResources from '@deepseek-ai/dsh-mcp-resources'
 import * as ToolSubagent from '@deepseek-ai/dsh-tool-subagent'
@@ -202,6 +204,19 @@ export interface ToolPackage {
  * guard proves it is exhaustive against the on-disk glob.
  */
 const TOOL_PACKAGES: ToolPackage[] = [
+  {
+    pkg: '@deepseek-ai/dsh-meridian-knowledge',
+    dir: 'meridian-knowledge',
+    source: 'packages/meridian/meridian-knowledge/src/tools.ts',
+    requires: ['ctx.tools', 'ctx.meridianKnowledge'],
+    writes: ['tool/call', 'tool/result', 'shared extraction, classification, and cited Wiki records'],
+    async mount(ctx) {
+      // Schema harvest does not read source files or mutate the shared library.
+      ctx.provide('meridianKnowledge', {} as MeridianKnowledge)
+      await ctx.plugin(KnowledgeTools)
+    },
+    note: 'The tools read server-configured collections and preserve imported originals. Text windows and each outgoing, incoming, or unresolved reference list are paginated independently; complete canonical results remain subject to the configured byte limit.',
+  },
   {
     pkg: '@deepseek-ai/dsh-plugin-manager',
     dir: 'plugin-manager',

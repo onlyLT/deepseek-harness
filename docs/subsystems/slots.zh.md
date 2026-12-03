@@ -132,6 +132,7 @@ root
 │  ├─ plugins.item
 │  ├─ plugins.bundle.config
 │  ├─ plugins.row.config
+│  ├─ plugins.skills
 │  └─ main.conversation
 │     ├─ conversation.session
 │     │  └─ conversation.view

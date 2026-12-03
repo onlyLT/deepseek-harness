@@ -66,12 +66,16 @@
 - button "Preview report.txt in sidebar"
 - text: report.txt
 - status: Opened in default app
+- button "Download report.txt":
+  - img
 - button "Open report.txt in sidebar": Open
 - button "More file actions for report.txt":
   - img
 - button "Preview 说明.txt in sidebar"
 - text: 说明.txt
 - status: Opened in default app
+- button "Download 说明.txt":
+  - img
 - button "Open 说明.txt in sidebar": Open
 - button "More file actions for 说明.txt":
   - img

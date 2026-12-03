@@ -38,6 +38,17 @@ const PROJECT_AGENTS_RANK = 200
 const CUSTOM_RANK = 300
 const USER_DSH_RANK = 400
 const USER_AGENTS_RANK = 500
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Invalidate filesystem skill catalogs after a committed management operation.
+     * @mode emit
+     * @param directory - user-home skill directory changed by the operation.
+     */
+    'skill-filesystem/changed'(directory: string): void
+  }
+}
 const DEFAULT_WATCH_STABILITY_THRESHOLD_MS = 200
 const DEFAULT_WATCH_POLL_INTERVAL_MS = 100
 const DEFAULT_WATCH_MAX_PROJECTS = 128
@@ -135,6 +146,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   let provider!: FileSystemSkillProvider
   ctx.skills.registerProvider((control) => {
     provider = new FileSystemSkillProvider(ctx, control, config)
+    ctx.on('skill-filesystem/changed', () => { control.invalidate() })
     return provider
   })
   ctx.effect(function* () {
@@ -800,33 +812,41 @@ async function parseSkillFile(path: string, ctx: Context, signal?: AbortSignal, 
   if (raw === undefined) {
     return undefined
   }
+  try {
+    return { ...parseSkillMarkdown(raw.content), path: raw.path }
+  } catch (error) {
+    ctx.logger.warn(`skill file ${path} ignored: ${errorMessage(error)}`)
+    return undefined
+  }
+}
+
+/**
+ * Parse local skill instructions with the same validation used during discovery.
+ * @param content - complete Markdown file with YAML frontmatter.
+ * @returns parsed metadata, invocation controls, and instruction body.
+ * @throws when YAML, required metadata, the name, or invocation controls are invalid.
+ */
+export function parseSkillMarkdown(content: string): Omit<ParsedSkill, 'path'> {
   let parsed
   try {
-    parsed = parseFrontmatter(raw.content)
+    parsed = parseFrontmatter(content)
   } catch (error) {
-    ctx.logger.warn(`skill file ${path} ignored: invalid YAML frontmatter: ${errorMessage(error)}`)
-    return undefined
+    throw new Error(`invalid YAML frontmatter: ${errorMessage(error)}`)
   }
-  if (!parsed) {
-    ctx.logger.warn(`skill file ${path} ignored: missing YAML frontmatter`)
-    return undefined
-  }
+  if (!parsed) throw new Error('missing YAML frontmatter')
   const name = stringField(parsed.data, 'name')
   const description = stringField(parsed.data, 'description')
   if (name === undefined || description === undefined) {
-    ctx.logger.warn(`skill file ${path} ignored: frontmatter requires name and description`)
-    return undefined
+    throw new Error('frontmatter requires name and description')
   }
   if (!isSkillName(name)) {
-    ctx.logger.warn(`skill file ${path} ignored: invalid skill name "${name}"`)
-    return undefined
+    throw new Error(`invalid skill name "${name}"`)
   }
   let invocation
   try {
     invocation = parseInvocationPolicy(parsed.data)
   } catch (error) {
-    ctx.logger.warn(`skill file ${path} ignored: invalid invocation frontmatter: ${errorMessage(error)}`)
-    return undefined
+    throw new Error(`invalid invocation frontmatter: ${errorMessage(error)}`)
   }
   return {
     name,
@@ -834,7 +854,6 @@ async function parseSkillFile(path: string, ctx: Context, signal?: AbortSignal, 
     ...optionalString(parsed.data, 'whenToUse'),
     invocation,
     ...optionalMetadata(parsed.data),
-    path: raw.path,
     content: parsed.body.trim(),
   }
 }

@@ -1,0 +1,18 @@
+# Apply to the Meridian profile. Source roots are read-only and shared with
+# every authenticated browser. Use existing absolute paths on the server.
+- id: meridian-knowledge
+  config:
+    roots: []
+    # Replace roots: [] with collections such as:
+    # roots:
+    #   - id: projects
+    #     name: Projects
+    #     path: 'D:/shared/fiscal/projects'
+    #   - id: duties
+    #     name: Department duties
+    #     path: 'D:/shared/fiscal/duties'
+    #   - id: policies
+    #     name: Policies
+    #     path: 'D:/shared/fiscal/policies'
+    # Uploads and generated Wiki pages use <DSH_HOME>/knowledge by default.
+    # dataDir: 'D:/shared/dsh-knowledge'

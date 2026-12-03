@@ -1,0 +1,52 @@
+- dialog "整编结果":
+  - heading "整编结果" [level=2]
+  - button "取消":
+    - img
+  - strong: 政策乙
+  - text: Agent 已整编
+  - paragraph: Agent 负责整编、溯源与校验，通过后自动完成，无需逐份人工复核。可查看依据、问题及版本，按需纠正结果。
+  - button "让 Agent 重新整理"
+  - button "返回结果预览"
+  - text: 内容概述
+  - textbox "内容概述": 项目申报所需绩效材料。
+  - text: 原文页码、章节或表格位置
+  - textbox "原文页码、章节或表格位置": 政策乙，第8行。
+  - text: 适用范围
+  - textbox "适用范围": 项目申报材料核对。
+  - heading "原文定位与摘录" [level=3]
+  - strong: 政策乙
+  - text: · 第 8–8 行 特殊依据词：项目申报应附绩效目标。
+  - button "移除这条依据"
+  - textbox "查找依据资料"
+  - button "搜索"
+  - text: 依据资料
+  - combobox "依据资料":
+    - option "政策乙" [selected]
+  - text: 起始行
+  - spinbutton "起始行": "8"
+  - text: 结束行
+  - spinbutton "结束行": "8"
+  - button "查看原文上下文"
+  - text: 逐字原文摘录
+  - textbox "逐字原文摘录"
+  - button "添加定位依据" [disabled]
+  - heading "数值校验" [level=3]
+  - paragraph: 原文直接记载的数值以摘录核对；求和、乘法等推导采用十进制校验，金额来源、单位和适用条件仍需复核。
+  - text: 计算说明
+  - textbox "计算说明"
+  - text: 运算
+  - combobox "运算":
+    - option "求和" [selected]
+    - option "相乘"
+  - text: 参与计算的数值（用逗号或空格分隔）
+  - textbox "参与计算的数值（用逗号或空格分隔）"
+  - text: 预期结果
+  - textbox "预期结果"
+  - text: 单位
+  - textbox "单位"
+  - button "添加数值校验" [disabled]
+  - text: 整编或复核备注
+  - textbox "整编或复核备注"
+  - button "查看整编记录"
+  - button "取消"
+  - button "保存整编草稿" [disabled]

@@ -20,6 +20,8 @@ export interface PluginConfigViewProps {
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
+    /** Global user-home skill imports, discovery controls, and uninstall actions. */
+    'plugins.skills': { kind: 'single'; scope: 'root' }
     /**
      * One official plugin the Plugins page lists in its Official group after
      * the official bundles: `label` is the card's title and `order` its place.

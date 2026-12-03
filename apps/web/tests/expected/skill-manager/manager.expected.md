@@ -1,0 +1,24 @@
+- heading "Skills" [level=2]
+- paragraph: 导入和管理技能指令及其配套资源，供智能体按需使用。
+- button "刷新 Skills"
+- button "上传 Skill"
+- searchbox "搜索 Skill 名称或描述"
+- list:
+  - listitem:
+    - button "查看 Skill upload-folder": upload-folder
+    - paragraph: 用于验证 Skill 管理与资源导入。
+    - text: 用户 已停用
+    - switch "启用 Skill upload-folder"
+    - button "卸载 Skill upload-folder": 卸载
+  - listitem:
+    - button "查看 Skill upload-markdown": upload-markdown
+    - paragraph: 用于验证 Skill 管理与资源导入。
+    - text: 用户
+    - switch "启用 Skill upload-markdown" [checked]
+    - button "卸载 Skill upload-markdown": 卸载
+  - listitem:
+    - button "查看 Skill upload-zip": upload-zip
+    - paragraph: 用于验证 Skill 管理与资源导入。
+    - text: 用户
+    - switch "启用 Skill upload-zip" [checked]
+    - button "卸载 Skill upload-zip": 卸载

@@ -45,6 +45,11 @@ A plugin toggle updates only `disabled` in the last matching override in the pro
 
 When pnpm 11 blocks dependency scripts, the failed installation reports every pending package name in the profile under `pendingBuilds`, including names left by earlier attempts; a failed run restores `package.json` and `pnpm-lock.yaml` but deliberately not `pnpm-workspace.yaml`, where pnpm records them. The Web plugin page offers **Allow these scripts and retry**; the tool can grant permission on the user's behalf through `approvedBuilds` on `install_bundle`, after the user approves those scripts in the conversation. The service validates pending names; it does not verify conversation approval. Approval persists by package name in this profile, permits commands with the host user's permissions, and survives another installation failure. Only currently undecided names can be approved; existing denials and wildcard rules cannot be overridden through this action. Approval rejects YAML anchors or aliases inside `allowBuilds`. Retry preserves the original activation choice.
 
+<a id="user-skills"></a>
+### User skills
+
+The Web manager imports Markdown, ZIP archives, and complete skill folders into `<profile.home>/skills/<name>`, retaining their resources. Imports share the filesystem provider's frontmatter parser, reject unsafe resource paths and duplicate names, and enforce compressed and expanded byte limits plus a file-count limit before publication. Completed imports never replace an existing active or disabled skill. User-home entries can be previewed, moved into `.disabled` to stop discovery, restored, or uninstalled; other registry sources are read-only. Invalid local entries remain visible for removal. These operations share a user-home writer lock across profiles and publish `plugin-manager/changed` only after success. Filesystem discovery follows its configured user root and watcher; it must include this home for imported skills to reach agents.
+
 ### Configuration
 
 | Field | Default | Meaning |
@@ -53,6 +58,8 @@ When pnpm 11 blocks dependency scripts, the failed installation reports every pe
 | `inspectTimeoutMs` | `20000` | Bound on one registry lookup an inspection runs, in milliseconds. |
 | `outputBytes` | `16384` | Maximum pnpm diagnostic bytes returned per operation; the full output remains in the returned log path. |
 | `lockWaitMs` | `120000` | Maximum time in milliseconds to acquire the profile write lock. |
+| `skillUploadBytes` | `16777216` | Maximum bytes in one skill upload and its expanded resources. |
+| `skillUploadFiles` | `500` | Maximum files in one skill import. |
 
 -----
 

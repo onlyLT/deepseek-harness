@@ -399,9 +399,11 @@ export class ApiSessionAgentController {
   private liveAgent(sessionId: SessionId): ApiSessionAgentResult | undefined {
     const agent = this.ctx.agents.get(sessionId)
     if (agent === undefined) return undefined
-    return hasApiSessionSubagentOwner(this.ctx, agent.session, agent)
-      ? { error: apiSessionSubagentOwnershipError(sessionId) }
-      : { agent }
+    if (hasApiSessionSubagentOwner(this.ctx, agent.session, agent)) return { error: apiSessionSubagentOwnershipError(sessionId) }
+    if (agent.session.header.cwd === undefined) return {
+      error: new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId }),
+    }
+    return { agent }
   }
 
   private async resume(sessionId: SessionId, supplied?: SessionObservation): Promise<Agent> {

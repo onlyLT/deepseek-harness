@@ -13,6 +13,7 @@ const props = () => ({
   host: { name: 'remote-desktop', available: true, fileManager: 'finder' as const },
   phase: undefined,
   onPreview: vi.fn(),
+  onDownload: vi.fn(),
   onAction: vi.fn(),
   t: makeTranslate(en),
 })
@@ -71,6 +72,27 @@ it('opens the right sidebar from either the card or its primary button', () => {
   fireEvent.click(view.getByRole('button', { name: 'Open out/report.pdf in sidebar' }))
   expect(p.onPreview).toHaveBeenCalledTimes(2)
   expect(p.onAction).not.toHaveBeenCalled()
+})
+
+it.each([null, { name: 'server', available: false, fileManager: null }] as const)('downloads independently of desktop availability: %j', (host) => {
+  const p = props()
+  const view = render(<PresentedFileCard {...p} host={host} />)
+  fireEvent.click(view.getByRole('button', { name: 'Download out/report.pdf' }))
+  expect(p.onDownload).toHaveBeenCalledOnce()
+  expect(p.onPreview).not.toHaveBeenCalled()
+  expect(p.onAction).not.toHaveBeenCalled()
+})
+
+it.each([en, zh])('shows download progress, retryable errors, and the size limit in each locale', (dictionary) => {
+  const p = { ...props(), t: makeTranslate(dictionary) }
+  const view = render(<PresentedFileCard {...p} phase="downloading" />)
+  expect(view.getByRole('status').textContent).toContain(dictionary['presented.downloading'])
+  expect((view.getByTitle(dictionary['presented.download']) as HTMLButtonElement).disabled).toBe(true)
+  for (const phase of ['downloadError', 'downloadTooLarge', 'downloaded'] as const) {
+    view.rerender(<PresentedFileCard {...p} phase={phase} />)
+    expect(view.getByRole('status').textContent).toContain(dictionary[`presented.${phase}`])
+    expect((view.getByTitle(dictionary['presented.download']) as HTMLButtonElement).disabled).toBe(false)
+  }
 })
 
 it('localizes reveal failures and accurately reports a directory-only action', () => {

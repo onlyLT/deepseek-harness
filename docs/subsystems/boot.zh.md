@@ -6,6 +6,8 @@
 
 ## 管理记录
 
+`ManagedSkillCatalog` 携带全局管理页的技能条目和导入限制。`ManagedSkill` 标识技能名称、来源、用户目录管理可用性、发现状态，以及可选的文件路径或元数据错误。`SkillUpload` 选择 Markdown、ZIP 或目录导入，并携带相对路径和 base64 文件字节。[用户 Skill](../../packages/boot/plugin-manager/README.zh.md#user-skills)说明持久化、校验和删除归属。
+
 `PluginEntryId` 标识一个 Loader 条目；调用方从 `listPlugins` 获取，不自行拼接 patch id。
 
 `PluginInfo` 包含模块标识、实际启停状态和 fiber 阶段，以及唯一的 `patchId` 或 `readOnlyReason`。
@@ -60,6 +62,41 @@ Source: [`packages/boot/hmr/src/index.ts`](../../packages/boot/hmr/src/index.ts)
 Manage profile files and apply their declared reload lifecycle.
 
 ```ts cordis-catalog
+/**
+ * Read user-home skills, read-only discoveries, and import limits.
+ * @returns metadata including disabled and invalid local skills.
+ */
+@Remote async listSkills(): Promise<ManagedSkillCatalog>
+
+/**
+ * Read instructions for preview without accepting arbitrary filesystem paths.
+ * @param name - skill name.
+ * @param enabled - user-home location; omission reads the registry's winning skill.
+ * @returns Markdown instructions, including frontmatter for user-home entries.
+ */
+@Remote async readSkill(name: string, enabled?: boolean): Promise<string>
+
+/**
+ * Install one validated skill and its resources without replacing an existing name.
+ * @param upload - complete Markdown, ZIP, or directory selection.
+ * @returns the newly installed user-home entry.
+ */
+@Remote uploadSkill(upload: SkillUpload): Promise<ManagedSkill>
+
+/**
+ * Enable or disable discovery of an installed user-home skill.
+ * @param name - user-owned skill name.
+ * @param enabled - desired discovery state.
+ */
+@Remote setSkillEnabled(name: string, enabled: boolean): Promise<void>
+
+/**
+ * Delete a user-home skill and its resources; other sources are read-only.
+ * @param name - user-owned skill name.
+ * @param enabled - current active or disabled location.
+ */
+@Remote removeSkill(name: string, enabled: boolean): Promise<void>
+
 /** Read current plugins, including why a row cannot be changed through the profile patch.
  * @returns Current runtime entries with persistent patch targets.
  */

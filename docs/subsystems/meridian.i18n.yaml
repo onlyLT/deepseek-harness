@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/meridian.md
-meridian.md: 776f3048f8ab0b81d143fc0948853686df4d3541
-meridian.zh.md: 88dbffd8f442924827c48e55eafa3ca4ec80b697
+meridian.md: abb56fa46e32f1d16732332de31df3f8034ac157
+meridian.zh.md: aa60e8bb3b3c8710f10ac23f03a69ea8382853a3

@@ -8,6 +8,8 @@
     "src"
   ],
   "references": [
+    { "path": "../../skill/skill" },
+    { "path": "../../skill/skill-filesystem" },
     {
       "path": "../../../vendor/cordis"
     },

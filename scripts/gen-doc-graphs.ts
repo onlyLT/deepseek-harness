@@ -160,7 +160,7 @@ const SERVICE_ROLES: ServiceRole[] = [
   },
   {
     key: 'officeToPdf', pkg: 'office-to-pdf', title: 'Office to PDF conversion',
-    mode: 'core', consumers: ['client-ui-sidebar-documentpreview'],
+    mode: 'core', consumers: ['client-ui-sidebar-documentpreview', 'meridian-knowledge'],
     note: 'Authorized Office bytes are converted on the Host using the declared native target engine, or Node WASM when no native target is declared.',
   },
   {
@@ -679,6 +679,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     mode: 'core',
     consumers: ['meridian-output-contract'],
     note: 'Owns the meridian_runs storage domain; the output-contract plugin settles run statuses through it.',
+  },
+  {
+    key: 'meridianKnowledge',
+    pkg: 'meridian-knowledge',
+    title: 'Shared source documents and cited Wiki pages',
+    mode: 'core',
+    consumers: ['meridian-knowledge', 'meridian-client-ui-knowledge'],
+    note: 'Indexes read-only source directories, stores shared uploads and cited Wiki revisions, and serves Agent tools and the browser knowledge page. Wiki construction runs in ordinary logged Sessions.',
   },
   {
     key: 'inspector',

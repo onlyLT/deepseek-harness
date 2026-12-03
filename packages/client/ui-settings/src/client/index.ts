@@ -55,7 +55,8 @@ export function apply(ctx: Context): void {
   const schema = new SettingsSchemaService(ctx)
   // Resolved once here, where `remote` is declared in this plugin's own
   // `inject`; the binder hands the same answer to every scope it binds.
-  const persistence = ctx.remote.$host.isLoopback ? 'host' : 'memory'
+  const allowRemoteSettings = (globalThis as { __DSH_REMOTE_SETTINGS__?: unknown }).__DSH_REMOTE_SETTINGS__ === true
+  const persistence = ctx.remote.$host.isLoopback || allowRemoteSettings ? 'host' : 'memory'
   const mirror = new SettingsDescribeMirror(ctx, persistence)
   ctx.effect(() => {
     const disposers = [

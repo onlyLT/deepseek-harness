@@ -1,0 +1,10 @@
+version: 1
+scenario: meridian-knowledge
+profile: headless
+composition: meridian-knowledge
+recording: live
+header:
+  class: meridian-knowledge
+  pin: true
+workspace:
+  setup: knowledge-source-mtimes

@@ -1,0 +1,4 @@
+- navigation "知识库视图":
+  - button "资料列表" [pressed]
+  - button "知识图谱"
+  - button "整编中心"

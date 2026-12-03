@@ -81,6 +81,8 @@ describe('ui-plugin-manager browser plugin', () => {
     expect(b.slots.spec('plugins.item')).toMatchObject({ kind: 'list', scope: 'root' })
     expect(b.slots.spec('plugins.bundle.config')).toMatchObject({ kind: 'keyed', scope: 'root' })
     expect(b.slots.spec('plugins.row.config')).toMatchObject({ kind: 'keyed', scope: 'root' })
+    expect(b.slots.spec('plugins.skills')).toMatchObject({ kind: 'single', scope: 'root' })
+    expect(b.slots.entries('plugins.skills')).toHaveLength(1)
     const face = (entry.inject as unknown as () => PluginManagerFace)()
     expect(face.hooks.configLedger.getSnapshot()).toEqual({ items: [], bundles: new Set(), rows: new Set() })
     // A Host change before the first render is not a reason to read.
@@ -106,6 +108,7 @@ describe('ui-plugin-manager browser plugin', () => {
     await fiber.dispose()
     expect(b.slots.entries('main')).toHaveLength(0)
     expect(b.slots.entries('sidebar.panellist')).toHaveLength(0)
+    expect(b.slots.entries('plugins.skills')).toHaveLength(0)
     b.remote.emit('plugin-manager/changed', [{ reason: 'install' }])
     await Promise.resolve()
     expect(b.list).toHaveBeenCalledTimes(3)

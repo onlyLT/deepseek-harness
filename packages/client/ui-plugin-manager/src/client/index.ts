@@ -24,6 +24,8 @@ import { PluginManagerPage } from './PluginManagerPage.tsx'
 import { PluginsPanelIcon } from './PluginsPanelIcon.tsx'
 import { configLedgerSource } from './config-ledger.ts'
 import { PluginManagerController } from './manager-store.ts'
+import { SkillsController } from './skills-controller.ts'
+import { SkillsSection } from './SkillsSection.tsx'
 import { en, zh, type PluginManagerLocaleKey } from './locales.ts'
 import type {} from './slot-contract.ts'
 
@@ -58,13 +60,16 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-plugin-manager: dictionaries')
   const t = ctx.locale.bind(NS)
   const controller = new PluginManagerController(ctx)
+  const skills = new SkillsController(ctx)
   ctx.effect(() => () => { controller.dispose() }, 'ui-plugin-manager: controller')
+  ctx.effect(() => () => { skills.dispose() }, 'ui-plugin-manager: skill controller')
   // The Host says when what is installed, enabled, or composed changed — from
   // this page, the CLI, or another browser — and streams install output.
   ctx.effect(() => {
     // A page never rendered holds no snapshot to refresh.
     const refresh = (): void => {
       if (controller.getSnapshot().status !== 'idle') void controller.load()
+      skills.refreshIfLoaded()
     }
     const disposers = [
       ctx.remote.$on('plugin-manager/changed', refresh),
@@ -89,8 +94,14 @@ export function apply(ctx: ClientContext): void {
       'plugins.item': { kind: 'list', scope: 'root' },
       'plugins.bundle.config': { kind: 'keyed', scope: 'root' },
       'plugins.row.config': { kind: 'keyed', scope: 'root' },
+      'plugins.skills': { kind: 'single', scope: 'root' },
     },
   }, PluginManagerPage))
+  ctx.slots.inject('plugins.skills', () => ctx.slots.register({
+    name: 'plugins.skills',
+    locale: NS,
+    inject: () => skills.inject(),
+  }, SkillsSection))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',
     id: PANEL_ID,

@@ -1,5 +1,5 @@
 ---
-description: "为 Web profile 添加 dsh-meridian 政务 skill、带输出契约的卡片运行以及浏览器卡片页。"
+description: "为 Web profile 添加政务 skill、卡片运行和共享财政知识库。"
 kind: "package-bundle"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-`dsh-meridian-app` 是随附 `meridian` profile（`dsh --profile meridian`）背后的组合包。它叠在 `@deepseek-ai/dsh-base` 与 `@deepseek-ai/dsh-web-app` 之后，加入七个内置政务 skill、把卡片表单变成独立运行 Session 的 `meridianCards` Host 服务、校验 `output/result.json` 并引导一次纠正重试的输出契约驱动，以及浏览器卡片页。移除该层后，稳定的 Web composition 保持不变。
+`meridian` profile 为 Web UI 添加政务 skill（技能）、任务卡片和共享财政知识库。卡片启动普通会话并检查输出文件。知识库页面可搜索原始资料与 Wiki、展示引用关系，并按需启动 agent（智能体）整理 Wiki。本组合包在 profile 的组合包顺序中位于 `@deepseek-ai/dsh-base` 和 `@deepseek-ai/dsh-web-app` 之后。
 
 ## 目录
 
@@ -34,7 +34,7 @@ pnpm run meridian
 
 `pnpm run meridian` 启动的是构建好的 CLI（`node apps/cli/lib/bin.js --profile meridian`）。不要在源码检出里用 `pnpm dsh` 启动该 profile：`tsx` 加载器会把仓库 tsconfig 的路径别名应用到已构建的 `lib/*.js` 上，导致 `@deepseek-ai/dsh-tools` 被加载两份（一份来自 `src`，一份来自 `lib`），所有工具调用都会以 `Cannot read properties of undefined (reading 'prepare')` 失败。
 
-`meridian` 模板依次组合 `dsh-base`、`dsh-web-app` 和本包。Web 侧栏会多出一个**卡片**入口；每次卡片运行都是一个普通 Session，其工作目录为 `$DSH_HOME/meridian/runs/<runId>/`。
+`meridian` 模板依次组合 `dsh-base`、`dsh-web-app` 和本包。Web 侧栏会多出**卡片**和**知识库**入口；每次卡片运行都是一个普通 Session，其工作目录为 `$DSH_HOME/meridian/runs/<runId>/`。[知识库指南](../../../docs/user/guide/knowledge.zh.md)介绍共享资料与 Wiki 整理。
 
 ### 添加到其他 Web profile
 
@@ -50,6 +50,10 @@ dsh plugin --profile web add @deepseek-ai/dsh-meridian-app
 | `meridian-cards` | [`@deepseek-ai/dsh-meridian-cards`](../../meridian/meridian-cards/README.zh.md) | 卡片发现、prompt 组装、每次运行的独立工作区、运行记录、`meridianCards` Remote |
 | `meridian-output-contract` | [`@deepseek-ai/dsh-meridian-output-contract`](../../meridian/meridian-output-contract/README.zh.md) | `output/result.json` 校验与每次运行一次纠正重试 |
 | `ui-meridian-cards` | [`@deepseek-ai/dsh-meridian-client-ui-cards`](../../meridian/meridian-client-ui-cards/README.zh.md) | 浏览器卡片页 |
+| `meridian-knowledge` | [`@deepseek-ai/dsh-meridian-knowledge`](../../meridian/meridian-knowledge/README.zh.md) | 共享原文与 Wiki 存储、搜索、分类、引用及智能体 Wiki 任务 |
+| `meridian-knowledge-tools` | [`@deepseek-ai/dsh-meridian-knowledge/tools`](../../meridian/meridian-knowledge/README.zh.md) | 智能体的知识检索与 Wiki 写入工具 |
+| `meridian-knowledge-download` | [`@deepseek-ai/dsh-meridian-knowledge/download`](../../meridian/meridian-knowledge/README.zh.md) | 已索引资料的认证下载 |
+| `ui-meridian-knowledge` | [`@deepseek-ai/dsh-meridian-client-ui-knowledge`](../../meridian/meridian-client-ui-knowledge/README.zh.md) | 浏览器知识库页面与图谱 |
 
 ### 部署到内网服务器
 
@@ -90,11 +94,11 @@ journalctl -u dsh-meridian -n 50 | grep 'dsh web:'
 <details>
 <summary>实现内部 — 点击展开</summary>
 
-本包的运行时内容就是 [`cordis.patch.yml`](cordis.patch.yml)：一个 `insert` 列表加入上述四行。每一行都是新增；本组合包不覆盖任何 base 或 Web 行，也不持有可变状态。
+本包的运行时内容就是 [`cordis.patch.yml`](cordis.patch.yml)：一个 `insert` 列表加入上述各行。每一行都是新增；本组合包不覆盖任何 base 或 Web 行，也不持有可变状态。
 
 | 文件 | 角色 |
 |---|---|
-| [`cordis.patch.yml`](cordis.patch.yml) | 包含四个 meridian 行的有序 patch |
+| [`cordis.patch.yml`](cordis.patch.yml) | 包含 Meridian 各行的有序 patch |
 | [`src/index.ts`](src/index.ts) | 空模块入口；patch 才是运行时内容 |
 | — | 不发布运行时 invariant 伴随包；本包只携带静态 profile patch。 |
 
@@ -117,14 +121,14 @@ journalctl -u dsh-meridian -n 50 | grep 'dsh web:'
 
 #### KV Cache 影响
 
-本组合包自身不添加任何模型请求内容；skill、卡片和输出契约插件各自负责其 prompt 与缓存影响。
+本组合包自身不添加任何模型请求内容；skill、卡片、输出契约和知识库插件各自负责其 prompt 与缓存影响。
 
 ## 已知限制与延期工作
 
 <a id="known-limitations-and-deferred-work"></a>
 
 - **有序组合** — `dsh-base`、`dsh-web-app` 与本包必须保持该顺序；卡片页依赖 Web 运行时。
-- **仅单用户** — 本组合包沿用 Web 界面的信任模型；未加入登录或按用户的运行归属。
+- **共享授权** — 已认证的浏览器共享服务器上的资料与运行；本组合包不添加个人账户、知识库权限或按用户的所有权。
 - **延期到后续阶段** — 卡片编辑器、AI 起草卡片、zip 导入导出、业务指标看板、人民币成本核算、分级审批策略。
 
 <a id="dev-note"></a>

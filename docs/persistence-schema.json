@@ -38044,7 +38044,7 @@
         ]
       },
       "names": [
-        "event:agent/inbox/spliced.data.inserted[0].source[11]"
+        "event:agent/inbox/spliced.data.inserted[0].source[13]"
       ],
       "sources": [
         "packages/api/session-controller/src/types.ts:381"

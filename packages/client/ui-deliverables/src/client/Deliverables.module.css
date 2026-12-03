@@ -18,8 +18,12 @@
 .description { overflow: hidden; color: var(--dsw-alias-label-tertiary); font-size: 10px; font-weight: 400; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .description[data-error='true'] { color: var(--dsw-alias-state-error-primary); }
 .previewHint { display: none; }
-.file:hover .secondaryText { display: none; }
-.file:hover .previewHint { display: inline; }
+.file:hover .description:not([role='status']) .secondaryText { display: none; }
+.file:hover .description:not([role='status']) .previewHint { display: inline; }
+.fileActions { display: inline-flex; flex: none; align-items: center; gap: 6px; pointer-events: auto; }
+.download { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-button-floating-fill); color: var(--dsw-alias-label-primary); cursor: pointer; }
+.download:hover:not(:disabled), .download:focus-visible { background: var(--dsw-alias-interactive-bg-hover); }
+.download:disabled { color: var(--dsw-alias-label-dimmed); cursor: not-allowed; }
 .split { display: inline-flex; flex: none; align-items: stretch; box-sizing: border-box; height: 28px; overflow: hidden; pointer-events: auto; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-button-floating-fill); }
 .menuAnchor { align-self: stretch; }
 .open, .chevron { display: inline-flex; align-items: center; justify-content: center; border: 0; background: none; color: var(--dsw-alias-label-primary); cursor: pointer; font-family: var(--dsw-font-family); }
@@ -32,4 +36,4 @@
 .toggle:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .toggle svg { flex: none; width: 14px; height: 14px; }
 @container (max-width: 620px) { .presented { grid-template-columns: minmax(0, 1fr); } }
-@media (pointer: coarse) { .split { min-height: 44px; } .open, .chevron { min-width: 44px; } }
+@media (pointer: coarse) { .split, .download { min-height: 44px; } .open, .chevron, .download { min-width: 44px; } }

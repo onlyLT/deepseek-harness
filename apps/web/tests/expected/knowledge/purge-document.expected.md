@@ -1,0 +1,20 @@
+- dialog "永久删除本地文件":
+  - heading "永久删除本地文件" [level=2]
+  - button "取消":
+    - img
+  - paragraph: 此操作会真实删除本地原件、Wiki 和整编文件，所有共享用户均无法从回收站恢复。
+  - paragraph: 仅删除以下清单中的文件。来源目录、未收录文件、其他资料及会话记录保留。
+  - strong: 政策乙
+  - code: 政策乙.md
+  - paragraph: 涉及 1 份资料、1 个本地文件。
+  - list:
+    - listitem:
+      - code: <POLICY_FILE>
+      - text: 134 字节
+  - text: 输入上方文件名或知识库完整名称
+  - textbox "输入上方文件名或知识库完整名称": 政策乙
+  - checkbox "我已核对本地路径，确认永久删除且理解此操作不可恢复。" [checked]
+  - text: 我已核对本地路径，确认永久删除且理解此操作不可恢复。
+  - button "取消"
+  - button "重新读取删除清单"
+  - button "确认永久删除本地文件" [disabled]

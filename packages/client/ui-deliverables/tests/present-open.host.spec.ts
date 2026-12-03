@@ -13,7 +13,7 @@ import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import type { SessionEventReadRequest } from '@deepseek-ai/dsh-session-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { registerPresentOpen } from '../src/present-open.ts'
-import { presentedFileUrl, PRESENT_OPEN_PATH } from '../src/presented.ts'
+import { presentedDownloadUrl, presentedFileUrl, PRESENT_DOWNLOAD_PATH, PRESENT_OPEN_PATH } from '../src/presented.ts'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -54,7 +54,10 @@ async function fixture() {
   const open = (query = '?sessionId=owner&seq=7&index=0', signal?: AbortSignal) => handler.fetch(new Request(
     `http://localhost${PRESENT_OPEN_PATH}${query}`, { method: 'POST', signal: signal ?? null },
   ))
-  return { root, cwd, ctx, fiber, file, session, readEvent, open, opener, handler, resolveAgent }
+  const download = (query = '?sessionId=owner&seq=7&index=0', signal?: AbortSignal) => handler.fetch(new Request(
+    `http://localhost${PRESENT_DOWNLOAD_PATH}${query}`, { signal: signal ?? null },
+  ))
+  return { root, cwd, ctx, fiber, file, session, readEvent, open, download, opener, handler, resolveAgent }
 }
 
 describe('Presented workspace file native open route', () => {
@@ -63,7 +66,6 @@ describe('Presented workspace file native open route', () => {
     const source = await realpath(join(cwd, file.path))
     expect(presentedFileUrl(SessionId('owner'), 7, 0)).toBe(`${PRESENT_OPEN_PATH}?sessionId=owner&seq=7&index=0`)
     expect((await handler.fetch(new Request(`http://localhost${PRESENT_OPEN_PATH}`))).status).toBe(404)
-    expect((await handler.fetch(new Request('http://localhost/api/present.download?sessionId=owner&seq=7&index=0'))).status).toBe(404)
     for (const contents of ['current source', 'edited source']) {
       await writeFile(source, contents)
       const response = await open()
@@ -128,20 +130,29 @@ describe('Presented workspace file native open route', () => {
     expect(opener).not.toHaveBeenCalled()
   })
 
-  it('opens external regular files through absolute and relative paths but refuses final symlinks', async () => {
-    const { root, cwd, file, open, opener } = await fixture()
+  it('opens and downloads external regular files through absolute and relative paths', async () => {
+    const { root, file, open, download, opener } = await fixture()
+    const outside = join(root, 'outside.txt')
+    await writeFile(outside, 'outside')
+    for (const path of ['../outside.txt', outside]) {
+      file.path = path
+      expect((await open()).status).toBe(204)
+      expect(opener.mock.lastCall?.[0].path).toBe(await realpath(outside))
+      expect(await (await download()).text()).toBe('outside')
+    }
+  })
+
+  // File symlinks on Windows require Developer Mode or an elevated token.
+  it.skipIf(process.platform === 'win32')('refuses final symlinks for native actions and downloads', async () => {
+    const { root, cwd, file, open, download, opener } = await fixture()
     const outside = join(root, 'outside.txt')
     await writeFile(outside, 'outside')
     const source = join(cwd, file.path)
     await unlink(source)
     await symlink(outside, source)
     expect((await open()).status).toBe(404)
+    expect((await download()).status).toBe(404)
     expect(opener).not.toHaveBeenCalled()
-    for (const path of ['../outside.txt', outside]) {
-      file.path = path
-      expect((await open()).status).toBe(204)
-      expect(opener.mock.lastCall?.[0].path).toBe(await realpath(outside))
-    }
   })
 
   it('reports query and launcher failures without leaking Host paths and allows retry', async () => {
@@ -232,4 +243,112 @@ it('uses the deployment workspace root when the viewed Session has no cwd', asyn
   delete session.cwd
   expect((await open()).status).toBe(204)
   expect(opener.mock.lastCall?.[0].path).toBe(await realpath(join(cwd, file.path)))
+})
+
+describe('Presented file browser download route', () => {
+  it('downloads exact current binary bytes and a Unicode filename without a desktop or Host mapping', async () => {
+    const { ctx, cwd, file, download, opener, resolveAgent, fiber } = await fixture()
+    vi.spyOn(ctx.sessionController, 'workspaceDesktop').mockReturnValue({ name: 'server', available: false, fileManager: null })
+    vi.spyOn(ctx.fs, 'processPathFromHostPath').mockReturnValue(undefined)
+    expect(presentedDownloadUrl(SessionId('owner'), 7, 0)).toBe('/api/present.download?sessionId=owner&seq=7&index=0')
+    for (const bytes of [Uint8Array.of(80, 75, 0, 255), Uint8Array.of(0, 128, 254), new Uint8Array()]) {
+      await writeFile(join(cwd, file.path), bytes)
+      const response = await download()
+      expect(response.status).toBe(200)
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes)
+      expect(response.headers.get('content-disposition')).toBe(`attachment; filename*=UTF-8''${encodeURIComponent(file.path)}`)
+      expect(response.headers.get('content-type')).toBe('application/octet-stream')
+      expect(response.headers.get('content-length')).toBe(String(bytes.length))
+      expect(response.headers.get('cache-control')).toBe('no-store')
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+    }
+    expect(opener).not.toHaveBeenCalled()
+    expect(resolveAgent).not.toHaveBeenCalled()
+    expect(ctx.get('attachments')).toBeUndefined()
+    await fiber.dispose()
+    expect((await download()).status).toBe(404)
+  })
+
+  it('uses the viewed fork workspace and the deployment fallback', async () => {
+    const { root, cwd, session, readEvent, file, download } = await fixture()
+    const fork = join(root, 'fork')
+    await mkdir(fork)
+    await writeFile(join(fork, file.path), 'fork bytes')
+    session.cwd = fork
+    readEvent.mockResolvedValueOnce({ session, target: { type: 'deliverables/presented', data: { turn: 1, callId: 'inherited', files: [file] } } as SessionEvent })
+    expect(await (await download('?sessionId=fork&seq=7&index=0')).text()).toBe('fork bytes')
+    delete session.cwd
+    await writeFile(join(cwd, file.path), 'fallback bytes')
+    expect(await (await download()).text()).toBe('fallback bytes')
+  })
+
+  it('encodes Unicode and punctuation in attachment filenames', async () => {
+    const { cwd, file, download } = await fixture()
+    file.path = "日记 (final)'.docx"
+    await writeFile(join(cwd, file.path), 'document')
+    const response = await download()
+    expect(response.headers.get('content-disposition')).toBe(`attachment; filename*=UTF-8''${encodeURIComponent('日记')}%20%28final%29%27.docx`)
+  })
+
+  it.each(['', '?seq=7&index=0', '?sessionId=owner&seq=7', '?sessionId=owner&seq=-1&index=0'])('rejects invalid coordinates: %s', async (query) => {
+    const { download, readEvent } = await fixture()
+    expect((await download(query)).status).toBe(400)
+    expect(readEvent).not.toHaveBeenCalled()
+  })
+
+  it('refuses missing Sessions, events, declarations, directories, and removed files', async () => {
+    const { download, readEvent, session, file, cwd } = await fixture()
+    for (const query of ['?sessionId=other&seq=7&index=0', '?sessionId=owner&seq=8&index=0', '?sessionId=owner&seq=7&index=1']) {
+      expect((await download(query)).status).toBe(404)
+    }
+    readEvent.mockResolvedValueOnce({ session, target: { type: 'turn/start' } as SessionEvent })
+    expect((await download()).status).toBe(404)
+    await unlink(join(cwd, file.path))
+    expect((await download()).status).toBe(404)
+    file.path = '.'
+    expect((await download()).status).toBe(404)
+  })
+
+  it('applies the complete-file cap without returning truncated content', async () => {
+    const { download, cwd, file } = await fixture()
+    await writeFile(join(cwd, file.path), new Uint8Array(1024))
+    expect((await (await download()).arrayBuffer()).byteLength).toBe(1024)
+    await writeFile(join(cwd, file.path), new Uint8Array(1025))
+    const response = await download()
+    expect(response.status).toBe(413)
+    expect(response.headers.get('content-disposition')).toBeNull()
+    expect(await response.text()).toBe('Presented file unavailable.')
+  })
+
+  it('reports read failures without leaking paths and permits a later retry', async () => {
+    const { ctx, download } = await fixture()
+    vi.spyOn(ctx.workspaceFiles, 'readAll').mockRejectedValueOnce(new Error('/private/host/path'))
+    const response = await download()
+    expect(response.status).toBe(500)
+    expect(await response.text()).not.toContain('/private/host/path')
+    expect((await download()).status).toBe(200)
+  })
+
+  it('aborts and awaits an in-flight read on disposal', async () => {
+    const { ctx, fiber, download } = await fixture()
+    const entered = Promise.withResolvers<undefined>()
+    const aborted = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    vi.spyOn(ctx.workspaceFiles, 'readAll').mockImplementation(async (_scope, _path, signal) => {
+      signal.addEventListener('abort', () => { aborted.resolve(undefined) }, { once: true })
+      entered.resolve(undefined)
+      await release.promise
+      signal.throwIfAborted()
+      throw new Error('read unexpectedly continued')
+    })
+    const request = download().catch((error: unknown) => error)
+    await entered.promise
+    let disposed = false
+    const disposal = fiber.dispose().then(() => { disposed = true })
+    await aborted.promise
+    expect(disposed).toBe(false)
+    release.resolve(undefined)
+    await Promise.all([request, disposal])
+    expect(disposed).toBe(true)
+  })
 })

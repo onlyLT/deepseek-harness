@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Meridian</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<body><main>
+<header><span class="brand">MERIDIAN</span><h1 data-text="title"></h1><p data-text="subtitle"></p></header>
+<section id="login"><h2 data-text="loginTitle"></h2><label for="token" data-text="tokenLabel"></label><input id="token" type="password" autocomplete="off"><button id="connect" data-text="connect"></button><p class="hint" data-text="tokenHelp"></p></section>
+<section id="controls" hidden>
+<div class="row"><h2 data-text="current"></h2><code id="version"></code><button id="logout" class="secondary" data-text="logout"></button></div>
+<div class="upload"><label for="package" data-text="choose"></label><input id="package" type="file" accept=".mup"><p class="hint" data-text="packageHelp"></p><button id="upload" data-text="upload"></button><progress id="progress" max="100" value="0" hidden></progress></div>
+<div id="release" hidden><h2 data-text="target"></h2><code id="target"></code><pre id="notes"></pre></div>
+<label class="confirm"><input id="confirm" type="checkbox"><span data-text="confirm"></span></label>
+<div class="row"><button id="apply" disabled data-text="apply"></button><button id="rollback" disabled class="secondary" data-text="rollback"></button></div>
+<p class="hint" data-text="rollbackHelp"></p>
+</section>
+<section aria-live="polite"><h2 data-text="status"></h2><p id="status" data-text="initial"></p><pre id="detail"></pre><p id="error" role="alert"></p></section>
+<footer data-text="footer"></footer>
+</main></body></html>

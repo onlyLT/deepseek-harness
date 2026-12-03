@@ -1,13 +1,14 @@
-/** Shared native-open status for delivery cards, the changed-files card, and closing-message file mentions. */
+/** Delivery downloads and native-file actions share pending state and plugin-owned cancellation. */
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { changedFileUrl } from '../changes.ts'
-import { presentedFileUrl, PRESENT_HOST_PATH, isPresentedHost, type PresentedAction, type PresentedHost } from '../presented.ts'
+import { presentedDownloadUrl, presentedFileUrl, PRESENT_HOST_PATH, isPresentedHost, type PresentedAction, type PresentedHost } from '../presented.ts'
 
-/** State of the latest explicit open gesture for one saved file. */
+/** State of the latest explicit download or native action for one file. */
 export type PresentedOpenPhase = 'opening' | 'opened' | 'revealing' | 'revealed' | 'error' | 'revealError' | 'nativeUnavailable'
+  | 'downloading' | 'downloaded' | 'downloadError' | 'downloadTooLarge'
 
-/** One browser plugin's file-open requests, cancelled when that plugin is disposed. */
+/** One browser plugin's file-action requests, cancelled when that plugin is disposed. */
 export class PresentedOpenController {
   /** File action URLs key the state across Sessions, turns, and both clickable surfaces. */
   readonly state = createSnapshotStore<Record<string, PresentedOpenPhase | undefined>>({})
@@ -42,11 +43,28 @@ export class PresentedOpenController {
     return this.openUrl(changedFileUrl(sessionId, seq, index), 'open')
   }
 
-  private async openUrl(url: string, action: PresentedAction): Promise<void> {
+  /**
+   * Save a declared file's current bytes through the browser, without a Host desktop.
+   * @param sessionId - viewed Session.
+   * @param seq - delivery event sequence.
+   * @param index - original file index in the event.
+   * @param name - filename offered to the browser download manager.
+   * @returns after the browser receives the file or a retryable error is published.
+   */
+  download(sessionId: SessionId, seq: number, index: number, name: string): Promise<void> {
+    const key = presentedFileUrl(sessionId, seq, index)
+    return this.perform(key, 'downloading', () => this.requestDownload(key, presentedDownloadUrl(sessionId, seq, index), name))
+  }
+
+  private openUrl(url: string, action: PresentedAction): Promise<void> {
+    return this.perform(url, action === 'open' ? 'opening' : 'revealing', () => this.request(url, action))
+  }
+
+  private async perform(url: string, starting: PresentedOpenPhase, request: () => Promise<void>): Promise<void> {
     const phase = this.state.getSnapshot()[url]
-    if (this.lifetime.signal.aborted || phase === 'opening' || phase === 'revealing') return
-    this.state.update((state) => { state[url] = action === 'open' ? 'opening' : 'revealing' })
-    const task = this.request(url, action)
+    if (this.lifetime.signal.aborted || phase === 'opening' || phase === 'revealing' || phase === 'downloading') return
+    this.state.update((state) => { state[url] = starting })
+    const task = request()
     this.pending.add(task)
     try {
       await task
@@ -101,6 +119,33 @@ export class PresentedOpenController {
   async dispose(): Promise<void> {
     this.lifetime.abort()
     await Promise.all(this.pending)
+  }
+
+  private async requestDownload(key: string, url: string, name: string): Promise<void> {
+    let phase: PresentedOpenPhase = 'downloadError'
+    try {
+      const response = await fetch(url, { signal: this.lifetime.signal })
+      if (response.ok) {
+        const blob = await response.blob()
+        this.lifetime.signal.throwIfAborted()
+        const objectUrl = URL.createObjectURL(blob)
+        const anchor = document.createElement('a')
+        try {
+          anchor.href = objectUrl
+          anchor.download = name
+          document.body.append(anchor)
+          anchor.click()
+          phase = 'downloaded'
+        } finally {
+          anchor.remove()
+          URL.revokeObjectURL(objectUrl)
+        }
+      } else if (response.status === 413) phase = 'downloadTooLarge'
+    } catch (_error: unknown) {
+      // Read and browser-save failures leave the file available for another gesture.
+      phase = 'downloadError'
+    }
+    if (!this.lifetime.signal.aborted) this.state.update((state) => { state[key] = phase })
   }
 
   private async request(url: string, action: PresentedAction): Promise<void> {

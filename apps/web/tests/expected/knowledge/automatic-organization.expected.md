@@ -1,0 +1,25 @@
+- dialog "整编结果":
+  - heading "整编结果" [level=2]
+  - button "取消":
+    - img
+  - strong: 年度预算说明
+  - text: Agent 已整编
+  - paragraph: Agent 负责整编、溯源与校验，通过后自动完成，无需逐份人工复核。可查看依据、问题及版本，按需纠正结果。
+  - button "让 Agent 重新整理"
+  - button "查看任务记录"
+  - button "编辑整编结果"
+  - term: 内容概述
+  - definition:
+    - paragraph: 新增项目应填写年度绩效目标。
+  - term: 原文页码、章节或表格位置
+  - definition: 第1行
+  - term: 适用范围
+  - definition: 未提取或原文未载明
+  - heading "原文定位与摘录" [level=3]
+  - strong: 年度预算说明
+  - text: · 第 1–1 行 共享检索验证词：新增项目应填写年度绩效目标。
+  - heading "数值校验" [level=3]
+  - paragraph: 原文直接记载的数值以摘录核对；求和、乘法等推导采用十进制校验，金额来源、单位和适用条件仍需复核。
+  - button "查看整编记录"
+  - button "取消"
+  - button "保存整编草稿" [disabled]

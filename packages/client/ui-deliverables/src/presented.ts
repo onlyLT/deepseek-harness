@@ -1,10 +1,13 @@
-/** Validate declared workspace paths and address their native-open actions. */
+/** Validate declared workspace paths and address their file actions. */
 import type { PresentedFile } from '@deepseek-ai/dsh-tool-present/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 
 /** Authenticated POST route for opening a workspace file on the Host desktop. */
 export const PRESENT_OPEN_PATH = '/api/present.open'
+
+/** Authenticated GET route for downloading a declared workspace file. */
+export const PRESENT_DOWNLOAD_PATH = '/api/present.download'
 
 /** Authenticated desktop availability and destination metadata. */
 export const PRESENT_HOST_PATH = '/api/present.host'
@@ -53,6 +56,17 @@ export function isPresentedFile(value: unknown): value is PresentedFile {
  */
 export function presentedFileUrl(sessionId: SessionId, seq: number, index: number): string {
   return `${PRESENT_OPEN_PATH}?${new URLSearchParams({ sessionId, seq: String(seq), index: String(index) })}`
+}
+
+/**
+ * Address a declared file's current bytes for browser download.
+ * @param sessionId - viewed Session.
+ * @param seq - delivery event sequence.
+ * @param index - original file index in the event.
+ * @returns same-origin download URL.
+ */
+export function presentedDownloadUrl(sessionId: SessionId, seq: number, index: number): string {
+  return `${PRESENT_DOWNLOAD_PATH}?${new URLSearchParams({ sessionId, seq: String(seq), index: String(index) })}`
 }
 
 /**

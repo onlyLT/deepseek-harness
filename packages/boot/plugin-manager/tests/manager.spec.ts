@@ -17,6 +17,8 @@ import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { Group } from '@deepseek-ai/cordis-plugin-loader'
 import * as operations from '../src/operations.ts'
 import { parse, parseDocument } from 'yaml'
+import SkillRegistry from '@deepseek-ai/dsh-skill'
+import * as SkillFilesystem from '@deepseek-ai/dsh-skill-filesystem'
 
 async function fixture(reload: 'live' | 'startup' = 'live', overlay = false, prepare?: (ctx: Context) => void, config: Config = {}, packageManager?: ProfileContext['packageManager']) {
   // pnpm resolves workspace roots through native realpath, including Windows 8.3 aliases.
@@ -78,6 +80,40 @@ it('lists bundle versions and current-profile plugin targets', async () => {
       rows: [{ rowId: 'managed', moduleName: pathToFileURL(join(dir, 'node_modules', 'extra', 'plugin.mjs')).href, entryId: 'include:managed' }], overrides: [],
     },
   ])
+})
+
+it('manages skills through the loaded service and refreshes the real discovery provider', async () => {
+  const { ctx, manager, profile } = await fixture('startup')
+  await ctx.plugin(SkillRegistry)
+  await ctx.plugin(SkillFilesystem, { dshHome: profile.home, agentsHome: join(profile.home, 'agents'), watch: false })
+  expect((await manager.listSkills()).skills).toEqual([])
+  const content = '---\nname: managed-example\ndescription: A managed skill.\n---\nUse this skill.\n'
+  const upload = { kind: 'markdown' as const, files: [{ path: 'SKILL.md', data: Buffer.from(content).toString('base64') }] }
+  const changes: PluginChange[] = []
+  ctx.on('plugin-manager/changed', (change) => { changes.push(change) })
+  await manager.uploadSkill(upload)
+  expect(await manager.readSkill('managed-example', true)).toBe(content)
+  expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['managed-example'])
+  expect(await manager.readSkill('managed-example')).toBe('Use this skill.')
+  await manager.setSkillEnabled('managed-example', false)
+  expect((await manager.listSkills()).skills).toMatchObject([{ name: 'managed-example', enabled: false }])
+  expect((await ctx.skills.list()).map(skill => skill.name)).toEqual([])
+  await manager.setSkillEnabled('managed-example', true)
+  expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['managed-example'])
+  await manager.removeSkill('managed-example', true)
+  expect((await ctx.skills.list()).map(skill => skill.name)).toEqual([])
+  expect(existsSync(join(profile.home, 'skills/managed-example'))).toBe(false)
+  expect(changes).toEqual(Array.from({ length: 4 }, () => ({ reason: 'skill' })))
+})
+
+it('serializes concurrent skill imports across one user home without replacing a winner', async () => {
+  const { manager } = await fixture('startup')
+  const content = '---\nname: concurrent-skill\ndescription: Keep one installation.\n---\nBody.\n'
+  const upload = { kind: 'markdown' as const, files: [{ path: 'SKILL.md', data: Buffer.from(content).toString('base64') }] }
+  const results = await Promise.allSettled([manager.uploadSkill(upload), manager.uploadSkill(upload)])
+  expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+  expect(results.find(result => result.status === 'rejected')).toMatchObject({ reason: { details: { reason: 'conflict' } } })
+  expect(await manager.readSkill('concurrent-skill', true)).toBe(content)
 })
 
 it('describes a bundle by its manifest and patch: one-liner, rows without a live entry, and the built-in rows it changes', async () => {

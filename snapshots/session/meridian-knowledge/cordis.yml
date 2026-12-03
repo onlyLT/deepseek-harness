@@ -1,0 +1,20 @@
+- id: llm-deepseek
+  config:
+    thinking: disabled
+    reasoningEffort: off
+    models:
+      - id: deepseek-v4-flash
+
+- insert:
+    - id: workspace
+      name: '@deepseek-ai/dsh-workspace'
+    - id: meridian-knowledge
+      name: '@deepseek-ai/dsh-meridian-knowledge'
+      config:
+        roots:
+          - id: fiscal
+            name: 财政测试知识库
+            path: !!js process.cwd() + '/knowledge'
+        dataDir: !!js dshHomePath('knowledge')
+    - id: meridian-knowledge-tools
+      name: '@deepseek-ai/dsh-meridian-knowledge/tools'

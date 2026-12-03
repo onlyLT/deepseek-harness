@@ -1,0 +1,667 @@
+/** Shared-library persistence, immutable sources, and Agent launch behavior. */
+import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import MeridianKnowledge from '../src/index.ts'
+import type { Config } from '../src/index.ts'
+import type { CollectionId, KnowledgeId } from '../src/types.ts'
+import { KnowledgeStore } from '../src/store.ts'
+
+const directories: string[] = []
+const contexts: Context[] = []
+const collection = 'policies' as CollectionId
+
+afterEach(async () => {
+  for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
+  for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true })
+})
+
+async function fixture() {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-knowledge-service-')))
+  directories.push(root)
+  const sources = join(root, 'sources')
+  const dataDir = join(root, 'managed')
+  await mkdir(join(sources, 'wiki'), { recursive: true })
+  await mkdir(join(sources, 'originals'))
+  const original = join(sources, 'originals', '支出标准.txt')
+  const wiki = join(sources, 'wiki', '政策综述.md')
+  await writeFile(original, '财政支出标准按适用年度执行。\n')
+  await writeFile(wiki, '# 政策综述\n[支出标准](../originals/支出标准.txt)\n')
+  return { root, sources, dataDir, original, wiki }
+}
+
+function hostContext() {
+  const ctx = new Context()
+  contexts.push(ctx)
+  const followup = vi.fn()
+  const dispose = vi.fn(async () => {})
+  const attachSession = vi.fn(async () => {})
+  const detachSession = vi.fn(async () => {})
+  const create = vi.fn(async (input: { sessionId: string; setup?: (ctx: Context) => Promise<void> }) => {
+    await input.setup?.(ctx)
+    return { agent: { session: { id: input.sessionId }, followup }, dispose }
+  })
+  const workspaceCreate = vi.fn(async (path: string) => ({ id: 'knowledge-test-workspace', path, attachSession, detachSession }))
+  const workspaceDelete = vi.fn(async (_id: string) => true)
+  const currentSelection = vi.fn(() => ({ provider: 'mock', model: 'test-model' }))
+  ctx.provide('agents', { create })
+  ctx.provide('agentDefaultModel', { currentSelection })
+  ctx.provide('workspaceRegistry', { create: workspaceCreate, delete: workspaceDelete })
+  return { ctx, followup, dispose, attachSession, detachSession, create, workspaceCreate, workspaceDelete, currentSelection }
+}
+
+async function mount(paths: Awaited<ReturnType<typeof fixture>>, config: Partial<Config> = {}) {
+  const host = hostContext()
+  await host.ctx.plugin(MeridianKnowledge, {
+    roots: [{ id: collection, name: '政策库', path: paths.sources }], dataDir: paths.dataDir, autoOrganizeUploads: false, ...config,
+  })
+  return { ...host, service: host.ctx.meridianKnowledge }
+}
+
+describe('shared fiscal knowledge service', () => {
+  it('requires a current exact-name preview before deleting an imported original and its extraction data', async () => {
+    const paths = await fixture()
+    const first = await mount(paths)
+    const original = first.service.search({ query: '', kind: 'source' }).items[0]!
+    const target = { kind: 'document' as const, id: original.id }
+    await expect(first.service.previewPurge(target)).rejects.toThrow('recycle-bin document')
+    await first.service.parse(original.id)
+    await first.service.saveCuration({ id: original.id, fields: [], evidence: [], calculations: [], note: '整编内容' })
+    await first.service.deleteDocuments([original.id])
+    const preview = await first.service.previewPurge(target)
+    expect(preview.files.map(file => file.path)).toContain(paths.original)
+    expect(preview.files.some(file => file.path.endsWith(`${original.id}.json`))).toBe(true)
+    await expect(first.service.purgeTrash({ token: preview.token, confirmation: original.name, acknowledged: false })).rejects.toThrow('exact name')
+    await expect(first.service.purgeTrash({ token: preview.token, confirmation: '错误名称', acknowledged: true })).rejects.toThrow('exact name')
+    await writeFile(paths.original, '预览之后发生变更。')
+    await expect(first.service.purgeTrash({ token: preview.token, confirmation: original.name, acknowledged: true })).rejects.toThrow('targets changed')
+    expect(await readFile(paths.original, 'utf8')).toContain('发生变更')
+    const refreshed = await first.service.previewPurge(target)
+    await first.service.purgeTrash({ token: refreshed.token, confirmation: original.name, acknowledged: true })
+    for (const file of refreshed.files) await expect(stat(file.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(paths.wiki, 'utf8')).toContain('政策综述')
+    expect(first.service.trash().documents).toEqual([])
+    await first.ctx.fiber.dispose()
+    const second = await mount(paths)
+    expect(second.service.search({ query: '' }).total).toBe(1)
+    await expect(second.service.restoreDocuments([original.id])).rejects.toThrow('cannot be restored')
+    await expect(second.service.purgeTrash({ token: refreshed.token, confirmation: original.name, acknowledged: true })).rejects.toThrow('preview expired')
+  })
+
+  it('permanently removes every owned Wiki revision while retaining its cited original', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths)
+    const source = service.search({ query: '', kind: 'source' }).items[0]!
+    const request = { collectionId: collection, title: '可删除 Wiki', content: '第一版', sourceIds: [source.id] }
+    const wiki = await service.writeWiki(request)
+    const first = await service.sourceFile(wiki.id)
+    await service.writeWiki({ ...request, id: wiki.id, content: '第二版' })
+    const second = await service.sourceFile(wiki.id)
+    await service.deleteDocuments([wiki.id])
+    const preview = await service.previewPurge({ kind: 'document', id: wiki.id })
+    expect(preview.files.map(file => file.path)).toEqual(expect.arrayContaining([first.path, second.path]))
+    expect(preview.files.map(file => file.path)).not.toContain(paths.original)
+    await service.purgeTrash({ token: preview.token, confirmation: wiki.name, acknowledged: true })
+    await expect(stat(first.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(stat(second.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(paths.original, 'utf8')).toContain('财政支出标准')
+  })
+
+  it('purges collection documents including trashed children while retaining unindexed files and other collections', async () => {
+    const paths = await fixture()
+    await writeFile(join(paths.sources, 'README.md'), '未收录的目录说明')
+    const first = await mount(paths)
+    const other = await first.service.createCollection({ name: '保留库' })
+    const retained = await first.service.upload({ collectionId: other.id, name: '保留.txt', data: Buffer.from('保留内容').toString('base64') })
+    const retainedPath = (await first.service.sourceFile(retained.id)).path
+    const upload = await first.service.upload({ collectionId: collection, name: '先移入回收站.txt', data: Buffer.from('删除内容').toString('base64') })
+    const uploadPath = (await first.service.sourceFile(upload.id)).path
+    await first.service.deleteDocuments([upload.id])
+    await first.service.deleteCollection(collection)
+    const preview = await first.service.previewPurge({ kind: 'collection', id: collection })
+    expect(preview.documents).toBe(3)
+    expect(preview.files.map(file => file.path)).toEqual(expect.arrayContaining([paths.original, paths.wiki, uploadPath]))
+    await first.service.purgeTrash({ token: preview.token, confirmation: '政策库', acknowledged: true })
+    expect(first.service.trash()).toEqual({ documents: [], collections: [], purging: [] })
+    expect(await readFile(retainedPath, 'utf8')).toBe('保留内容')
+    expect(await readFile(join(paths.sources, 'README.md'), 'utf8')).toBe('未收录的目录说明')
+    await first.ctx.fiber.dispose()
+    const second = await mount(paths)
+    expect(second.service.catalog().collections.map(item => item.id)).toEqual([other.id])
+    await expect(second.service.restoreCollection(collection)).rejects.toThrow('cannot be restored')
+  })
+
+  it('blocks restoration after deletion intent is saved and resumes explicitly after restart', async () => {
+    const paths = await fixture()
+    const first = await mount(paths)
+    const original = first.service.search({ query: '', kind: 'source' }).items[0]!
+    await first.service.deleteDocuments([original.id])
+    const target = { kind: 'document' as const, id: original.id }
+    const preview = await first.service.previewPurge(target)
+    const failure = vi.spyOn(KnowledgeStore.prototype, 'forgetCurations').mockRejectedValueOnce(new Error('Storage unavailable'))
+    try {
+      await expect(first.service.purgeTrash({ token: preview.token, confirmation: original.name, acknowledged: true })).rejects.toThrow('Storage unavailable')
+    } finally { failure.mockRestore() }
+    await expect(first.service.restoreDocuments([original.id])).rejects.toThrow('cannot be restored')
+    // An interrupted unlink sequence can leave some approved files already absent.
+    await unlink(paths.original)
+    await first.ctx.fiber.dispose()
+    const second = await mount(paths)
+    expect(second.service.trash().purging).toEqual([target])
+    const retry = await second.service.previewPurge(target)
+    await second.service.purgeTrash({ token: retry.token, confirmation: original.name, acknowledged: true })
+    expect(second.service.trash()).toEqual({ documents: [], collections: [], purging: [] })
+  })
+
+  it('refuses physical deletion when another configured library shares the same local original', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths, { roots: [{ id: collection, name: '政策库', path: paths.sources },
+      { id: 'overlap', name: '另一知识库', path: join(paths.sources, 'originals') }] })
+    const original = service.search({ query: '', kind: 'source', collectionId: collection }).items[0]!
+    await service.deleteDocuments([original.id])
+    await expect(service.previewPurge({ kind: 'document', id: original.id })).rejects.toThrow('shared by another')
+    expect(await readFile(paths.original, 'utf8')).toContain('财政支出标准')
+  })
+
+  it('keeps previews for different entries independent and rejects linked ancestors before unlinking anything', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths)
+    const items = service.search({ query: '' }).items
+    const source = items.find(item => item.kind === 'source')!
+    const wiki = items.find(item => item.kind === 'wiki')!
+    await service.deleteDocuments([source.id, wiki.id])
+    const preview = await service.previewPurge({ kind: 'document', id: source.id })
+    await service.previewPurge({ kind: 'document', id: wiki.id })
+    await service.purgeTrash({ token: preview.token, confirmation: source.name, acknowledged: true })
+    expect(await readFile(paths.wiki, 'utf8')).toContain('政策综述')
+    const outside = join(paths.root, 'outside')
+    await rename(join(paths.sources, 'wiki'), outside)
+    await symlink(outside, join(paths.sources, 'wiki'), process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(service.previewPurge({ kind: 'document', id: wiki.id })).rejects.toThrow('symbolic links or junctions')
+    expect(await readFile(join(outside, '政策综述.md'), 'utf8')).toContain('政策综述')
+  })
+
+  it('skips byte-identical originals across collections and renamed uploads without storing or organizing them', async () => {
+    const paths = await fixture()
+    const { service, create } = await mount(paths)
+    const custom = await service.createCollection({ name: '新库' })
+    const original = service.search({ query: '', kind: 'source' }).items[0]!
+    const batch = await service.createUploadBatch({ collectionId: custom.id, totalFiles: 2, parallel: false })
+    const data = (await readFile(paths.original)).toString('base64')
+    const result = await service.upload({ collectionId: custom.id, name: '改名后的文件.txt', data, batchId: batch.id })
+    expect(result).toMatchObject({ id: original.id, collectionId: collection, disposition: 'duplicate' })
+    expect(service.catalog().collections.find(item => item.id === custom.id)?.documents).toBe(0)
+    expect(service.curation(original.id).ingestion).toBeUndefined()
+    expect(create).not.toHaveBeenCalled()
+    expect(await readdir(join(paths.dataDir, 'records'))).toEqual([])
+    expect(service.batches({}).items[0]).toMatchObject({ uploadedFiles: 0, skippedFiles: 1, unfinishedUploads: 1 })
+    const different = await service.upload({ collectionId: custom.id, name: original.name, data: Buffer.from('同名不同内容').toString('base64'), batchId: batch.id })
+    expect(different.disposition).toBe('added')
+    expect(service.batches({}).items[0]).toMatchObject({ uploadedFiles: 1, skippedFiles: 1, unfinishedUploads: 0 })
+    await service.finishUploadBatch(batch.id)
+    await expect(service.upload({ collectionId: custom.id, name: '再次.txt', data, batchId: batch.id })).rejects.toThrow('does not accept')
+  })
+
+  it('serializes concurrent duplicate admission and rechecks changed original bytes', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths)
+    const data = Buffer.from('同时上传的同一资料').toString('base64')
+    const pair = await Promise.all(['a.txt', 'b.txt'].map(name => service.upload({ collectionId: collection, name, data })))
+    expect(pair.map(item => item.disposition)).toEqual(['added', 'duplicate'])
+    expect(pair[0]!.id).toBe(pair[1]!.id)
+    const original = service.search({ query: '', kind: 'source' }).items.find(item => item.readOnly)!
+    const bytes = await readFile(paths.original)
+    await service.upload({ collectionId: collection, name: '缓存比较.txt', data: bytes.toString('base64') })
+    const file = await service.sourceFile(original.id)
+    const before = await stat(file.path)
+    await writeFile(file.path, Buffer.alloc(bytes.length, 65))
+    await utimes(file.path, before.atime, before.mtime)
+    const changed = await service.upload({ collectionId: collection, name: '原来的内容.txt', data: bytes.toString('base64') })
+    expect(changed.disposition).toBe('added')
+    expect(changed.id).not.toBe(original.id)
+  })
+
+  it('skips an existing file at capacity but still rejects invalid names and new content', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths, { maxDocuments: 2 })
+    const data = (await readFile(paths.original)).toString('base64')
+    expect((await service.upload({ collectionId: collection, name: '已有.txt', data })).disposition).toBe('duplicate')
+    await expect(service.upload({ collectionId: collection, name: '../invalid.txt', data })).rejects.toThrow('leaf filename')
+    await expect(service.upload({ collectionId: collection, name: '新.txt', data: Buffer.from('新的资料').toString('base64') })).rejects.toThrow('maxDocuments')
+  })
+
+  it('lists uploaded and explicitly submitted work with task-only counts and filters before pagination', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths)
+    const uploaded = await service.upload({ collectionId: collection, name: '待处理.txt', data: Buffer.from('需要整理的资料').toString('base64') })
+    const unavailable = await service.upload({ collectionId: collection, name: '扫描.bin', data: Buffer.from([0, 1, 2]).toString('base64') })
+    const batch = await service.createUploadBatch({ collectionId: collection, totalFiles: 1, parallel: false })
+    const batched = await service.upload({ collectionId: collection, name: '批次.txt', data: Buffer.from('仅属于这个批次').toString('base64'), batchId: batch.id })
+    const page = service.organizationTasks({ limit: 2 })
+    expect(page.summary).toMatchObject({ total: 3, pending: 2, unavailable: 1, imported: 0 })
+    expect(page.items).toHaveLength(2)
+    const tail = service.organizationTasks({ offset: page.nextOffset!, limit: 3 })
+    expect(new Set([...page.items, ...tail.items].map(item => item.document.id)).size).toBe(3)
+    expect(tail.nextOffset).toBeNull()
+    const filtered = service.organizationTasks({ phase: 'unavailable' })
+    expect(filtered.total).toBe(1)
+    expect(filtered.items[0]?.document.id).toBe(unavailable.id)
+    expect(filtered.summary.total).toBe(3)
+    const needed = service.organizationTasks({ tab: 'needed', limit: 2 })
+    const neededTail = service.organizationTasks({ tab: 'needed', offset: needed.nextOffset!, limit: 2 })
+    expect(needed.total).toBe(3)
+    expect([...needed.items, ...neededTail.items].every(item => item.phase !== 'organized' && item.phase !== 'imported')).toBe(true)
+    expect(service.organizationTasks({ tab: 'completed' }).items).toEqual([])
+    const draft = await service.saveCuration({ id: uploaded.id, fields: [{ key: 'summary', value: '需要整理的资料' },
+      { key: 'sourceLocation', value: '第1行' }], evidence: [{ id: uploaded.id, line: 1, endLine: 1, quote: '需要整理的资料' }],
+    calculations: [], note: '' })
+    await service.completeCuration({ id: uploaded.id, revision: draft.record!.revision })
+    expect(service.organizationTasks({ tab: 'completed' }).items.map(item => item.document.id)).toEqual([uploaded.id])
+    expect(service.organizationTasks({ tab: 'needed' }).items.map(item => item.document.id)).not.toContain(uploaded.id)
+    expect(service.organizationTasks({ query: '待处理' }).items.map(item => item.document.id)).toEqual([uploaded.id])
+    expect(service.organizationTasks({ batchId: batch.id }).items.map(item => item.document.id)).toEqual([batched.id])
+    await service.deleteDocuments([unavailable.id])
+    expect(service.organizationTasks({}).summary.total).toBe(2)
+    expect(() => service.organizationTasks({ offset: -1 })).toThrow('pagination')
+  })
+
+  it('retains upload admission time through edits, parsing, duplicate checks, restoration and restart', async () => {
+    const paths = await fixture()
+    const first = await mount(paths)
+    const begin = Date.now()
+    const request = { collectionId: collection, name: '上传时间.txt', data: Buffer.from('上传时间保留测试。').toString('base64') }
+    const uploaded = await first.service.upload(request)
+    expect(Date.parse(uploaded.uploadedAt!)).toBeGreaterThanOrEqual(begin)
+    expect(Date.parse(uploaded.uploadedAt!)).toBeLessThanOrEqual(Date.now())
+    await first.service.classify({ id: uploaded.id, category: '部门预算', tags: [] })
+    await first.service.parse(uploaded.id)
+    const duplicate = await first.service.upload({ ...request, name: '改名的同一文件.txt' })
+    expect(duplicate).toMatchObject({ disposition: 'duplicate', uploadedAt: uploaded.uploadedAt })
+    await first.service.deleteDocuments([uploaded.id])
+    await first.service.restoreDocuments([uploaded.id])
+    await first.ctx.fiber.dispose()
+    const restarted = await mount(paths)
+    expect((await restarted.service.read(uploaded.id)).document.uploadedAt).toBe(uploaded.uploadedAt)
+    const legacyPath = join(paths.dataDir, 'records', `${uploaded.id}.json`)
+    const legacy = JSON.parse(await readFile(legacyPath, 'utf8')) as { document: { uploadedAt?: string } }
+    delete legacy.document.uploadedAt
+    await writeFile(legacyPath, JSON.stringify(legacy))
+    await restarted.service.refresh()
+    expect((await restarted.service.read(uploaded.id)).document.uploadedAt).toBeUndefined()
+  })
+
+  it('keeps historical imports out of tasks until explicitly organized or annotated, including across restart', async () => {
+    const paths = await fixture()
+    const { ctx, service } = await mount(paths)
+    const source = service.search({ query: '', kind: 'source' }).items[0]!
+    const wiki = service.search({ query: '', kind: 'wiki' }).items[0]!
+    expect(service.organizationTasks({ tab: 'needed' }).summary.total).toBe(0)
+    expect(service.catalog().collections[0]?.documents).toBe(2)
+    await service.parse(source.id)
+    await service.writeWiki({ collectionId: collection, title: '未提交整编的主题页', content: '仅保存主题内容。', sourceIds: [source.id] })
+    expect(service.organizationTasks({ tab: 'needed' }).total).toBe(0)
+    await service.organize(source.id)
+    await vi.waitFor(() => { expect(service.organizationTasks({}).items[0]?.ingestion?.phase).toBe('failed') })
+    expect(service.organizationTasks({ tab: 'needed' }).items.map(item => item.document.id)).toEqual([source.id])
+    await service.saveCuration({ id: wiki.id, fields: [], evidence: [], calculations: [], note: '已明确开始整编' })
+    expect(service.organizationTasks({ tab: 'needed' }).total).toBe(2)
+    await ctx.fiber.dispose()
+    const restarted = await mount(paths)
+    expect(restarted.service.organizationTasks({ tab: 'needed' }).total).toBe(2)
+    expect(restarted.service.search({ query: '' }).total).toBe(3)
+  })
+
+  it('moves documents out of all live reads across restart and restores them without altering originals', async () => {
+    const paths = await fixture()
+    const first = await mount(paths)
+    const source = first.service.search({ query: '', kind: 'source' }).items[0]!
+    const uploaded = await first.service.upload({ collectionId: collection, name: '采购.txt', data: Buffer.from('保留原件').toString('base64') })
+    const ownedFile = await first.service.sourceFile(uploaded.id)
+    await expect(first.service.deleteDocuments([source.id, 'missing' as KnowledgeId])).rejects.toThrow('Unknown knowledge document')
+    expect(first.service.search({ query: '' }).total).toBe(3)
+    await first.service.deleteDocuments([source.id, uploaded.id])
+    expect(first.service.search({ query: '' }).items.map(item => item.id)).not.toContain(source.id)
+    expect(() => first.service.read(source.id)).toThrow('Unknown knowledge document')
+    await expect(first.service.sourceFile(uploaded.id)).rejects.toThrow('Unknown knowledge document')
+    expect(first.service.graph({}).nodes.map(item => item.id)).not.toContain(source.id)
+    expect(first.service.trash().documents.map(item => item.id)).toEqual([source.id, uploaded.id])
+    await first.service.refresh()
+    expect(first.service.search({ query: '' }).total).toBe(1)
+    await first.ctx.fiber.dispose()
+    const second = await mount(paths)
+    expect(second.service.search({ query: '' }).total).toBe(1)
+    expect(await readFile(paths.original, 'utf8')).toContain('财政支出标准')
+    expect(await readFile(ownedFile.path, 'utf8')).toBe('保留原件')
+    await second.service.restoreDocuments([source.id, uploaded.id])
+    expect(second.service.search({ query: '' }).total).toBe(3)
+    expect((await second.service.read(source.id)).backlinks).toHaveLength(1)
+    expect(second.service.trash().documents).toEqual([])
+  })
+
+  it('removes configured and created collections reversibly, including the last collection', async () => {
+    const paths = await fixture()
+    const first = await mount(paths)
+    const custom = await first.service.createCollection({ name: '采购库' })
+    const uploaded = await first.service.upload({ collectionId: custom.id, name: '预算.txt', data: Buffer.from('采购预算').toString('base64') })
+    await first.service.deleteDocuments([uploaded.id])
+    await first.service.deleteCollection(custom.id)
+    await first.service.deleteCollection(collection)
+    expect(first.service.catalog().collections).toEqual([])
+    expect(first.service.search({ query: '' }).total).toBe(0)
+    await expect(first.service.restoreDocuments([uploaded.id])).rejects.toThrow('Unknown knowledge collection')
+    await first.ctx.fiber.dispose()
+    const second = await mount(paths)
+    expect(second.service.catalog().collections).toEqual([])
+    expect(second.service.trash().collections.map(item => item.name)).toEqual(['采购库', '政策库'])
+    await second.service.restoreCollection(custom.id)
+    expect(second.service.search({ query: '' }).total).toBe(0)
+    await second.service.restoreDocuments([uploaded.id])
+    expect(second.service.search({ query: '采购预算' }).total).toBe(1)
+    await second.service.restoreCollection(collection)
+    expect(second.service.search({ query: '' }).total).toBe(3)
+    expect(await readFile(paths.original, 'utf8')).toContain('财政支出标准')
+  })
+
+  it('keeps live records and recycle-bin entries unchanged when a removal cannot be saved', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths)
+    const source = service.search({ query: '' }).items[0]!
+    const save = vi.spyOn(KnowledgeStore.prototype, 'saveRemovals').mockRejectedValue(new Error('Storage unavailable'))
+    try {
+      await expect(service.deleteDocuments([source.id])).rejects.toThrow('Storage unavailable')
+      await expect(service.deleteCollection(collection)).rejects.toThrow('Storage unavailable')
+      expect(service.search({ query: '' }).total).toBe(2)
+      expect(service.trash()).toEqual({ documents: [], collections: [], purging: [] })
+    } finally { save.mockRestore() }
+    await service.deleteDocuments([source.id])
+    const restoreSave = vi.spyOn(KnowledgeStore.prototype, 'saveRemovals').mockRejectedValueOnce(new Error('Storage unavailable'))
+    try {
+      await expect(service.restoreDocuments([source.id])).rejects.toThrow('Storage unavailable')
+      expect(service.search({ query: '' }).total).toBe(1)
+      expect(service.trash().documents).toHaveLength(1)
+    } finally { restoreSave.mockRestore() }
+  })
+
+  it('preserves empty collections and their uploads across refresh and restart', async () => {
+    const paths = await fixture()
+    const first = await mount(paths)
+    const empty = await first.service.createCollection({ name: '  政府采购库  ' })
+    const populated = await first.service.createCollection({ name: '绩效评价库' })
+    expect(empty.name).toBe('政府采购库')
+    expect(first.service.catalog().collections).toContainEqual({ ...empty, documents: 0, sources: 0, wikiPages: 0, ready: 0 })
+    const upload = await first.service.upload({ collectionId: populated.id, name: '目标.txt', data: Buffer.from('绩效目标按年度设置。').toString('base64') })
+    await first.service.refresh()
+    expect(first.service.search({ query: '年度', collectionId: populated.id }).items.map(item => item.id)).toEqual([upload.id])
+    await first.ctx.fiber.dispose()
+    const second = await mount(paths)
+    expect(second.service.catalog().collections).toContainEqual({ ...empty, documents: 0, sources: 0, wikiPages: 0, ready: 0 })
+    expect(second.service.search({ query: '年度', collectionId: populated.id }).items.map(item => item.id)).toEqual([upload.id])
+    expect(await readdir(paths.sources)).toEqual(['originals', 'wiki'])
+  })
+
+  it('rejects invalid and duplicate names and publishes a collection only after storage succeeds', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths)
+    for (const name of ['', '  ', 'x'.repeat(101), 'invalid\u0000name']) {
+      await expect(service.createCollection({ name })).rejects.toThrow('1 to 100')
+    }
+    await expect(service.createCollection({ name: ' 政策库 ' })).rejects.toThrow('already exists')
+    await service.createCollection({ name: 'ABC' })
+    await expect(service.createCollection({ name: 'ａｂｃ' })).rejects.toThrow('already exists')
+    const outcomes = await Promise.allSettled([service.createCollection({ name: '债务库' }), service.createCollection({ name: '债务库' })])
+    expect(outcomes.map(outcome => outcome.status)).toEqual(['fulfilled', 'rejected'])
+    const before = service.catalog()
+    const save = vi.spyOn(KnowledgeStore.prototype, 'saveCollections').mockRejectedValueOnce(new Error('Storage unavailable'))
+    try {
+      await expect(service.createCollection({ name: '资产库' })).rejects.toThrow('Storage unavailable')
+      expect(service.catalog()).toEqual(before)
+    } finally { save.mockRestore() }
+    await service.createCollection({ name: '资产库' })
+    expect(service.catalog().collections).toHaveLength(before.collections.length + 1)
+  })
+
+  it('rejects malformed collection registry instead of silently discarding it', async () => {
+    const paths = await fixture()
+    const first = await mount(paths, { roots: [] })
+    expect(first.service.catalog().collections[0]?.id).toBe('shared')
+    await first.service.createCollection({ name: '采购库' })
+    await first.ctx.fiber.dispose()
+    const second = await mount(paths, { roots: [] })
+    expect(second.service.catalog().collections.map(item => item.name)).toEqual(['共享知识库', '采购库'])
+    await second.ctx.fiber.dispose()
+    await writeFile(join(paths.dataDir, 'collections.json'), '{"version":1,"collections":[{"id":"../outside","name":"坏记录"}]}')
+    await expect(mount(paths)).rejects.toThrow()
+  })
+
+  it('imports configured sources read-only and preserves original bytes when classifying', async () => {
+    const paths = await fixture()
+    const original = await readFile(paths.original)
+    const wiki = await readFile(paths.wiki)
+    const { service, ctx } = await mount(paths)
+    expect(service.catalog().collections).toEqual([{ id: collection, name: '政策库', documents: 2, sources: 1, wikiPages: 1, ready: 2 }])
+    const source = service.search({ query: '适用年度' }).items[0]
+    expect(source).toMatchObject({ kind: 'source', readOnly: true, status: 'ready' })
+    if (source === undefined) throw new Error('Expected the imported fiscal source.')
+    const classified = await service.classify({ id: source.id, category: '部门预算', tags: ['支出标准', '年度', '年度'] })
+    expect(classified).toMatchObject({ category: '部门预算', tags: ['支出标准', '年度'], readOnly: true })
+    expect(await readFile(paths.original)).toEqual(original)
+    expect(await readFile(paths.wiki)).toEqual(wiki)
+    await ctx.fiber.dispose()
+    const restarted = await mount(paths)
+    expect((await restarted.service.read(source.id)).document).toMatchObject({ category: '部门预算', tags: ['支出标准', '年度'] })
+  })
+
+  it('keeps uploaded originals and parsed text searchable after the service restarts', async () => {
+    const paths = await fixture()
+    const first = await mount(paths)
+    const raw = '政府采购预算应与资产配置计划衔接。\n'
+    const uploaded = await first.service.upload({ collectionId: collection, name: '采购规定.txt', data: Buffer.from(raw).toString('base64') })
+    expect(uploaded).toMatchObject({ name: '采购规定.txt', status: 'ready', readOnly: false, kind: 'source' })
+    const original = await first.service.sourceFile(uploaded.id)
+    expect(await readFile(original.path, 'utf8')).toBe(raw)
+    await first.ctx.fiber.dispose()
+    const second = await mount(paths)
+    expect(second.service.search({ query: '资产配置计划' }).items.map(item => item.id)).toEqual([uploaded.id])
+    expect((await second.service.read(uploaded.id)).content).toBe(raw)
+    expect((await second.service.sourceFile(uploaded.id)).path).toBe(original.path)
+  })
+
+  it('requires existing citations, protects imported Wiki pages, and restores source backlinks', async () => {
+    const paths = await fixture()
+    const first = await mount(paths)
+    const source = first.service.search({ query: '', kind: 'source' }).items[0]
+    const importedWiki = first.service.search({ query: '', kind: 'wiki' }).items[0]
+    if (source === undefined || importedWiki === undefined) throw new Error('Expected source and Wiki fixtures.')
+    const request = { collectionId: collection, title: '年度预算规则', content: '# 年度预算规则\n按原文适用条件核对。', sourceIds: [source.id] }
+    await expect(first.service.writeWiki({ ...request, sourceIds: [] })).rejects.toThrow('source documents')
+    await expect(first.service.writeWiki({ ...request, sourceIds: ['missing' as KnowledgeId] })).rejects.toThrow('Unknown knowledge document')
+    await expect(first.service.writeWiki({ ...request, id: importedWiki.id })).rejects.toThrow('Only owned Wiki')
+    const page = await first.service.writeWiki(request)
+    expect(page).toMatchObject({ kind: 'wiki', status: 'ready', readOnly: false, title: request.title })
+    expect((await first.service.read(page.id)).links.map(item => item.id)).toEqual([source.id])
+    expect((await first.service.read(source.id)).backlinks.map(item => item.id)).toContain(page.id)
+    const firstFile = await first.service.sourceFile(page.id)
+    await first.service.writeWiki({ ...request, id: page.id, content: '# 年度预算规则\n补充：核对适用年度。' })
+    const secondFile = await first.service.sourceFile(page.id)
+    expect(secondFile.path).not.toBe(firstFile.path)
+    expect(await readFile(firstFile.path, 'utf8')).toContain('按原文适用条件核对')
+    await first.ctx.fiber.dispose()
+    const second = await mount(paths)
+    expect((await second.service.read(page.id)).content).toContain('补充：核对适用年度')
+    expect((await second.service.read(source.id)).backlinks.map(item => item.id)).toContain(page.id)
+  })
+
+  it('refuses arbitrary collections, traversal names, and noncanonical base64 before publishing a document', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths)
+    const valid = { collectionId: collection, name: 'upload.txt', data: Buffer.from('预算').toString('base64') }
+    expect(() => service.search({ query: '', collectionId: 'private' as CollectionId })).toThrow('Unknown knowledge collection')
+    await expect(service.upload({ ...valid, collectionId: 'private' as CollectionId })).rejects.toThrow('Unknown knowledge collection')
+    await expect(service.upload({ ...valid, name: '../secret.txt' })).rejects.toThrow('leaf filename')
+    await expect(service.upload({ ...valid, name: '..\\secret.txt' })).rejects.toThrow('leaf filename')
+    await expect(service.upload({ ...valid, data: 'YQ' })).rejects.toThrow('canonical base64')
+    await expect(service.upload({ ...valid, data: 'YQ=!' })).rejects.toThrow('canonical base64')
+    await expect(service.upload({ ...valid, data: 'YR==' })).rejects.toThrow('invalid base64')
+    expect(service.search({ query: '' }).total).toBe(2)
+    expect(await readdir(join(paths.dataDir, 'files'))).toEqual([])
+    expect(await readdir(join(paths.dataDir, 'records'))).toEqual([])
+  })
+
+  it('accepts a ten-megabyte original without recursive base64 validation and preserves unsupported bytes', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths)
+    const raw = Buffer.alloc(10 * 1024 * 1024, 173)
+    const document = await service.upload({ collectionId: collection, name: 'archive.bin', data: raw.toString('base64') })
+    expect(document).toMatchObject({ status: 'unsupported', bytes: raw.length })
+    expect((await service.read(document.id)).content).toBe('')
+    expect((await readFile((await service.sourceFile(document.id)).path)).equals(raw)).toBe(true)
+  })
+
+  it('fails startup on corrupted durable records instead of silently losing shared uploads', async () => {
+    const paths = await fixture()
+    const first = await mount(paths)
+    const document = await first.service.upload({ collectionId: collection, name: 'budget.txt', data: Buffer.from('预算').toString('base64') })
+    await first.ctx.fiber.dispose()
+    await writeFile(join(paths.dataDir, 'records', `${document.id}.json`), '{ damaged')
+    const second = hostContext()
+    await expect(second.ctx.plugin(MeridianKnowledge, { roots: [{ id: collection, name: '政策库', path: paths.sources }], dataDir: paths.dataDir }))
+      .rejects.toThrow()
+    expect(second.ctx.get('meridianKnowledge')).toBeUndefined()
+  })
+
+  it('rejects an indexed original when its directory is replaced by a symlink or junction', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths)
+    const source = service.search({ query: '', kind: 'source' }).items[0]
+    if (source === undefined) throw new Error('Expected imported source.')
+    const external = join(paths.root, 'external')
+    await mkdir(external)
+    await writeFile(join(external, '支出标准.txt'), 'private external data')
+    const originalDirectory = join(paths.sources, 'originals')
+    await rename(originalDirectory, join(paths.sources, 'originals.saved'))
+    await symlink(external, originalDirectory, process.platform === 'win32' ? 'junction' : 'dir')
+    try {
+      await expect(service.sourceFile(source.id)).rejects.toThrow('symbolic links or junctions')
+      await expect(service.parse(source.id)).rejects.toThrow('symbolic links or junctions')
+    } finally { await unlink(originalDirectory) }
+  })
+
+  it('retains classification while refresh replaces changed original text', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths)
+    const source = service.search({ query: '适用年度' }).items[0]
+    if (source === undefined) throw new Error('Expected imported source.')
+    await service.classify({ id: source.id, category: '预算管理', tags: ['年度'] })
+    await writeFile(paths.original, '更新后的专项资金管理办法。新增适用范围。\n')
+    await service.refresh()
+    expect(service.search({ query: '适用年度' }).total).toBe(0)
+    expect(service.search({ query: '专项资金' }).items[0]).toMatchObject({ id: source.id, category: '预算管理', tags: ['年度'] })
+  })
+
+  it('keeps a successful UTF-16 parse after refresh without restoring the initial UTF-8 error', async () => {
+    const paths = await fixture()
+    const text = '部门预算包含财政拨款收入。\n'
+    const path = join(paths.sources, 'originals', 'encoded.txt')
+    await writeFile(path, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]))
+    const { service } = await mount(paths)
+    const original = service.search({ query: 'encoded' }).items[0]
+    if (original === undefined) throw new Error('Expected UTF-16 source.')
+    expect(original.status).toBe('failed')
+    expect(original.error).toBeDefined()
+    const parsed = await service.parse(original.id)
+    expect(parsed.status).toBe('ready')
+    expect(parsed.error).toBeUndefined()
+    await service.refresh()
+    const refreshed = await service.read(original.id)
+    expect(refreshed.content).toBe(text)
+    expect(refreshed.document.status).toBe('ready')
+    expect(refreshed.document.error).toBeUndefined()
+  })
+
+  it('starts a normal Agent chat with selected identities and explicit Wiki tools', async () => {
+    const paths = await fixture()
+    const host = await mount(paths)
+    const source = host.service.search({ query: '', kind: 'source' }).items[0]
+    if (source === undefined) throw new Error('Expected imported source.')
+    const result = await host.service.runWiki({ documentIds: [source.id], instruction: '按政府采购领域整理。' }, new AbortController().signal)
+    expect(host.create).toHaveBeenCalledWith(expect.objectContaining({ sessionId: result.sessionId, agentOptions: { provider: 'mock', model: 'test-model' } }))
+    expect(host.attachSession).toHaveBeenCalledWith(result.sessionId)
+    expect(host.followup).toHaveBeenCalledTimes(1)
+    const message = host.followup.mock.calls[0]?.[0] as { source: { kind: string }; content: { type: string; text: string }[] }
+    expect(message.source.kind).toBe('user')
+    const prompt = message.content.map(block => block.text).join('\n')
+    expect(prompt).toContain(source.id)
+    expect(prompt).toContain('knowledge_read')
+    expect(prompt).toContain('knowledge_write_wiki')
+    expect(prompt).toContain('按政府采购领域整理')
+    expect(prompt).not.toContain('财政支出标准按适用年度执行')
+    expect(host.dispose).not.toHaveBeenCalled()
+  })
+
+  it('does not create a chat for cancelled or unknown selections', async () => {
+    const paths = await fixture()
+    const host = await mount(paths)
+    const source = host.service.search({ query: '' }).items[0]
+    if (source === undefined) throw new Error('Expected imported source.')
+    const cancellation = new AbortController()
+    cancellation.abort(new Error('Cancelled by user'))
+    await expect(host.service.runWiki({ documentIds: [source.id] }, cancellation.signal)).rejects.toThrow('Cancelled by user')
+    await expect(host.service.runWiki({ documentIds: ['missing' as KnowledgeId] }, new AbortController().signal)).rejects.toThrow('Unknown knowledge document')
+    expect(host.workspaceCreate).not.toHaveBeenCalled()
+    expect(host.create).not.toHaveBeenCalled()
+  })
+
+  it('leaves no run directory or workspace when model selection fails', async () => {
+    const paths = await fixture()
+    const host = await mount(paths)
+    const source = host.service.search({ query: '' }).items[0]
+    if (source === undefined) throw new Error('Expected imported source.')
+    host.currentSelection.mockImplementationOnce(() => { throw new Error('No model is configured') })
+    await expect(host.service.runWiki({ documentIds: [source.id] }, new AbortController().signal)).rejects.toThrow('No model is configured')
+    expect(host.workspaceCreate).not.toHaveBeenCalled()
+    expect(host.create).not.toHaveBeenCalled()
+    expect(await readdir(join(paths.dataDir, 'runs'))).toEqual([])
+  })
+
+  it('removes the owned workspace and run directory when Agent creation fails', async () => {
+    const paths = await fixture()
+    const host = await mount(paths)
+    const source = host.service.search({ query: '' }).items[0]
+    if (source === undefined) throw new Error('Expected imported source.')
+    host.create.mockRejectedValueOnce(new Error('Agent creation failed'))
+    await expect(host.service.runWiki({ documentIds: [source.id] }, new AbortController().signal)).rejects.toThrow('Agent creation failed')
+    expect(host.workspaceCreate).toHaveBeenCalledTimes(1)
+    expect(host.workspaceDelete).toHaveBeenCalledWith('knowledge-test-workspace')
+    expect(host.followup).not.toHaveBeenCalled()
+    expect(await readdir(join(paths.dataDir, 'runs'))).toEqual([])
+  })
+
+  it('keeps the launched Wiki chat when only its title update fails', async () => {
+    const paths = await fixture()
+    const host = await mount(paths)
+    host.ctx.provide('sessionTitle', { rename: () => { throw new Error('Title storage unavailable') } })
+    const warn = vi.spyOn(host.ctx.logger, 'warn').mockImplementation(() => {})
+    const source = host.service.search({ query: '' }).items[0]
+    if (source === undefined) throw new Error('Expected imported source.')
+    const result = await host.service.runWiki({ documentIds: [source.id] }, new AbortController().signal)
+    expect(host.attachSession).toHaveBeenCalledWith(result.sessionId)
+    expect(host.followup).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Title storage unavailable'))
+    expect(host.workspaceDelete).not.toHaveBeenCalled()
+    expect(host.dispose).not.toHaveBeenCalled()
+  })
+
+  it('rejects managed storage inside an imported root before creating any new directory', async () => {
+    const paths = await fixture()
+    const nested = join(paths.sources, 'new', 'knowledge')
+    const before = await readdir(paths.sources)
+    const host = hostContext()
+    await expect(host.ctx.plugin(MeridianKnowledge, {
+      roots: [{ id: collection, name: '政策库', path: paths.sources }], dataDir: nested,
+    })).rejects.toThrow('must not overlap')
+    expect(await readdir(paths.sources)).toEqual(before)
+    await expect(stat(join(paths.sources, 'new'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+})

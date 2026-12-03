@@ -21,3 +21,10 @@
 # server can reach DeepSeek through a proxy.
 - id: web-search-deepseek
   disabled: true
+
+# This shared pilot lets authenticated team members configure models in the browser.
+- id: connection
+  inject: [webRuntime]
+  config:
+    trustedHosts: !!js ctx.webRuntime.trustedHosts
+    allowRemoteSettings: true

@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import type { IndexInjection, WebServer, WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
-import { API_PATH, RpcId, apply, inject, type ClientRequest, type ConnectionConfig, type HostConnectionHandle } from '../src/index.ts'
+import { API_PATH, Config, RpcId, apply, inject, type ClientRequest, type ConnectionConfig, type HostConnectionHandle } from '../src/index.ts'
 import { DEFAULT_MAX_REQUEST_BODY_BYTES } from '../src/http-bridge.ts'
 import { provideBrowserCredentials } from './browser-credentials.ts'
 
@@ -195,7 +195,7 @@ describe('connection node half', () => {
           backoffBaseMs: 500, backoffFactor: 2, backoffMaxMs: 10_000,
           generationReadyWarnMs: 3_000, generationReadyTimeoutMs: 25_000,
         },
-      }])
+      }, { kind: 'global', name: '__DSH_REMOTE_SETTINGS__', value: false }])
       await dispose()
       const after: IndexInjection[] = []
       ctx.emit('webserver/index-inject', after)
@@ -203,6 +203,16 @@ describe('connection node half', () => {
     } finally {
       await dispose()
     }
+  })
+
+  it('enables shared settings only through a validated deployment option', async () => {
+    expect(() => Config({ allowRemoteSettings: 'true' } as unknown as ConnectionConfig)).toThrow()
+    const { ctx, dispose } = await mounted({ allowRemoteSettings: true })
+    try {
+      const rows: IndexInjection[] = []
+      ctx.emit('webserver/index-inject', rows)
+      expect(rows).toContainEqual({ kind: 'global', name: '__DSH_REMOTE_SETTINGS__', value: true })
+    } finally { await dispose() }
   })
 
   it.each([

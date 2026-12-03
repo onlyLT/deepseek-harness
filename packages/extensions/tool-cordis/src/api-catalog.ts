@@ -1420,6 +1420,259 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'meridianKnowledge',
+    summary: 'Shared knowledge service with serialized metadata changes and confirmed permanent file deletion.',
+    description: 'Shared knowledge service with serialized metadata changes and confirmed permanent file deletion.',
+    methods: [
+      {
+        signature: '@Remote catalog(): KnowledgeCatalog',
+        description: 'Read current collection counts and the bounds needed by upload controls.',
+        parameters: [],
+        returns: 'a catalog shared by all authenticated users.',
+      },
+      {
+        signature: '@Remote refresh(): Promise<KnowledgeCatalog>',
+        description: 'Rescan trusted directories and durable records, replacing the visible index only on success.',
+        parameters: [],
+        returns: 'fresh shared collection counts.',
+      },
+      {
+        signature: '@Remote createCollection(request: KnowledgeCollectionCreate): Promise<KnowledgeCollectionDefinition>',
+        description: 'Create a shared, initially empty collection without mounting a server filesystem directory. Names must be nonempty, unique after normalization, and at most 100 characters.',
+        parameters: [{ name: 'request', description: 'display name for the new collection.' }],
+        returns: 'stable identity and trimmed name after the registry is durable.',
+      },
+      {
+        signature: '@Remote deleteDocuments(ids: readonly KnowledgeId[]): Promise<void>',
+        description: 'Remove selected documents from shared searches, reads, downloads and graphs, retaining original files. The complete selection is validated and saved atomically; refresh and restart preserve the removal.',
+        parameters: [{ name: 'ids', description: 'nonempty selection of existing document identities.' }],
+        returns: 'completion after the selection is durably moved to the recycle bin.',
+      },
+      {
+        signature: '@Remote deleteCollection(id: CollectionId): Promise<void>',
+        description: 'Remove a shared collection and all its documents without deleting source files or managed originals. The exclusion is durable, including for configured source roots; the last collection may be removed.',
+        parameters: [{ name: 'id', description: 'existing collection identity to remove.' }],
+        returns: 'completion after the collection is durably moved to the recycle bin.',
+      },
+      {
+        signature: '@Remote trash(): KnowledgeTrash',
+        description: 'List retained metadata for explicitly removed entries.',
+        parameters: [],
+        returns: 'removed labels and names, with incomplete permanent deletions marked as non-restorable.',
+      },
+      {
+        signature: '@Remote previewPurge(target: KnowledgePurgeTarget): Promise<KnowledgePurgePreview>',
+        description: 'Preview exact local originals, Wiki revisions and organization files selected from the recycle bin. Source directories and unindexed files are retained; referenced documents are never selected implicitly.',
+        parameters: [{ name: 'target', description: 'removed document or collection identity, never an arbitrary server path.' }],
+        returns: 'file paths and a current token requiring exact-name and irreversible-deletion acknowledgement.',
+      },
+      {
+        signature: '@Remote purgeTrash(request: KnowledgePurgeRequest): Promise<void>',
+        description: 'Permanently unlink the current preview\'s files after revalidating its selection and file versions. Partial failures remain in the recycle bin for an explicitly confirmed retry and cannot be restored.',
+        parameters: [{ name: 'request', description: 'current preview token, exact name and irreversible local-file deletion acknowledgement.' }],
+        returns: 'completion after file deletion and durable exclusion from restoration, refresh and restart.',
+      },
+      {
+        signature: '@Remote restoreDocuments(ids: readonly KnowledgeId[]): Promise<void>',
+        description: 'Restore selected documents after their parent collections are active.',
+        parameters: [{ name: 'ids', description: 'nonempty selection of document identities in the recycle bin.' }],
+        returns: 'completion after restoration is saved and the source index is refreshed.',
+      },
+      {
+        signature: '@Remote restoreCollection(id: CollectionId): Promise<void>',
+        description: 'Restore a removed collection and documents not independently moved to the recycle bin.',
+        parameters: [{ name: 'id', description: 'collection identity in the recycle bin.' }],
+        returns: 'completion after restoration is saved and the source index is refreshed.',
+      },
+      {
+        signature: '@Remote search(request: KnowledgeSearch): KnowledgeSearchResult',
+        description: 'Search filenames, titles, categories, tags, and admitted full text.',
+        parameters: [{ name: 'request', description: 'query, filters, result order, and bounded pagination.' }],
+        returns: 'matching document metadata and total count.',
+      },
+      {
+        signature: '@Remote async openCollection(id: CollectionId): Promise<KnowledgeCollectionGuide>',
+        description: 'Open a visible collection\'s purpose, approved rules, index sections and extraction coverage.',
+        parameters: [{ name: 'id', description: 'visible collection identity.' }],
+        returns: 'the library entry; changed instruction files lose their approved status.',
+      },
+      {
+        signature: '@Remote saveCollectionRuleDraft(request: KnowledgeRuleDraftWrite): Promise<KnowledgeRuleDraft>',
+        description: 'Save a library instruction draft without changing the approved revision.',
+        parameters: [{ name: 'request', description: 'complete draft and expected current revision.' }],
+        returns: 'the immutable new draft.',
+      },
+      {
+        signature: '@Remote completeCuration(request: { id: KnowledgeId; revision: string }): Promise<KnowledgeCuration>',
+        description: 'Complete a saved organization revision under approved instructions and deterministic validation.',
+        parameters: [{ name: 'request', description: 'live document identity and expected revision.' }],
+        returns: 'organized content; invalid evidence and stale sources reject completion.',
+      },
+      {
+        signature: '@Remote approveCollectionRules(request: { id: CollectionId; revision: string; sha256: string }): Promise<KnowledgeCollectionSettings>',
+        description: 'Activate exactly the draft version and hash reviewed by the user.',
+        parameters: [{ name: 'request', description: 'visible library, current revision and previewed hash.' }],
+        returns: 'settings with the approved instructions; stale approvals reject.',
+      },
+      {
+        signature: '@Remote readCollectionIndex(request: { id: CollectionId; offset?: number; limit?: number }): Promise<KnowledgeCollectionIndex>',
+        description: 'Read the generated library index; directory links identify live knowledge documents.',
+        parameters: [{ name: 'request', description: 'library identity and bounded character pagination.' }],
+        returns: 'directory Markdown, content hash and explicit continuation.',
+      },
+      {
+        signature: '@Remote prepareCollectionRules(id: CollectionId): Promise<KnowledgeRuleDraft>',
+        description: 'Prepare a starter draft for an existing library without replacing an existing draft or approval.',
+        parameters: [{ name: 'id', description: 'visible library identity.' }],
+        returns: 'the current or newly initialized draft.',
+      },
+      {
+        signature: '@Remote generateCollectionRules(id: CollectionId, signal: AbortSignal): Promise<KnowledgeWikiRunResult>',
+        description: 'Open a restricted Agent chat that may propose a new rule draft but cannot approve it.',
+        parameters: [{ name: 'id', description: 'library whose name, purpose, draft and documents may inform the proposal.' }, { name: 'signal', description: 'request cancellation until the chat has been created.' }],
+        returns: 'the normal task chat identity.',
+      },
+      {
+        signature: '@Remote saveCollectionSettings(request: KnowledgeCollectionSettings): Promise<KnowledgeCollectionSettings>',
+        description: 'Save explicit purpose, template, controlled tags and exact root-level instruction approvals.',
+        parameters: [{ name: 'request', description: 'complete manager-confirmed collection settings.' }],
+        returns: 'durable settings; uploaded files cannot become instruction candidates.',
+      },
+      {
+        signature: '@Remote grep(request: KnowledgeGrep, signal: AbortSignal): Promise<KnowledgeGrepResult>',
+        description: 'Search live indexed text with literal terms or bounded RE2 expressions and source positions.',
+        parameters: [{ name: 'request', description: 'expression, filters, context and continuation.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'a bounded match page and extraction coverage, excluding recycle-bin entries.',
+      },
+      {
+        signature: '@Remote outline(request: { id: KnowledgeId; offset?: number; limit?: number }): KnowledgeOutline',
+        description: 'Read section locations without returning the complete body of a large index page.',
+        parameters: [{ name: 'request', description: 'live document identity and section pagination.' }],
+        returns: 'heading lines and character offsets for subsequent located reads.',
+      },
+      {
+        signature: '@Remote curation(id: KnowledgeId): KnowledgeCuration',
+        description: 'Read business organization state separately from extraction status.',
+        parameters: [{ name: 'id', description: 'live document identity.' }],
+        returns: 'current draft, validation blockers, decimal results and duplicate suggestions.',
+      },
+      {
+        signature: '@Remote organizationTasks(request: KnowledgeOrganizationQuery): KnowledgeOrganizationPage',
+        description: 'Read organization work for uploaded originals and explicitly submitted documents without activating Agents.',
+        parameters: [{ name: 'request', description: 'collection, keyword, batch, tab, state and bounded pagination.' }],
+        returns: 'counts before the state filter, sorted rows and continuation.',
+      },
+      {
+        signature: '@Remote organize(id: KnowledgeId): Promise<KnowledgeIngestion>',
+        description: 'Start or retry a dedicated Agent that fills the document\'s organization draft.',
+        parameters: [{ name: 'id', description: 'live document selected explicitly by the user.' }],
+        returns: 'durable queue progress; originals remain searchable independently of review.',
+      },
+      {
+        signature: '@Remote saveCuration(request: KnowledgeCurationDraft): Promise<KnowledgeCuration>',
+        description: 'Save a structured draft and immutable audit revision without rewriting imported originals.',
+        parameters: [{ name: 'request', description: 'fields, located source evidence, decimal checks and expected revision.' }],
+        returns: 'committed draft and validation results.',
+      },
+      {
+        signature: '@Remote submitCuration(request: { id: KnowledgeId; revision: string }): Promise<KnowledgeCuration>',
+        description: 'Submit a valid current draft for explicit review.',
+        parameters: [{ name: 'request', description: 'live document and expected draft revision.' }],
+        returns: 'durable pending-review state; incomplete or inconsistent drafts reject submission.',
+      },
+      {
+        signature: '@Remote reviewCuration(request: KnowledgeCurationReview): Promise<KnowledgeCuration>',
+        description: 'Record an explicit source/applicability review without overriding failed validation.',
+        parameters: [{ name: 'request', description: 'expected pending revision, decision, acknowledgements and review note.' }],
+        returns: 'reviewed state or a returned draft.',
+      },
+      {
+        signature: '@Remote curationHistory(request: { id: KnowledgeId; revision?: string; limit?: number }): Promise<{ records: readonly KnowledgeCurationRecord[] nextRevision: string | null }>',
+        description: 'Read immutable organization audit revisions, newest first.',
+        parameters: [{ name: 'request', description: 'live document and optional older-revision continuation.' }],
+        returns: 'retained revisions and the next older revision identity.',
+      },
+      {
+        signature: '@Remote read(id: KnowledgeId): Promise<KnowledgeRead>',
+        description: 'Read extracted text and resolved Wiki references without calling a model.',
+        parameters: [{ name: 'id', description: 'indexed document identity.' }],
+        returns: 'text, metadata, outgoing references, and backlinks.',
+      },
+      {
+        signature: '@Remote graph(request: KnowledgeGraphQuery): KnowledgeGraph',
+        description: 'Project actual document references with an explicit truncation flag.',
+        parameters: [{ name: 'request', description: 'graph filters, focus, and node bound.' }],
+        returns: 'a graph whose nodes open the corresponding indexed documents.',
+      },
+      {
+        signature: '@Remote createUploadBatch(request: { collectionId: CollectionId; totalFiles: number; parallel: boolean }): Promise<KnowledgeBatch>',
+        description: 'Create a durable upload group without starting a model or ordinary chat.',
+        parameters: [{ name: 'request', description: 'visible library, selected file count and child-agent preference.' }],
+        returns: 'the group identity used by uploads and progress reads.',
+      },
+      {
+        signature: '@Remote finishUploadBatch(id: KnowledgeBatchId): Promise<KnowledgeBatch>',
+        description: 'Finish file admission while queued organization continues on the server.',
+        parameters: [{ name: 'id', description: 'visible upload group.' }],
+        returns: 'the sealed group; partial uploads remain explicit in its counts.',
+      },
+      {
+        signature: '@Remote batches(request: { collectionId?: CollectionId; offset?: number }): { items: readonly KnowledgeBatchProgress[] nextOffset: number | null }',
+        description: 'List bounded batch progress without reading model logs or promoting task Sessions.',
+        parameters: [{ name: 'request', description: 'optional library filter and batch-offset pagination.' }],
+        returns: 'current counts and bounded failure previews; originals remain independent.',
+      },
+      {
+        signature: '@Remote retryBatch(id: KnowledgeBatchId): Promise<number>',
+        description: 'Retry only unfinished readable documents from a visible batch.',
+        parameters: [{ name: 'id', description: 'retained upload group.' }],
+        returns: 'the number queued or already active; completed results remain unchanged.',
+      },
+      {
+        signature: '@Remote upload(request: KnowledgeUpload): Promise<KnowledgeUploadResult>',
+        description: 'Preserve one original upload and extract its text; extraction failures remain visible records.',
+        parameters: [{ name: 'request', description: 'collection, leaf filename, and canonical base64 bytes.' }],
+        returns: 'added metadata or an existing byte-identical document; duplicates create no file or organization task.',
+      },
+      {
+        signature: '@Remote parse(id: KnowledgeId): Promise<KnowledgeDocument>',
+        description: 'Extract a bounded original without rewriting it or making a model request.',
+        parameters: [{ name: 'id', description: 'indexed original or Wiki identity.' }],
+        returns: 'updated metadata; unsupported, scanned, and invalid files retain their original bytes.',
+      },
+      {
+        signature: '@Remote classify(request: KnowledgeClassification): Promise<KnowledgeDocument>',
+        description: 'Save shared category/tag overrides without changing an imported source.',
+        parameters: [{ name: 'request', description: 'document identity and complete classification.' }],
+        returns: 'durable updated metadata.',
+      },
+      {
+        signature: '@Remote writeWiki(request: KnowledgeWikiWrite): Promise<KnowledgeDocument>',
+        description: 'Create or update an owned Wiki page with nonempty citations to indexed documents. Imported Wiki pages are immutable; an update must name an owned Wiki in the same collection.',
+        parameters: [{ name: 'request', description: 'Markdown body, title, classification, and source identities.' }],
+        returns: 'metadata after the new source version and record are durable.',
+      },
+      {
+        signature: '@Remote runWiki(request: KnowledgeWikiRun, signal: AbortSignal): Promise<KnowledgeWikiRunResult>',
+        description: 'Start an ordinary logged chat that reads selected sources and creates cited Wiki pages through tools.',
+        parameters: [{ name: 'request', description: 'selected source identities and optional user directions.' }, { name: 'signal', description: 'caller cancellation before the chat has accepted its first message.' }],
+        returns: 'the normal session identity used by the UI to open the chat.',
+      },
+      {
+        signature: '@Remote async ingestionLog(request: { id: KnowledgeId; offset?: number; limit?: number }, signal: AbortSignal): Promise<KnowledgeIngestionLog>',
+        description: 'Read bounded task-log excerpts for a live library document without opening a chat.',
+        parameters: [{ name: 'request', description: 'document identity and event-offset pagination; arbitrary Session ids are not accepted.' }, { name: 'signal', description: 'cancellation for the persisted log read.' }],
+        returns: 'progress and read-only excerpts, including explicit text truncation and continuation.',
+      },
+      {
+        signature: 'async sourceFile(id: KnowledgeId): Promise<{ path: string; name: string; bytes: number }>',
+        description: 'Resolve an original selected by identity for authenticated downloads and extraction.',
+        parameters: [{ name: 'id', description: 'existing indexed document identity.' }],
+        returns: 'a confined regular file and its display name; arbitrary paths are never accepted.',
+      },
+    ],
+  },
+  {
     key: 'meridianRuns',
     summary: 'Durable run records keyed by run id, opened over the routed storage backend.',
     description: 'Durable run records keyed by run id, opened over the routed storage backend.',
@@ -1586,6 +1839,34 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     summary: 'Manage profile files and apply their declared reload lifecycle.',
     description: 'Manage profile files and apply their declared reload lifecycle.',
     methods: [
+      {
+        signature: '@Remote async listSkills(): Promise<ManagedSkillCatalog>',
+        description: 'Read user-home skills, read-only discoveries, and import limits.',
+        parameters: [],
+        returns: 'metadata including disabled and invalid local skills.',
+      },
+      {
+        signature: '@Remote async readSkill(name: string, enabled?: boolean): Promise<string>',
+        description: 'Read instructions for preview without accepting arbitrary filesystem paths.',
+        parameters: [{ name: 'name', description: 'skill name.' }, { name: 'enabled', description: 'user-home location; omission reads the registry\'s winning skill.' }],
+        returns: 'Markdown instructions, including frontmatter for user-home entries.',
+      },
+      {
+        signature: '@Remote uploadSkill(upload: SkillUpload): Promise<ManagedSkill>',
+        description: 'Install one validated skill and its resources without replacing an existing name.',
+        parameters: [{ name: 'upload', description: 'complete Markdown, ZIP, or directory selection.' }],
+        returns: 'the newly installed user-home entry.',
+      },
+      {
+        signature: '@Remote setSkillEnabled(name: string, enabled: boolean): Promise<void>',
+        description: 'Enable or disable discovery of an installed user-home skill.',
+        parameters: [{ name: 'name', description: 'user-owned skill name.' }, { name: 'enabled', description: 'desired discovery state.' }],
+      },
+      {
+        signature: '@Remote removeSkill(name: string, enabled: boolean): Promise<void>',
+        description: 'Delete a user-home skill and its resources; other sources are read-only.',
+        parameters: [{ name: 'name', description: 'user-owned skill name.' }, { name: 'enabled', description: 'current active or disabled location.' }],
+      },
       {
         signature: '@Remote async listPlugins(): Promise<PluginInfo[]>',
         description: 'Read current plugins, including why a row cannot be changed through the profile patch.',
@@ -3901,6 +4182,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'ns', description: 'the namespace whose resolved value changed.' }, { name: 'next', description: 'the new resolved value.' }, { name: 'prev', description: 'the previous resolved value.' }, { name: 'source', description: 'whether the change entered through `update()` or the provider.' }],
   },
   {
+    name: 'skill-filesystem/changed',
+    mode: 'emit',
+    signature: '\'skill-filesystem/changed\'(directory: string): void',
+    summary: 'Invalidate filesystem skill catalogs after a committed management operation.',
+    description: 'Invalidate filesystem skill catalogs after a committed management operation.',
+    parameters: [{ name: 'directory', description: 'user-home skill directory changed by the operation.' }],
+  },
+  {
     name: 'skills/change',
     mode: 'emit',
     signature: '\'skills/change\'(): void',
@@ -4355,6 +4644,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CollectedOutput',
     declaration: 'export interface CollectedOutput {\n    text: string;\n    truncated: boolean;\n    spillPath?: string;\n}',
+  },
+  {
+    name: 'CollectionId',
+    declaration: 'export type CollectionId = Branded<\'KnowledgeCollectionId\'>;',
   },
   {
     name: 'CommandDefinition',
@@ -5057,6 +5350,250 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type JsonSchemaType = \'object\' | \'array\' | \'string\' | \'number\' | \'integer\' | \'boolean\' | \'null\';',
   },
   {
+    name: 'KnowledgeBatch',
+    declaration: 'export interface KnowledgeBatch {\n    readonly id: KnowledgeBatchId;\n    readonly collectionId: CollectionId;\n    readonly totalFiles: number;\n    readonly parallel: boolean;\n    readonly documentIds: readonly KnowledgeId[];\n    readonly duplicates: readonly {\n        name: string;\n        id: KnowledgeId;\n    }[];\n    readonly sealed: boolean;\n    readonly createdAt: string;\n}',
+  },
+  {
+    name: 'KnowledgeBatchId',
+    declaration: 'export type KnowledgeBatchId = Branded<\'KnowledgeBatchId\'>;',
+  },
+  {
+    name: 'KnowledgeBatchProgress',
+    declaration: 'export interface KnowledgeBatchProgress {\n    readonly id: KnowledgeBatchId;\n    readonly collectionId: CollectionId;\n    readonly totalFiles: number;\n    readonly uploadedFiles: number;\n    readonly skippedFiles: number;\n    readonly parallel: boolean;\n    readonly sealed: boolean;\n    readonly createdAt: string;\n    readonly completed: number;\n    readonly running: number;\n    readonly queued: number;\n    readonly failed: number;\n    readonly pending: number;\n    readonly unfinishedUploads: number;\n    readonly failures: readonly {\n        id: KnowledgeId;\n        title: string;\n        error: string;\n    }[];\n    readonly failuresTruncated: boolean;\n}',
+  },
+  {
+    name: 'KnowledgeCalculation',
+    declaration: 'export interface KnowledgeCalculation {\n    readonly label: string;\n    readonly operation: \'sum\' | \'multiply\';\n    readonly operands: readonly string[];\n    readonly expected: string;\n    readonly unit: string;\n}',
+  },
+  {
+    name: 'KnowledgeCatalog',
+    declaration: 'export interface KnowledgeCatalog {\n    readonly collections: readonly KnowledgeCollection[];\n    readonly uploadBytes: number;\n    readonly documentTextCharacters: number;\n    readonly categories: readonly string[];\n    readonly extensions: readonly string[];\n    readonly autoOrganizeUploads: boolean;\n    readonly ingestionPollMs: number;\n}',
+  },
+  {
+    name: 'KnowledgeClassification',
+    declaration: 'export interface KnowledgeClassification {\n    readonly id: KnowledgeId;\n    readonly category: string;\n    readonly tags: readonly string[];\n}',
+  },
+  {
+    name: 'KnowledgeCollection',
+    declaration: 'export interface KnowledgeCollection {\n    readonly id: CollectionId;\n    readonly name: string;\n    readonly documents: number;\n    readonly sources: number;\n    readonly wikiPages: number;\n    readonly ready: number;\n}',
+  },
+  {
+    name: 'KnowledgeCollectionCreate',
+    declaration: 'export interface KnowledgeCollectionCreate {\n    readonly name: string;\n    readonly purpose?: string;\n}',
+  },
+  {
+    name: 'KnowledgeCollectionDefinition',
+    declaration: 'export interface KnowledgeCollectionDefinition {\n    readonly id: CollectionId;\n    readonly name: string;\n}',
+  },
+  {
+    name: 'KnowledgeCollectionGuide',
+    declaration: 'export interface KnowledgeCollectionGuide {\n    readonly collection: KnowledgeCollection;\n    readonly settings: KnowledgeCollectionSettings;\n    readonly rules: readonly KnowledgeRule[];\n    readonly indexes: readonly {\n        id: KnowledgeId;\n        title: string;\n        characters: number;\n        sections: readonly KnowledgeSection[];\n    }[];\n    readonly ruleDraft?: KnowledgeRuleDraft;\n    readonly ruleHistory?: readonly {\n        revision: string;\n        updatedAt: string;\n        approved: boolean;\n    }[];\n    readonly navigation?: {\n        revision: string;\n        characters: number;\n        path: string;\n    };\n    readonly coverage: KnowledgeCoverage;\n    readonly fields: readonly {\n        key: string;\n        required: boolean;\n        options?: readonly string[];\n    }[];\n    readonly capabilities: {\n        readonly queryModes: readonly KnowledgeQueryMode[];\n        readonly navigation: readonly (\'grep\' | \'outline\' | \'read_lines\')[];\n        readonly textExtraction: boolean;\n        readonly pdfExtraction: boolean;\n        readonly officeToPdf: boolean;\n        readonly ocr: boolean;\n        readonly sourceWrites: boolean;\n        readonly review: \'automatic_validation\';\n    };\n}',
+  },
+  {
+    name: 'KnowledgeCollectionIndex',
+    declaration: 'export interface KnowledgeCollectionIndex {\n    readonly revision: string;\n    readonly path: string;\n    readonly content: string;\n    readonly offset: number;\n    readonly nextOffset: number | null;\n    readonly characters: number;\n}',
+  },
+  {
+    name: 'KnowledgeCollectionSettings',
+    declaration: 'export interface KnowledgeCollectionSettings {\n    readonly id: CollectionId;\n    readonly purpose: string;\n    readonly profile: KnowledgeProfile;\n    readonly rules: readonly KnowledgeRuleApproval[];\n    readonly tags: readonly string[];\n    readonly managedRule?: KnowledgeRuleDraft;\n}',
+  },
+  {
+    name: 'KnowledgeCoverage',
+    declaration: 'export interface KnowledgeCoverage {\n    readonly documents: number;\n    readonly ready: number;\n    readonly warned: number;\n    readonly unparsed: number;\n    readonly unsupported: number;\n    readonly failed: number;\n}',
+  },
+  {
+    name: 'KnowledgeCuration',
+    declaration: 'export interface KnowledgeCuration {\n    readonly id: KnowledgeId;\n    readonly state: KnowledgeCurationState;\n    readonly record: KnowledgeCurationRecord | null;\n    readonly issues: readonly KnowledgeCurationIssue[];\n    readonly calculations: readonly {\n        label: string;\n        actual: string;\n        expected: string;\n        unit: string;\n        passed: boolean;\n    }[];\n    readonly duplicateCandidates: readonly KnowledgeDocument[];\n    readonly evidenceSources?: readonly KnowledgeDocument[];\n    readonly prefill?: readonly {\n        key: string;\n        value: string;\n    }[];\n    readonly importedStatus?: string;\n    readonly ingestion?: KnowledgeIngestion;\n}',
+  },
+  {
+    name: 'KnowledgeCurationDraft',
+    declaration: 'export interface KnowledgeCurationDraft {\n    readonly id: KnowledgeId;\n    readonly revision?: string;\n    readonly fields: readonly {\n        key: string;\n        value: string;\n    }[];\n    readonly evidence: readonly KnowledgeEvidence[];\n    readonly calculations: readonly KnowledgeCalculation[];\n    readonly note: string;\n}',
+  },
+  {
+    name: 'KnowledgeCurationIssue',
+    declaration: 'export interface KnowledgeCurationIssue {\n    readonly code: string;\n    readonly field: string;\n    readonly message: string;\n}',
+  },
+  {
+    name: 'KnowledgeCurationRecord',
+    declaration: 'export interface KnowledgeCurationRecord {\n    readonly version: 1;\n    readonly id: KnowledgeId;\n    readonly revision: string;\n    readonly previous: string | null;\n    readonly profile: KnowledgeProfile;\n    readonly state: \'draft\' | \'pending_review\' | \'reviewed\' | \'organized\';\n    readonly rulesVersion?: string;\n    readonly documentVersion: string;\n    readonly fields: readonly {\n        key: string;\n        value: string;\n    }[];\n    readonly evidence: readonly KnowledgeEvidence[];\n    readonly calculations: readonly KnowledgeCalculation[];\n    readonly sourceVersions: readonly {\n        id: KnowledgeId;\n        version: string;\n    }[];\n    readonly note: string;\n    readonly updatedAt: string;\n}',
+  },
+  {
+    name: 'KnowledgeCurationReview',
+    declaration: 'export interface KnowledgeCurationReview {\n    readonly id: KnowledgeId;\n    readonly revision: string;\n    readonly approve: boolean;\n    readonly confirmSources: boolean;\n    readonly confirmApplicability: boolean;\n    readonly note: string;\n}',
+  },
+  {
+    name: 'KnowledgeCurationState',
+    declaration: 'export type KnowledgeCurationState = \'awaiting_parse\' | \'unavailable\' | \'unorganized\' | \'imported\' | \'draft\' | \'pending_review\' | \'reviewed\' | \'organized\';',
+  },
+  {
+    name: 'KnowledgeCursor',
+    declaration: 'export type KnowledgeCursor = Branded<\'KnowledgeCursor\'>;',
+  },
+  {
+    name: 'KnowledgeDocument',
+    declaration: 'export interface KnowledgeDocument {\n    readonly id: KnowledgeId;\n    readonly collectionId: CollectionId;\n    readonly title: string;\n    readonly name: string;\n    readonly relativePath: string;\n    readonly kind: KnowledgeKind;\n    readonly status: KnowledgeStatus;\n    readonly extension: string;\n    readonly category: string;\n    readonly tags: readonly string[];\n    readonly bytes: number;\n    readonly uploadedAt?: string;\n    readonly updatedAt: string;\n    readonly readOnly: boolean;\n    readonly excerpt: string;\n    readonly error?: string;\n    readonly importedStatus?: string;\n}',
+  },
+  {
+    name: 'KnowledgeEvidence',
+    declaration: 'export interface KnowledgeEvidence {\n    readonly id: KnowledgeId;\n    readonly line: number;\n    readonly endLine: number;\n    readonly quote: string;\n}',
+  },
+  {
+    name: 'KnowledgeGraph',
+    declaration: 'export interface KnowledgeGraph {\n    readonly nodes: readonly KnowledgeGraphNode[];\n    readonly edges: readonly KnowledgeGraphEdge[];\n    readonly truncated: boolean;\n}',
+  },
+  {
+    name: 'KnowledgeGraphEdge',
+    declaration: 'export interface KnowledgeGraphEdge {\n    readonly source: KnowledgeId;\n    readonly target: KnowledgeId;\n    readonly kind: \'link\' | \'source\';\n}',
+  },
+  {
+    name: 'KnowledgeGraphNode',
+    declaration: 'export interface KnowledgeGraphNode {\n    readonly id: KnowledgeId;\n    readonly title: string;\n    readonly collectionId: CollectionId;\n    readonly kind: KnowledgeKind;\n    readonly category: string;\n}',
+  },
+  {
+    name: 'KnowledgeGraphQuery',
+    declaration: 'export interface KnowledgeGraphQuery {\n    readonly collectionId?: CollectionId;\n    readonly query?: string;\n    readonly kind?: KnowledgeKind;\n    readonly category?: string;\n    readonly extension?: string;\n    readonly limit?: number;\n    readonly focus?: KnowledgeId;\n    readonly mode?: KnowledgeQueryMode;\n}',
+  },
+  {
+    name: 'KnowledgeGrep',
+    declaration: 'export interface KnowledgeGrep extends Omit<KnowledgeSearch, \'query\' | \'offset\' | \'mode\' | \'sort\'> {\n    readonly pattern: string;\n    readonly regex?: boolean;\n    readonly caseSensitive?: boolean;\n    readonly contextLines?: number;\n}',
+  },
+  {
+    name: 'KnowledgeGrepHit',
+    declaration: 'export interface KnowledgeGrepHit {\n    readonly id: KnowledgeId;\n    readonly collectionId: CollectionId;\n    readonly title: string;\n    readonly relativePath: string;\n    readonly location: KnowledgeLocation;\n    readonly context: string;\n}',
+  },
+  {
+    name: 'KnowledgeGrepResult',
+    declaration: 'export interface KnowledgeGrepResult {\n    readonly items: readonly KnowledgeGrepHit[];\n    readonly nextCursor: KnowledgeCursor | null;\n    readonly truncated: boolean;\n    readonly coverage: KnowledgeCoverage;\n    readonly scannedLines: number;\n}',
+  },
+  {
+    name: 'KnowledgeId',
+    declaration: 'export type KnowledgeId = Branded<\'KnowledgeId\'>;',
+  },
+  {
+    name: 'KnowledgeIngestion',
+    declaration: 'export interface KnowledgeIngestion {\n    readonly id: KnowledgeId;\n    readonly phase: \'queued\' | \'running\' | \'completed\' | \'failed\' | \'interrupted\' | \'blocked\';\n    readonly sessionId?: SessionId;\n    readonly batchId?: KnowledgeBatchId;\n    readonly error?: string;\n    readonly updatedAt: string;\n}',
+  },
+  {
+    name: 'KnowledgeIngestionLog',
+    declaration: 'export interface KnowledgeIngestionLog {\n    readonly ingestion: KnowledgeIngestion | null;\n    readonly entries: readonly {\n        readonly sequence: number;\n        readonly time: number;\n        readonly kind: \'message\' | \'tool\' | \'result\' | \'completed\' | \'error\';\n        readonly name?: string;\n        readonly text: string;\n        readonly truncated: boolean;\n    }[];\n    readonly nextOffset: number | null;\n}',
+  },
+  {
+    name: 'KnowledgeKind',
+    declaration: 'export type KnowledgeKind = \'source\' | \'wiki\';',
+  },
+  {
+    name: 'KnowledgeLocation',
+    declaration: 'export interface KnowledgeLocation {\n    readonly line: number;\n    readonly endLine: number;\n    readonly column: number;\n    readonly heading?: string;\n    readonly page?: number;\n    readonly excerpt: string;\n}',
+  },
+  {
+    name: 'KnowledgeOrganizationPage',
+    declaration: 'export interface KnowledgeOrganizationPage {\n    readonly items: readonly {\n        document: KnowledgeDocument;\n        phase: KnowledgeOrganizationPhase;\n        state: KnowledgeCurationState;\n        ingestion?: KnowledgeIngestion;\n    }[];\n    readonly summary: Readonly<Record<KnowledgeOrganizationPhase, number>> & {\n        readonly total: number;\n    };\n    readonly total: number;\n    readonly nextOffset: number | null;\n}',
+  },
+  {
+    name: 'KnowledgeOrganizationPhase',
+    declaration: 'export type KnowledgeOrganizationPhase = \'pending\' | \'queued\' | \'running\' | \'organized\' | \'failed\' | \'unavailable\' | \'draft\' | \'imported\';',
+  },
+  {
+    name: 'KnowledgeOrganizationQuery',
+    declaration: 'export interface KnowledgeOrganizationQuery {\n    readonly collectionId?: CollectionId;\n    readonly batchId?: KnowledgeBatchId;\n    readonly query?: string;\n    readonly phase?: KnowledgeOrganizationPhase;\n    readonly tab?: \'needed\' | \'completed\';\n    readonly offset?: number;\n    readonly limit?: number;\n}',
+  },
+  {
+    name: 'KnowledgeOutline',
+    declaration: 'export interface KnowledgeOutline {\n    readonly id: KnowledgeId;\n    readonly title: string;\n    readonly characters: number;\n    readonly lines: number;\n    readonly sections: readonly KnowledgeSection[];\n    readonly nextOffset: number | null;\n}',
+  },
+  {
+    name: 'KnowledgeProfile',
+    declaration: 'export type KnowledgeProfile = \'general\' | \'policy\' | \'project\' | \'standard\' | \'duties\';',
+  },
+  {
+    name: 'KnowledgePurgePreview',
+    declaration: 'export interface KnowledgePurgePreview {\n    readonly token: KnowledgePurgeToken;\n    readonly target: KnowledgePurgeTarget;\n    readonly name: string;\n    readonly documents: number;\n    readonly files: readonly {\n        readonly path: string;\n        readonly bytes: number;\n    }[];\n}',
+  },
+  {
+    name: 'KnowledgePurgeRequest',
+    declaration: 'export interface KnowledgePurgeRequest {\n    readonly token: KnowledgePurgeToken;\n    readonly confirmation: string;\n    readonly acknowledged: boolean;\n}',
+  },
+  {
+    name: 'KnowledgePurgeTarget',
+    declaration: 'export type KnowledgePurgeTarget = {\n    readonly kind: \'document\';\n    readonly id: KnowledgeId;\n} | {\n    readonly kind: \'collection\';\n    readonly id: CollectionId;\n};',
+  },
+  {
+    name: 'KnowledgePurgeToken',
+    declaration: 'export type KnowledgePurgeToken = Branded<\'KnowledgePurgeToken\'>;',
+  },
+  {
+    name: 'KnowledgeQueryMode',
+    declaration: 'export type KnowledgeQueryMode = \'all\' | \'any\' | \'phrase\';',
+  },
+  {
+    name: 'KnowledgeRead',
+    declaration: 'export interface KnowledgeRead {\n    readonly document: KnowledgeDocument;\n    readonly content: string;\n    readonly links: readonly KnowledgeDocument[];\n    readonly backlinks: readonly KnowledgeDocument[];\n    readonly unresolvedLinks?: readonly string[];\n    readonly referenceIssues?: readonly {\n        target: string;\n        reason: \'missing\' | \'outside\' | \'ambiguous\' | \'invalid\';\n        line?: number;\n    }[];\n    readonly ingestion?: KnowledgeIngestion;\n}',
+  },
+  {
+    name: 'KnowledgeRule',
+    declaration: 'export interface KnowledgeRule {\n    readonly name: string;\n    readonly sha256: string;\n    readonly status: \'unapproved\' | \'approved\' | \'changed\';\n    readonly content: string;\n}',
+  },
+  {
+    name: 'KnowledgeRuleApproval',
+    declaration: 'export interface KnowledgeRuleApproval {\n    readonly name: string;\n    readonly sha256: string;\n}',
+  },
+  {
+    name: 'KnowledgeRuleDraft',
+    declaration: 'export interface KnowledgeRuleDraft {\n    readonly id: CollectionId;\n    readonly revision: string;\n    readonly previous: string | null;\n    readonly purpose: string;\n    readonly profile: KnowledgeProfile;\n    readonly tags: readonly string[];\n    readonly content: string;\n    readonly sha256: string;\n    readonly updatedAt: string;\n}',
+  },
+  {
+    name: 'KnowledgeRuleDraftWrite',
+    declaration: 'export interface KnowledgeRuleDraftWrite {\n    readonly id: CollectionId;\n    readonly revision?: string;\n    readonly purpose: string;\n    readonly profile: KnowledgeProfile;\n    readonly tags: readonly string[];\n    readonly content: string;\n}',
+  },
+  {
+    name: 'KnowledgeSearch',
+    declaration: 'export interface KnowledgeSearch {\n    readonly query: string;\n    readonly collectionId?: CollectionId;\n    readonly kind?: KnowledgeKind;\n    readonly category?: string;\n    readonly extension?: string;\n    readonly limit?: number;\n    readonly offset?: number;\n    readonly mode?: KnowledgeQueryMode;\n    readonly sort?: KnowledgeSort;\n    readonly cursor?: KnowledgeCursor;\n    readonly maxBytes?: number;\n}',
+  },
+  {
+    name: 'KnowledgeSearchHit',
+    declaration: 'export interface KnowledgeSearchHit extends KnowledgeDocument {\n    readonly match?: KnowledgeLocation;\n    readonly curationState?: KnowledgeCurationState;\n    readonly ingestion?: KnowledgeIngestion;\n}',
+  },
+  {
+    name: 'KnowledgeSearchResult',
+    declaration: 'export interface KnowledgeSearchResult {\n    readonly items: readonly KnowledgeSearchHit[];\n    readonly total: number;\n    readonly nextOffset?: number;\n    readonly nextCursor?: KnowledgeCursor | null;\n    readonly truncated?: boolean;\n    readonly coverage?: KnowledgeCoverage;\n    readonly outcome?: \'matches\' | \'no_match\' | \'incomplete\';\n}',
+  },
+  {
+    name: 'KnowledgeSection',
+    declaration: 'export interface KnowledgeSection {\n    readonly heading: string;\n    readonly level: number;\n    readonly line: number;\n    readonly offset: number;\n}',
+  },
+  {
+    name: 'KnowledgeSort',
+    declaration: 'export type KnowledgeSort = \'relevance\' | \'title_asc\' | \'title_desc\' | \'updated_desc\' | \'updated_asc\' | \'size_desc\' | \'size_asc\' | \'status\';',
+  },
+  {
+    name: 'KnowledgeStatus',
+    declaration: 'export type KnowledgeStatus = \'ready\' | \'unparsed\' | \'unsupported\' | \'failed\';',
+  },
+  {
+    name: 'KnowledgeTrash',
+    declaration: 'export interface KnowledgeTrash {\n    readonly documents: readonly KnowledgeDocument[];\n    readonly collections: readonly KnowledgeCollectionDefinition[];\n    readonly purging: readonly KnowledgePurgeTarget[];\n}',
+  },
+  {
+    name: 'KnowledgeUpload',
+    declaration: 'export interface KnowledgeUpload {\n    readonly collectionId: CollectionId;\n    readonly name: string;\n    readonly data: string;\n    readonly batchId?: KnowledgeBatchId;\n}',
+  },
+  {
+    name: 'KnowledgeUploadResult',
+    declaration: 'export interface KnowledgeUploadResult extends KnowledgeDocument {\n    readonly disposition: \'added\' | \'duplicate\';\n}',
+  },
+  {
+    name: 'KnowledgeWikiRun',
+    declaration: 'export interface KnowledgeWikiRun {\n    readonly documentIds: readonly KnowledgeId[];\n    readonly instruction?: string;\n}',
+  },
+  {
+    name: 'KnowledgeWikiRunResult',
+    declaration: 'export interface KnowledgeWikiRunResult {\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'KnowledgeWikiWrite',
+    declaration: 'export interface KnowledgeWikiWrite {\n    readonly collectionId: CollectionId;\n    readonly title: string;\n    readonly content: string;\n    readonly sourceIds: readonly KnowledgeId[];\n    readonly tags?: readonly string[];\n    readonly category?: string;\n    readonly id?: KnowledgeId;\n}',
+  },
+  {
     name: 'KvFacet',
     declaration: 'export interface KvFacet {\n    open(descriptor: KvUnitDescriptor): Promise<KvUnit>;\n}',
   },
@@ -5179,6 +5716,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'LspRange',
     declaration: 'export interface LspRange {\n    readonly start: LspPosition;\n    readonly end: LspPosition;\n}',
+  },
+  {
+    name: 'ManagedSkill',
+    declaration: 'export interface ManagedSkill {\n    name: string;\n    description: string;\n    path?: string;\n    source: string;\n    managed: boolean;\n    enabled: boolean;\n    error?: string;\n}',
+  },
+  {
+    name: 'ManagedSkillCatalog',
+    declaration: 'export interface ManagedSkillCatalog {\n    skills: ManagedSkill[];\n    uploadBytes: number;\n    uploadFiles: number;\n}',
   },
   {
     name: 'ManagementError',
@@ -5378,7 +5923,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PluginChange',
-    declaration: 'export interface PluginChange {\n    readonly reason: \'plugin\' | \'bundle\' | \'install\' | \'remove\';\n}',
+    declaration: 'export interface PluginChange {\n    readonly reason: \'plugin\' | \'bundle\' | \'install\' | \'remove\' | \'skill\';\n}',
   },
   {
     name: 'PluginEntryId',
@@ -6427,6 +6972,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SkillSummary',
     declaration: 'export interface SkillSummary {\n    readonly path?: string;\n    readonly name: string;\n    readonly description: string;\n    readonly whenToUse?: string;\n    readonly invocation: SkillInvocationPolicy;\n    readonly source: SkillSource;\n    readonly provider: string;\n    readonly resourceBase?: SkillResourceBase;\n}',
+  },
+  {
+    name: 'SkillUpload',
+    declaration: 'export interface SkillUpload {\n    kind: \'markdown\' | \'zip\' | \'directory\';\n    files: SkillUploadFile[];\n}',
+  },
+  {
+    name: 'SkillUploadFile',
+    declaration: 'export interface SkillUploadFile {\n    path: string;\n    data: string;\n}',
   },
   {
     name: 'SkillViewOptions',

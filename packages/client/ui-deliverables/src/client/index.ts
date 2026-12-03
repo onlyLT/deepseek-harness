@@ -67,6 +67,7 @@ export function apply(ctx: ClientContext): void {
         reloadPresentedHost: () => opener.loadHost(),
         loadChangesSummary: (sessionId, seq) => summaries.load(sessionId, seq),
         openPresented: (sessionId, seq, index, action) => opener.open(sessionId, seq, index, action),
+        downloadPresented: (sessionId, seq, index, name) => opener.download(sessionId, seq, index, name),
         openChanged: (sessionId, seq, index) => opener.openChanged(sessionId, seq, index),
         openChangesReview: (coordinates, index) => {
           ctx.sidebarRight.openResource(changesReviewAddress(coordinates), { params: { index } })

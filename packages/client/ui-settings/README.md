@@ -94,7 +94,7 @@ None; this package neither assembles nor sends a provider request.
 
 These limits define where the settings transport cannot reach; they are current package constraints.
 
-- **Non-loopback pages get no durable settings** — this Client keeps Host persistence disabled there, so a scope starts `unavailable` and never crosses the wire; every row it backs is inert even though Connection authentication covers the API.
+- **Remote persistence requires deployment opt-in** — non-loopback scopes start `unavailable` and make no settings requests unless the Host Connection row enables [`allowRemoteSettings`](../connection/README.md#browser-authentication-and-request-trust). With that option, authenticated members read and edit the same durable settings document.
 
 <a id="dev-note"></a>
 ### Dev Note

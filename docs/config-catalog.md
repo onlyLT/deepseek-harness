@@ -406,6 +406,8 @@ export interface ConnectionConfig {
   trustedHosts?: string[]
   /** Absolute browser-session lifetime in days. Default: 30. */
   cookieMaxAgeDays?: number
+  /** Let authenticated non-loopback browsers read and edit shared Host settings. Default: false. */
+  allowRemoteSettings?: boolean
   /** Maximum buffered JSON body for every `/api` request. Default: 300 MiB. */
   maxRequestBodyBytes?: number
 }
@@ -1747,6 +1749,67 @@ export interface Config {
 
 Source: [`packages/meridian/meridian-cards/src/index.ts:61`](../packages/meridian/meridian-cards/src/index.ts)
 
+<a id="deepseek-aidsh-meridian-knowledge"></a>
+
+## `@deepseek-ai/dsh-meridian-knowledge`
+
+Requires: `agents` · `agentDefaultModel` · `workspaceRegistry`
+
+```ts config-catalog
+/** Server configuration; browser requests never supply filesystem roots. */
+export interface Config {
+  /** Read-only source collections published to every authenticated browser user. */
+  readonly roots: {
+    /** Stable collection identity used by searches, uploads, and citations. */
+    id: string
+    /** Collection label shown to users. */
+    name: string
+    /** Absolute server directory; only confirmed recycle-bin purges delete its indexed files. */
+    path: string
+  }[]
+  /** Absolute shared writable directory; defaults to DSH_HOME/knowledge. */
+  readonly dataDir?: string
+  /** Maximum original upload or parse input bytes. */
+  readonly maxUploadBytes: number
+  /** Maximum admitted extracted text or complete generated Wiki characters. */
+  readonly maxTextCharacters: number
+  /** Maximum PDF pages considered during one parse. */
+  readonly maxPdfPages: number
+  /** Maximum combined source and owned document count. */
+  readonly maxDocuments: number
+  /** Maximum records in one search response. */
+  readonly maxSearchResults: number
+  /** Maximum nodes in one graph response. */
+  readonly maxGraphNodes: number
+  /** Maximum cited or selected documents per Wiki page or run. */
+  readonly maxWikiSources: number
+  /** Maximum complete search or grep JSON response bytes. */
+  readonly maxResponseBytes: number
+  /** Maximum lines examined in one grep page, including nonmatching lines. */
+  readonly maxGrepScanLines: number
+  /** Maximum surrounding lines on either side of a grep match. */
+  readonly maxGrepContextLines: number
+  /** Maximum literal or RE2 pattern characters. */
+  readonly maxGrepPatternCharacters: number
+  /** Maximum decimal calculations per organization draft. */
+  readonly maxCurationCalculations: number
+  /** Maximum total decimal operands per organization draft. */
+  readonly maxCurationOperands: number
+  /** Maximum non-destructive duplicate suggestions. */
+  readonly maxDuplicateCandidates: number
+  /** Automatically organize newly uploaded readable originals with a dedicated Agent. */
+  readonly autoOrganizeUploads: boolean
+  /** Maximum simultaneous document organization Agents. */
+  readonly ingestionConcurrency: number
+  /** Maximum duration of a dedicated organization interval. */
+  readonly ingestionTimeoutMs: number
+  /** Client progress polling interval while document Agents are active. */
+  readonly ingestionPollMs: number
+}
+```
+
+Source: [`packages/meridian/meridian-knowledge/src/index.ts:51`](../packages/meridian/meridian-knowledge/src/index.ts)
+
 <a id="deepseek-aidsh-meridian-skills"></a>
 
 ## `@deepseek-ai/dsh-meridian-skills`
@@ -1931,10 +1994,14 @@ export interface Config {
   lockWaitMs?: number
   /** Bound on one registry lookup an inspection runs, in milliseconds. */
   inspectTimeoutMs?: number
+  /** Maximum bytes in one skill upload and its expanded resources. */
+  skillUploadBytes?: number
+  /** Maximum files in one imported skill directory or archive. */
+  skillUploadFiles?: number
 }
 ```
 
-Source: [`packages/boot/plugin-manager/src/index.ts:33`](../packages/boot/plugin-manager/src/index.ts)
+Source: [`packages/boot/plugin-manager/src/index.ts:35`](../packages/boot/plugin-manager/src/index.ts)
 
 <a id="deepseek-aidsh-plugin-package-inventory-deepseek"></a>
 
@@ -2511,7 +2578,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/skill/skill-filesystem/src/index.ts:49`](../packages/skill/skill-filesystem/src/index.ts)
+Source: [`packages/skill/skill-filesystem/src/index.ts:60`](../packages/skill/skill-filesystem/src/index.ts)
 
 <a id="deepseek-aidsh-skill-office"></a>
 
@@ -3883,6 +3950,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-lsp` ([`packages/lsp/lsp/src/index.ts`](../packages/lsp/lsp/src/index.ts))
 - `@deepseek-ai/dsh-mcp-resources` — requires `tools` ([`packages/mcp/mcp-resources/src/index.ts`](../packages/mcp/mcp-resources/src/index.ts))
 - `@deepseek-ai/dsh-meridian-client-ui-cards` ([`packages/meridian/meridian-client-ui-cards/src/index.ts`](../packages/meridian/meridian-client-ui-cards/src/index.ts))
+- `@deepseek-ai/dsh-meridian-client-ui-knowledge` ([`packages/meridian/meridian-client-ui-knowledge/src/index.ts`](../packages/meridian/meridian-client-ui-knowledge/src/index.ts))
 - `@deepseek-ai/dsh-meridian-output-contract` — requires `agents` · `meridianRuns` ([`packages/meridian/meridian-output-contract/src/index.ts`](../packages/meridian/meridian-output-contract/src/index.ts))
 - `@deepseek-ai/dsh-sandbox-ssh` — requires `ssh` ([`packages/ssh/sandbox-ssh/src/index.ts`](../packages/ssh/sandbox-ssh/src/index.ts))
 - `@deepseek-ai/dsh-schedule` — requires `agents` · `sessions` · `tools` · `sessionPersistence` ([`packages/schedule/schedule/src/index.ts`](../packages/schedule/schedule/src/index.ts))

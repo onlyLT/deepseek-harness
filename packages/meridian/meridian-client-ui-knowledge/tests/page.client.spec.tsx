@@ -1,0 +1,285 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type { KnowledgeCursor, KnowledgeBatchId, KnowledgeUploadResult, KnowledgeOrganizationPage, KnowledgeCuration, KnowledgeIngestionLog } from '@deepseek-ai/dsh-meridian-knowledge/types'
+import type { KnowledgeState } from '../src/client/controller.ts'
+import { KnowledgePage, type KnowledgePageProps } from '../src/client/KnowledgePage.tsx'
+import { KnowledgePanelIcon } from '../src/client/KnowledgePanelIcon.tsx'
+import { zh } from '../src/client/locales.ts'
+import { catalog, collectionId, detail, document, documentId, otherId, wiki } from './fixtures.client.ts'
+
+afterEach(cleanup)
+const t = makeTranslate(zh) as KnowledgePageProps['t']
+const batchId = 'batch-11111111-1111-4111-8111-111111111111' as KnowledgeBatchId
+
+function bench(overrides: Partial<KnowledgeState> = {}) {
+  const state = createSnapshotStore<KnowledgeState>({
+    status: 'ready', catalog, request: { query: '', offset: 0, limit: 40 },
+    result: { items: [document, wiki], total: 2 }, searching: false, selectedId: null, detail: null,
+    reading: false, graph: null, graphLoading: false, graphFocus: null, busy: false, failure: null,
+    trash: null, trashLoading: false, pageOffsets: [], ...overrides,
+  })
+  const callbacks = {
+    ensure: vi.fn(), refresh: vi.fn(), search: vi.fn(), select: vi.fn(), closeDetail: vi.fn(), loadGraph: vi.fn(),
+    createCollection: vi.fn(async () => 'collection-new' as typeof collectionId | null),
+    openCollection: vi.fn(async () => ({ collection:catalog.collections[0],settings:{ id:collectionId,purpose:'',profile:'general',tags:[],rules:[] },rules:[],indexes:[],fields:[],coverage:{} })),
+    deleteDocuments: vi.fn(async () => true), deleteCollection: vi.fn(async () => true), loadTrash: vi.fn(),
+    restoreDocuments: vi.fn(async () => true), restoreCollection: vi.fn(async () => true),
+    uploadDocument: vi.fn(async (): Promise<KnowledgeUploadResult | null> => ({ ...document, disposition: 'added' })), parse: vi.fn(), classify: vi.fn(async () => true), buildWiki: vi.fn(async () => true),
+    createUploadBatch: vi.fn(async () => ({ id: batchId })), finishUploadBatch: vi.fn(async () => {}),
+    organizationTasks: vi.fn(async (): Promise<KnowledgeOrganizationPage> => ({
+      items: [{ document, phase: 'pending', state: 'unorganized' }], total: 1, nextOffset: null,
+      summary: { total: 1, pending: 1, organized: 0, queued: 0, running: 0, failed: 0, unavailable: 0, draft: 0, imported: 0 },
+    })),
+    loadCuration: vi.fn(async (): Promise<KnowledgeCuration> => ({ id: documentId, state: 'unorganized', record: null, issues: [], calculations: [], duplicateCandidates: [] })),
+    readTaskLog: vi.fn(async (): Promise<KnowledgeIngestionLog> => ({ ingestion: null, entries: [{ sequence: 1, time: 0, kind: 'message', text: '后台读取原文完成', truncated: false }], nextOffset: null })),
+    curationHistory: vi.fn(async () => ({ records: [{ revision: 'revision-one', state: 'organized', note: '整编历史备注', updatedAt: new Date(0).toISOString() }], nextRevision: null })),
+    listBatches: vi.fn(async () => ({ items: [], nextOffset: null })), retryBatch: vi.fn(async () => {}),
+  }
+  const props = { ...callbacks, t, useKnowledge: bindSnapshotSelector(state) } as unknown as KnowledgePageProps
+  const view = render(<KnowledgePage {...props} />)
+  return { state, callbacks, view }
+}
+
+describe('knowledge page', () => {
+  it('defaults to needed work and switches to completed organization without carrying an expanded card', async () => {
+    const b = bench()
+    fireEvent.click(screen.getByRole('button', { name: '整编中心' }))
+    await waitFor(() => { expect(b.callbacks.organizationTasks).toHaveBeenLastCalledWith(expect.objectContaining({ tab: 'needed' })) })
+    fireEvent.click(screen.getByRole('button', { name: '整编结果' }))
+    expect(screen.getByRole('button', { name: '收起「支出标准」' })).toBeTruthy()
+    b.callbacks.organizationTasks.mockResolvedValueOnce({ items: [{ document: { ...document, id: otherId, title: '已完成资料' },
+      phase: 'organized', state: 'organized' }], total: 1, nextOffset: null,
+    summary: { total: 2, pending: 1, organized: 1, queued: 0, running: 0, failed: 0, unavailable: 0, draft: 0, imported: 0 } })
+    fireEvent.click(screen.getByRole('tab', { name: /^已完成整编/ }))
+    await waitFor(() => { expect(screen.getByText('已完成资料')).toBeTruthy() })
+    expect(b.callbacks.organizationTasks).toHaveBeenLastCalledWith(expect.objectContaining({ tab: 'completed', offset: 0 }))
+    expect(screen.queryByRole('button', { name: '收起「支出标准」' })).toBeNull()
+    expect(screen.queryByLabelText('整编状态')).toBeNull()
+  })
+
+  it('collapses repeated card actions and closes loading cards without reopening on late responses', async () => {
+    const b = bench()
+    const pending = Promise.withResolvers<KnowledgeCuration>()
+    b.callbacks.loadCuration.mockReturnValueOnce(pending.promise)
+    fireEvent.click(screen.getByRole('button', { name: '整编中心' }))
+    await waitFor(() => { expect(screen.getByRole('button', { name: '整编结果' })).toBeTruthy() })
+    fireEvent.click(screen.getByRole('button', { name: '整编结果' }))
+    fireEvent.click(screen.getByRole('button', { name: '收起「支出标准」' }))
+    await act(async () => { pending.resolve({ id: documentId, state: 'unorganized', record: null, issues: [], calculations: [], duplicateCandidates: [] }); await pending.promise })
+    expect(screen.queryByRole('heading', { name: '整编结果' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '整编结果' }))
+    fireEvent.click(screen.getAllByRole('button', { name: '整编结果' })[0]!)
+    expect(screen.queryByRole('heading', { name: '整编结果' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '收起「支出标准」' })).toBeNull()
+  })
+
+  it('opens every file result, revision and execution log directly in the home-page organization center', async () => {
+    const b = bench()
+    await waitFor(() => { expect(screen.getByText('已整编 0 / 1 份资料')).toBeTruthy() })
+    fireEvent.click(screen.getByRole('button', { name: '整编中心' }))
+    const center = await screen.findByRole('heading', { name: '整编中心' })
+    expect(center).toBeTruthy()
+    await waitFor(() => { expect(screen.getByRole('button', { name: '查看任务记录' })).toBeTruthy() })
+    fireEvent.click(screen.getByRole('button', { name: '查看任务记录' }))
+    await waitFor(() => { expect(screen.getByText('后台读取原文完成')).toBeTruthy() })
+    expect(b.callbacks.openCollection).not.toHaveBeenCalled()
+    expect(b.callbacks.loadCuration).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(b.callbacks.select).not.toHaveBeenCalled()
+    fireEvent.click(screen.getAllByRole('button', { name: '查看整编记录' })[0]!)
+    await waitFor(() => { expect(screen.getByText('整编历史备注')).toBeTruthy() })
+    fireEvent.change(screen.getByLabelText('整编状态'), { target: { value: 'failed' } })
+    await waitFor(() => { expect(b.callbacks.organizationTasks).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'failed', offset: 0 })) })
+  })
+
+  it('filters tasks from metric buttons and closes the document inspector with Escape', async () => {
+    const b = bench({ selectedId: documentId, detail })
+    fireEvent.keyDown(screen.getByLabelText('资料详情'), { key: 'Escape' })
+    expect(b.callbacks.closeDetail).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: '整编中心' }))
+    await screen.findByRole('button', { name: /^失败待处理/ })
+    fireEvent.click(screen.getByRole('button', { name: /^失败待处理/ }))
+    await waitFor(() => { expect(b.callbacks.organizationTasks).toHaveBeenLastCalledWith(expect.objectContaining({ tab: 'needed', phase: 'failed' })) })
+    fireEvent.click(screen.getByRole('button', { name: /^失败待处理/ }))
+    await waitFor(() => { expect(b.callbacks.organizationTasks).toHaveBeenLastCalledWith({ query: '', offset: 0, tab: 'needed' }) })
+  })
+
+  it('reports skipped duplicates with their existing collection and keeps the upload result visible', async () => {
+    const b = bench()
+    b.callbacks.uploadDocument.mockResolvedValueOnce({ ...document, disposition: 'duplicate' })
+    fireEvent.click(screen.getByRole('button', { name: '上传资料' }))
+    const dialog = screen.getByRole('dialog', { name: '上传原始资料' })
+    fireEvent.change(within(dialog).getByLabelText('选择文件'), { target: { files: [new File(['same'], '重命名.txt')] } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '上传并解析' }))
+    await waitFor(() => { expect(within(dialog).getByText('已跳过「重命名.txt」：政策库 已有「支出标准」，未重复收录。')).toBeTruthy() })
+    expect(screen.getByRole('dialog', { name: '上传原始资料' })).toBeTruthy()
+  })
+
+  it('restarts sorted searches at the first page while retaining the active query and filters', () => {
+    const b = bench({ request: { query: '预算', collectionId, kind: 'wiki', offset: 80, limit: 40, cursor: 'old-sort' as KnowledgeCursor } })
+    const sort = screen.getByLabelText('排序方式')
+    expect(within(sort).getAllByRole('option')).toHaveLength(8)
+    fireEvent.change(sort, { target: { value: 'size_desc' } })
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ query: '预算', collectionId, kind: 'wiki', offset: 0, limit: 40, sort: 'size_desc' })
+    act(() => { b.state.set({ ...b.state.getSnapshot(), request: { query: '预算', collectionId, kind: 'wiki', offset: 0, sort: 'size_desc' },
+      result: { items: [document], total: 81, nextOffset: 40 } }) })
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ query: '预算', collectionId, kind: 'wiki', offset: 40, sort: 'size_desc' })
+  })
+
+  it('requires a shared-deletion acknowledgement and exact collection name before deleting a library', async () => {
+    const b = bench()
+    fireEvent.click(screen.getByRole('button', { name: '删除知识库「政策库」' }))
+    const dialog = screen.getByRole('dialog', { name: '删除知识库' })
+    const submit = within(dialog).getByRole<HTMLButtonElement>('button', { name: '确认移入回收站' })
+    expect(submit.disabled).toBe(true)
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+    expect(submit.disabled).toBe(true)
+    fireEvent.change(within(dialog).getByLabelText('输入知识库完整名称以确认'), { target: { value: '政策' } })
+    expect(submit.disabled).toBe(true)
+    fireEvent.change(within(dialog).getByLabelText('输入知识库完整名称以确认'), { target: { value: '政策库' } })
+    fireEvent.click(submit)
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(b.callbacks.deleteCollection).toHaveBeenCalledWith(collectionId)
+  })
+
+  it('lists selected filenames before deletion and offers restoration from the recycle bin', async () => {
+    const b = bench({ trash: { documents: [document], collections: [], purging: [] } })
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 支出标准' }))
+    fireEvent.click(screen.getByRole('button', { name: '删除所选资料（1）' }))
+    const dialog = screen.getByRole('dialog', { name: '删除资料' })
+    expect(within(dialog).getByText('支出标准.pdf')).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认移入回收站' }))
+    await waitFor(() => { expect(b.callbacks.deleteDocuments).toHaveBeenCalledWith([documentId]) })
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    fireEvent.click(screen.getByRole('button', { name: '回收站' }))
+    expect(b.callbacks.loadTrash).toHaveBeenCalledOnce()
+    fireEvent.click(within(screen.getByRole('dialog', { name: '回收站' })).getByRole('button', { name: '恢复「支出标准.pdf」' }))
+    expect(b.callbacks.restoreDocuments).toHaveBeenCalledWith([documentId])
+  })
+
+  it('creates a collection from the directory and keeps invalid or failed names in the dialog', async () => {
+    const b = bench()
+    fireEvent.click(screen.getByRole('button', { name: '新建知识库' }))
+    const dialog = screen.getByRole('dialog', { name: '新建知识库' })
+    const input = within(dialog).getByLabelText('知识库名称')
+    const submit = within(dialog).getByRole<HTMLButtonElement>('button', { name: /^创建$/ })
+    expect(submit.disabled).toBe(true)
+    fireEvent.change(input, { target: { value: '政策库' } })
+    expect(within(dialog).getByRole('alert').textContent).toContain('已存在同名')
+    expect(submit.disabled).toBe(true)
+    b.callbacks.createCollection.mockResolvedValueOnce(null)
+    fireEvent.change(input, { target: { value: ' 政府采购库 ' } })
+    fireEvent.click(submit)
+    await waitFor(() => { expect(b.callbacks.createCollection).toHaveBeenCalledWith({ name: '政府采购库', purpose: '' }) })
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    fireEvent.click(submit)
+    await waitFor(() => { expect(screen.getByRole('dialog', { name: '库规程与用途' })).toBeTruthy() })
+  })
+
+  it('shows truthful collection and extraction counts, full search filters and pagination', () => {
+    const b = bench({ result: { items: [document, wiki], total: 81 } })
+    expect(screen.getByText('2 份资料 · 1 份可检索正文 · 1 份正文未就绪')).toBeTruthy()
+    expect(screen.getByText('待解析')).toBeTruthy()
+    expect(b.callbacks.ensure).toHaveBeenCalledOnce()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '绩效' } })
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ query: '绩效', offset: 0, limit: 40 })
+    fireEvent.change(screen.getByLabelText('财政领域'), { target: { value: '部门预算' } })
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ query: '', offset: 0, limit: 40, category: '部门预算' })
+    fireEvent.change(screen.getByLabelText('文件格式'), { target: { value: 'pdf' } })
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ query: '', offset: 0, limit: 40, extension: 'pdf' })
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ query: '', offset: 40, limit: 40 })
+    fireEvent.click(screen.getByRole('button', { name: '查看 支出标准' }))
+    expect(b.callbacks.select).toHaveBeenCalledWith(documentId)
+  })
+
+  it('restores the submitted query when the panel remounts', () => {
+    bench({ request: { query: '绩效目标', offset: 40, limit: 40 } })
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('绩效目标')
+  })
+
+  it('uploads multiple originals in order and blocks oversized files before sending data', async () => {
+    const b = bench()
+    fireEvent.click(screen.getByRole('button', { name: '上传资料' }))
+    const dialog = screen.getByRole('dialog', { name: '上传原始资料' })
+    fireEvent.change(within(dialog).getByLabelText('选择文件'), { target: { files: [new File(['a'.repeat(2048)], 'huge.pdf')] } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '上传并解析' }))
+    expect(within(dialog).getByRole('alert').textContent).toBe('文件「huge.pdf」超过每个文件的上传限制。')
+    expect(b.callbacks.uploadDocument).not.toHaveBeenCalled()
+    fireEvent.change(within(dialog).getByLabelText('选择文件'), { target: { files: [new File(['hello'], 'one.txt'), new File(['world'], 'two.md')] } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '上传并解析' }))
+    await waitFor(() => { expect(screen.getByRole('heading', { name: '整编中心' })).toBeTruthy() })
+    expect(b.callbacks.createUploadBatch).toHaveBeenCalledWith({ collectionId, totalFiles: 2, parallel: true })
+    expect(b.callbacks.finishUploadBatch).toHaveBeenCalledWith(batchId)
+    expect(b.callbacks.uploadDocument.mock.calls).toEqual([
+      [{ collectionId, name: 'one.txt', data: 'aGVsbG8=', batchId }], [{ collectionId, name: 'two.md', data: 'd29ybGQ=', batchId }],
+    ])
+  })
+
+  it('opens source and backlink actions, edits classification and starts a selected Wiki chat', async () => {
+    const b = bench({ selectedId: documentId, detail })
+    const pane = screen.getByLabelText('资料详情')
+    expect(within(pane).getByText('原文件已收录。解析后可检索正文，并据此构建 Wiki。')).toBeTruthy()
+    expect(within(pane).getByRole('link', { name: '下载原文件' }).getAttribute('href')).toBe('/api/knowledge/source?id=policy-a')
+    fireEvent.click(within(pane).getByRole('button', { name: '解析正文' }))
+    expect(b.callbacks.parse).toHaveBeenCalledWith(documentId)
+    fireEvent.click(within(pane).getByRole('button', { name: '预算编制' }))
+    expect(b.callbacks.select).toHaveBeenCalledWith(otherId)
+    fireEvent.click(within(pane).getByRole('button', { name: '编辑分类' }))
+    const classify = screen.getByRole('dialog', { name: '编辑分类' })
+    fireEvent.change(within(classify).getByLabelText('财政领域'), { target: { value: '专项资金' } })
+    fireEvent.change(within(classify).getByLabelText('标签'), { target: { value: '申报，绩效,申报' } })
+    fireEvent.click(within(classify).getByRole('button', { name: '保存分类' }))
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(b.callbacks.classify).toHaveBeenCalledWith({ id: documentId, category: '专项资金', tags: ['申报', '绩效'] })
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 支出标准' }))
+    fireEvent.click(screen.getByRole('button', { name: '用所选资料构建 Wiki（1）' }))
+    const wikiDialog = screen.getByRole('dialog', { name: '让智能体构建 Wiki' })
+    fireEvent.change(within(wikiDialog).getByLabelText('整理要求（可选）'), { target: { value: '提取申报流程' } })
+    fireEvent.click(within(wikiDialog).getByRole('button', { name: '开始整理' }))
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(b.callbacks.buildWiki).toHaveBeenCalledWith({ documentIds: [documentId], instruction: '提取申报流程' })
+  })
+
+  it('renders safe Markdown and presents extraction failures without hiding the original', () => {
+    const b = bench({ detail: {
+      document: wiki, content: '# 标准\n\n<script>alert(1)</script>\n\n[坏链接](javascript:alert(1))',
+      links: [], backlinks: [], unresolvedLinks: ['missing-policy'],
+    } })
+    expect(screen.getByRole('heading', { name: '标准' })).toBeTruthy()
+    expect(b.view.container.querySelector('script')).toBeNull()
+    expect(b.view.container.querySelector('a[href^="javascript:"]')).toBeNull()
+    expect(screen.getByRole('heading', { name: '未解析的引用' })).toBeTruthy()
+    expect(screen.getByText('missing-policy')).toBeTruthy()
+    act(() => { b.state.set({ ...b.state.getSnapshot(), detail: { ...detail, document: { ...document, status: 'failed', error: 'PDF extraction failed' } } }) })
+    expect(screen.getByText('PDF extraction failed')).toBeTruthy()
+    expect(screen.getByRole('link', { name: '下载原文件' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '查看此资料的关联图谱' }))
+    expect(b.callbacks.loadGraph).toHaveBeenCalledWith(documentId)
+  })
+
+  it('renders the sidebar icon at the requested size', () => {
+    const view = render(<KnowledgePanelIcon {...({ size: 20 } as Parameters<typeof KnowledgePanelIcon>[0])} />)
+    expect(view.container.querySelector('svg')?.getAttribute('width')).toBe('20')
+  })
+
+  it('preserves Markdown frontmatter as collapsible properties beside the rendered body', () => {
+    const header = '---\r\ntitle: 支出标准\r\ncategory: 部门预算\r\nissuer: 浙江省财政厅\r\n---\r\n'
+    const b = bench({ detail: { document: wiki, content: `${header}# 标准正文\n\n适用范围。`, links: [], backlinks: [] } })
+    expect(screen.getByRole('heading', { level: 1, name: '标准正文' })).toBeTruthy()
+    const properties = screen.getByText('文档属性').closest('details')
+    expect(properties?.open).toBe(false)
+    expect(properties?.querySelector('pre')?.textContent).toBe(header)
+    expect(b.view.container.querySelector('h2')?.textContent).not.toContain('category:')
+    act(() => { b.state.set({ ...b.state.getSnapshot(), detail: { document: wiki, content: '---\n未闭合属性\n\n# 保留正文', links: [], backlinks: [] } }) })
+    expect(screen.queryByText('文档属性')).toBeNull()
+    expect(screen.getByText('未闭合属性')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: '保留正文' })).toBeTruthy()
+  })
+})

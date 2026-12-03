@@ -5,6 +5,12 @@ export const NS = 'deliverables'
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  'presented.download': '下载',
+  'presented.downloadButton': '下载 {name}',
+  'presented.downloading': '正在下载…',
+  'presented.downloaded': '已开始保存文件',
+  'presented.downloadError': '下载失败，请重试',
+  'presented.downloadTooLarge': '文件超过下载大小上限',
   'presented.nativeUnavailable': '此文件没有可用的主机路径，请在侧边栏预览',
   'presented.revealError': '无法在文件管理器中显示，请重试',
   'presented.directoryError': '无法打开所在文件夹，请重试',
@@ -76,6 +82,12 @@ export const zh = {
 
 /** English dictionary (same key set). */
 export const en: Record<DeliverablesKey, string> = {
+  'presented.download': 'Download',
+  'presented.downloadButton': 'Download {name}',
+  'presented.downloading': 'Downloading…',
+  'presented.downloaded': 'File save started',
+  'presented.downloadError': 'Could not download. Try again.',
+  'presented.downloadTooLarge': 'File exceeds the download size limit',
   'presented.nativeUnavailable': 'This file has no available Host path. Preview it in the sidebar.',
   'presented.revealError': 'Could not show in file manager. Try again.',
   'presented.directoryError': 'Could not open containing folder. Try again.',

@@ -1,0 +1,9 @@
+- combobox "排序方式":
+  - option "相关度（默认）"
+  - option "名称（升序）"
+  - option "名称（降序）"
+  - option "更新时间（最新优先）"
+  - option "更新时间（最早优先）"
+  - option "文件大小（从大到小）"
+  - option "文件大小（从小到大）" [selected]
+  - option "解析状态"

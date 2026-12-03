@@ -1,0 +1,24 @@
+- complementary "资料详情":
+  - text: Wiki
+  - heading "政策乙" [level=2]
+  - button "关闭资料详情"
+  - text: 正文可检索 导入的原文件 绩效管理 预算审核
+  - term: 来源路径
+  - definition: wiki/政策乙.md
+  - paragraph: 上传时间：本地导入资料
+  - link "下载原文件":
+    - /url: /api/knowledge/source?id=src-ce04739ecfa7c1de818f3b1249927f1b45d260d0b50ec06c639cce563be3c1f9
+  - button "整编结果"
+  - button "让智能体构建 Wiki"
+  - button "查看此资料的关联图谱"
+  - button "删除资料"
+  - group: 解析与分类维护
+  - group: 文档属性
+  - heading "政策乙" [level=1]
+  - paragraph: 特殊依据词：项目申报应附绩效目标。
+  - heading "引用与关联" [level=3]
+  - paragraph: 暂无已解析的关联。
+  - heading "引用此资料" [level=3]
+  - list:
+    - listitem:
+      - button "项目甲"

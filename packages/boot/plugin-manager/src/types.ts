@@ -4,6 +4,47 @@ import type { PluginInventoryEntry } from '@deepseek-ai/dsh-host-plugin-inventor
 export type { PluginEntryId } from '@deepseek-ai/dsh-host-plugin-inventory/types'
 import type { PluginEntryId } from '@deepseek-ai/dsh-host-plugin-inventory/types'
 
+/** A skill displayed in the global manager; only user-home entries are mutable. */
+export interface ManagedSkill {
+  name: string
+  description: string
+  path?: string
+  source: string
+  managed: boolean
+  enabled: boolean
+  /** Discovery or metadata failure; the entry remains removable. */
+  error?: string
+}
+
+/** User-home skills, other discovered skills, and the configured import limits. */
+export interface ManagedSkillCatalog {
+  skills: ManagedSkill[]
+  uploadBytes: number
+  uploadFiles: number
+}
+
+/** Browser-selected file with a relative resource path and canonical base64 bytes. */
+export interface SkillUploadFile {
+  path: string
+  data: string
+}
+
+/** One Markdown file, ZIP archive, or complete skill directory. */
+export interface SkillUpload {
+  kind: 'markdown' | 'zip' | 'directory'
+  files: SkillUploadFile[]
+}
+
+/** Localizable import and management refusals. */
+export type SkillProblem = 'invalid' | 'limit' | 'conflict' | 'not-found' | 'read-only'
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    /** Skill validation or user-home ownership refused the operation. */
+    'skills/refused': { reason: SkillProblem }
+  }
+}
+
 /** Reasons a profile control cannot modify its target. */
 export type ReadOnlyReason = 'management-required' | 'unaddressable'
 
@@ -173,7 +214,7 @@ export interface PluginInstallLogChunk {
 /** What changed in the profile, for consumers that show it. */
 export interface PluginChange {
   /** The operation that changed it. */
-  readonly reason: 'plugin' | 'bundle' | 'install' | 'remove'
+  readonly reason: 'plugin' | 'bundle' | 'install' | 'remove' | 'skill'
 }
 
 declare module '@deepseek-ai/cordis' {

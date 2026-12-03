@@ -94,7 +94,7 @@ kind: "package-reference"
 
 这些限制说明设置传输层够不到的地方；它们是当前包约束。
 
-- **非 loopback 页面没有持久化设置**：本 Client 在那里禁用 Host 持久化，因此 scope 以 `unavailable` 起步且从不跨线路；尽管 Connection 认证覆盖 API，它支撑的每一行仍在那里无效。
+- **远程持久化需由部署显式开启**：除非 Host Connection 条目开启 [`allowRemoteSettings`](../connection/README.zh.md#browser-authentication-and-request-trust)，否则非 loopback scope 以 `unavailable` 起步，不发送设置请求。开启后，已认证成员读取并编辑同一份持久化设置文档。
 
 <a id="dev-note"></a>
 ### 开发备注

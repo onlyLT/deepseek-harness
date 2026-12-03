@@ -6,16 +6,32 @@ import { SettingsSchemaService } from '../src/client/schema.ts'
 import { SettingsScopeBinder } from '../src/client/settings-scope.ts'
 import { apply as hostApply } from '../src/index.ts'
 
-function bench() {
+function bench(isLoopback = true) {
   const describeCall = vi.fn().mockResolvedValue({
     ok: true, value: { writable: true, hasDocument: true, namespaces: [] },
   })
   const ctx = new Context()
   const remote = new TestRemote(ctx, { settings: { describe: describeCall } })
+  remote.$host = { home: undefined, isLoopback }
   return { ctx, describeCall, remote, fiber: ctx.plugin({ inject: [...inject], apply }) }
 }
 
 describe('settings domain base plugin', () => {
+  it.each([undefined, false, 'true', true])('uses shared settings for a remote browser with opt-in %s', async (option) => {
+    vi.stubGlobal('__DSH_REMOTE_SETTINGS__', option)
+    const { ctx, describeCall, fiber } = bench(false)
+    try {
+      await fiber.await()
+      const mirror = ctx.settingsScope.describe()
+      await mirror.ensure()
+      expect(mirror.getSnapshot().status).toBe(option === true ? 'ready' : 'unavailable')
+      expect(describeCall).toHaveBeenCalledTimes(option === true ? 1 : 0)
+    } finally {
+      await fiber.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('keeps the host Loader entry inert', () => {
     expect(hostApply).not.toThrow()
   })

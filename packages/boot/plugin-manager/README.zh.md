@@ -45,6 +45,11 @@ kind: "package-reference"
 
 pnpm 11 拦下依赖脚本时，失败的安装在 `pendingBuilds` 里报告 profile 中所有待决定的包名，包括先前尝试留下的；失败的运行会恢复 `package.json` 与 `pnpm-lock.yaml`，但有意不恢复 pnpm 记录这些名字的 `pnpm-workspace.yaml`。Web 插件页提供**允许这些脚本并重试**；工具可以在用户于对话中批准这些脚本后，通过 `install_bundle` 的 `approvedBuilds` 代为授权。服务只校验待决定的名字，不核实对话中的批准。授权按包名保存在当前 profile，允许以宿主用户的权限执行命令，并在再次安装失败后保留。只能批准当前未决定的名字；已有的拒绝与通配规则不能通过此操作覆盖。`allowBuilds` 里出现 YAML 锚点或别名时拒绝授权。重试保留原来的启用选择。
 
+<a id="user-skills"></a>
+### 用户 Skill
+
+Web 管理页将 Markdown、ZIP 包和整个技能文件夹导入 `<profile.home>/skills/<name>`，并保留资源。导入复用文件系统提供方的 frontmatter 解析器，拒绝不安全的资源路径和重复名称，在发布前限制压缩与解压后的字节数及文件数。完成的导入不会替换已启用或停用的同名技能。用户目录条目可以预览、移入 `.disabled` 停止发现、恢复或卸载；注册表的其他来源只读。无效的本地条目仍会列出以便删除。这些操作在各 profile 间共用用户目录写锁，并只在成功后发布 `plugin-manager/changed`。文件系统发现遵循其配置的用户根目录和监视器；只有包含此 home，导入的技能才会提供给智能体。
+
 ### 配置
 
 | 字段 | 默认值 | 含义 |
@@ -53,6 +58,8 @@ pnpm 11 拦下依赖脚本时，失败的安装在 `pendingBuilds` 里报告 pro
 | `inspectTimeoutMs` | `20000` | 单次检查所做注册表查询的上限，单位毫秒。 |
 | `outputBytes` | `16384` | 每次操作返回的 pnpm 诊断字节上限；完整输出保留在返回的日志路径中。 |
 | `lockWaitMs` | `120000` | 获取 profile 写锁的最长等待毫秒数。 |
+| `skillUploadBytes` | `16777216` | 单次技能上传及其解压资源的最大字节数。 |
+| `skillUploadFiles` | `500` | 单次技能导入的最大文件数。 |
 
 -----
 

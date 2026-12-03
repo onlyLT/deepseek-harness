@@ -1,0 +1,163 @@
+import type { Context } from '@deepseek-ai/cordis'
+import { describe, expect, it, vi } from 'vitest'
+import type { CollectionId, KnowledgeRead, KnowledgeSearchResult, KnowledgePurgePreview } from '@deepseek-ai/dsh-meridian-knowledge/types'
+import { KnowledgeController, PAGE_SIZE } from '../src/client/controller.ts'
+import { catalog, collectionId, detail, document, documentId, otherId, wiki } from './fixtures.client.ts'
+
+const success = <T>(value: T) => ({ ok: true as const, value })
+
+function bench() {
+  const api = {
+    catalog: vi.fn(async () => success(catalog)),
+    createCollection: vi.fn(async () => success({ id: 'collection-new' as CollectionId, name: '采购库' })),
+    deleteDocuments: vi.fn(async () => success(undefined)), deleteCollection: vi.fn(async () => success(undefined)),
+    restoreDocuments: vi.fn(async () => success(undefined)), restoreCollection: vi.fn(async () => success(undefined)),
+    trash: vi.fn(async () => success({ documents: [document], collections: [], purging: [] })),
+    previewPurge: vi.fn(async () => success<KnowledgePurgePreview>({ target: { kind: 'document', id: documentId },
+      token: 'purge-preview' as KnowledgePurgePreview['token'], name: document.name, documents: 1, files: [] })),
+    purgeTrash: vi.fn(async () => success(undefined)),
+    refresh: vi.fn(async () => success(catalog)),
+    search: vi.fn(async () => success<KnowledgeSearchResult>({ items: [document, wiki], total: 2 })),
+    read: vi.fn(async () => success(detail)),
+    graph: vi.fn(async () => success({ nodes: [], edges: [], truncated: false })),
+    upload: vi.fn(async () => success({ ...document, disposition: 'added' as const })),
+    parse: vi.fn(async () => success(document)),
+    classify: vi.fn(async () => success(document)),
+    runWiki: vi.fn(async () => success({ sessionId: 'knowledge-session' })),
+  }
+  const openSession = vi.fn()
+  const controller = new KnowledgeController({ remote: { meridianKnowledge: api }, uiWorkspace: { openSession } } as unknown as Context)
+  const face = controller.face()
+  return { api, controller, face, state: () => face.hooks.knowledge.getSnapshot(), openSession }
+}
+
+describe('knowledge controller', () => {
+  it('drops the collection filter when another user deletes the selected collection', async () => {
+    const b = bench()
+    b.face.search({ query: '共享检索', collectionId })
+    b.face.select(documentId)
+    await vi.waitFor(() => { expect(b.state().reading).toBe(false) })
+    b.api.refresh.mockResolvedValueOnce(success({ ...catalog, collections: [] }))
+    b.face.refresh()
+    await vi.waitFor(() => { expect(b.state().busy).toBe(false) })
+    expect(b.state().request.collectionId).toBeUndefined()
+    expect(b.state().selectedId).toBeNull()
+    expect(b.api.search).toHaveBeenLastCalledWith({ query: '共享检索', offset: 0, limit: PAGE_SIZE })
+    b.controller.dispose()
+  })
+
+  it('clears deleted detail and collection filters and refreshes the recycle bin after restoration', async () => {
+    const b = bench()
+    b.face.select(documentId)
+    await vi.waitFor(() => { expect(b.state().reading).toBe(false) })
+    expect(await b.face.deleteDocuments([documentId])).toBe(true)
+    expect(b.state().selectedId).toBeNull()
+    b.face.search({ query: '', collectionId })
+    expect(await b.face.deleteCollection(collectionId)).toBe(true)
+    expect(b.state().request.collectionId).toBeUndefined()
+    b.face.loadTrash()
+    await vi.waitFor(() => { expect(b.state().trash?.documents).toHaveLength(1) })
+    expect(await b.face.restoreDocuments([documentId])).toBe(true)
+    expect(b.api.trash).toHaveBeenCalledTimes(2)
+    expect(await b.face.restoreCollection(collectionId)).toBe(true)
+    b.controller.dispose()
+  })
+
+  it('reads a permanent-deletion preview without mutation and reloads trash after confirmation', async () => {
+    const b = bench()
+    const target = { kind: 'document' as const, id: documentId }
+    const preview = await b.face.previewPurge(target)
+    expect(b.api.purgeTrash).not.toHaveBeenCalled()
+    expect(await b.face.purgeTrash({ token: preview.token, confirmation: preview.name, acknowledged: true })).toBe(true)
+    expect(b.api.trash).toHaveBeenCalledOnce()
+    b.controller.dispose()
+  })
+
+  it('selects a newly created collection and clears the previous document and search filters', async () => {
+    const b = bench()
+    b.face.select(documentId)
+    b.face.search({ query: '旧检索', category: '部门预算', offset: 40 })
+    await vi.waitFor(() => { expect(b.state().reading).toBe(false) })
+    b.api.catalog.mockResolvedValueOnce(success({ ...catalog, collections: [...catalog.collections,
+      { id: 'collection-new' as CollectionId, name: '采购库', documents: 0, sources: 0, wikiPages: 0, ready: 0 }] }))
+    expect(await b.face.createCollection({ name: '采购库' })).toBe('collection-new')
+    expect(b.api.createCollection).toHaveBeenCalledWith({ name: '采购库' })
+    expect(b.state()).toMatchObject({ selectedId: null, detail: null, request: { query: '', collectionId: 'collection-new', offset: 0 } })
+    expect(b.api.search).toHaveBeenLastCalledWith({ query: '', collectionId: 'collection-new', offset: 0, limit: PAGE_SIZE })
+    b.controller.dispose()
+  })
+
+  it('loads lazily, passes full search filters and rescans only on explicit refresh', async () => {
+    const b = bench()
+    expect(b.api.catalog).not.toHaveBeenCalled()
+    b.face.ensure()
+    await vi.waitFor(() => { expect(b.state().status).toBe('ready') })
+    b.face.ensure()
+    expect(b.api.catalog).toHaveBeenCalledOnce()
+    b.face.search({ query: '项目', collectionId, kind: 'source', category: '部门预算', extension: 'pdf', offset: PAGE_SIZE })
+    expect(b.api.search).toHaveBeenLastCalledWith({ query: '项目', collectionId, kind: 'source', category: '部门预算', extension: 'pdf', offset: PAGE_SIZE, limit: PAGE_SIZE })
+    b.face.refresh()
+    await vi.waitFor(() => { expect(b.state().busy).toBe(false) })
+    expect(b.api.refresh).toHaveBeenCalledOnce()
+    b.controller.dispose()
+  })
+
+  it('drops older search and detail results when newer requests finish first', async () => {
+    const b = bench()
+    const olderSearch = Promise.withResolvers<ReturnType<typeof success<KnowledgeSearchResult>>>()
+    b.api.search.mockReturnValueOnce(olderSearch.promise)
+    b.face.search({ query: 'old' })
+    b.face.search({ query: 'new' })
+    await vi.waitFor(() => { expect(b.state().searching).toBe(false) })
+    olderSearch.resolve(success({ items: [], total: 0 }))
+    await olderSearch.promise
+    expect(b.state().request.query).toBe('new')
+    expect(b.state().result.total).toBe(2)
+    const olderRead = Promise.withResolvers<ReturnType<typeof success<KnowledgeRead>>>()
+    b.api.read.mockReturnValueOnce(olderRead.promise)
+    b.face.select(documentId)
+    b.face.select(otherId)
+    await vi.waitFor(() => { expect(b.state().reading).toBe(false) })
+    olderRead.resolve(success({ ...detail, content: 'obsolete' }))
+    await olderRead.promise
+    expect(b.state().selectedId).toBe(otherId)
+    expect(b.state().detail?.content).toBe('')
+    b.controller.dispose()
+  })
+
+  it('refreshes committed metadata and opens the session returned by Wiki construction', async () => {
+    const b = bench()
+    b.face.select(documentId)
+    await vi.waitFor(() => { expect(b.state().reading).toBe(false) })
+    expect(await b.face.classify({ id: documentId, category: '专项资金', tags: ['申报'] })).toBe(true)
+    expect(b.api.classify).toHaveBeenCalledWith({ id: documentId, category: '专项资金', tags: ['申报'] })
+    expect(b.api.read).toHaveBeenCalledTimes(2)
+    b.face.loadGraph(documentId)
+    await vi.waitFor(() => { expect(b.state().graphLoading).toBe(false) })
+    expect(b.api.graph).toHaveBeenCalledWith({ query: '', focus: documentId })
+    expect(await b.face.buildWiki({ documentIds: [documentId], instruction: '按流程整理' })).toBe(true)
+    expect(b.openSession).toHaveBeenCalledWith('knowledge-session')
+    b.controller.dispose()
+  })
+
+  it('reports failed uploads, serializes mutations and suppresses work after disposal', async () => {
+    const b = bench()
+    b.api.upload.mockRejectedValueOnce(new Error('upload refused'))
+    expect(await b.face.uploadDocument({ collectionId, name: 'sample.txt', data: 'eA==' })).toBeNull()
+    expect(b.state().failure).toBe('upload refused')
+    const pending = Promise.withResolvers<ReturnType<typeof success<typeof document & { disposition: 'added' }>>>()
+    b.api.upload.mockReturnValueOnce(pending.promise)
+    const upload = b.face.uploadDocument({ collectionId, name: 'sample.txt', data: 'eA==' })
+    expect(await b.face.classify({ id: documentId, category: '预算', tags: [] })).toBe(false)
+    const snapshot = b.state()
+    b.controller.dispose()
+    pending.resolve(success({ ...document, disposition: 'added' as const }))
+    await upload
+    expect(b.state()).toBe(snapshot)
+    expect(b.api.catalog).not.toHaveBeenCalled()
+    b.face.select(otherId)
+    b.face.search({ query: 'late' })
+    expect(b.api.read).not.toHaveBeenCalled()
+    expect(b.api.search).not.toHaveBeenCalled()
+  })
+})

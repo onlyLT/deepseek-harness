@@ -118,5 +118,12 @@ describe('web e2e: requested SVG is explicitly delivered', () => {
     // Delivery owns the transcript; navigation and composer chrome have separate scenarios.
     const aria = await captureExpandedTurnProcessAria(page, '[data-chat-flow]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(join(DIR, 'ui.expected.md'), aria, MODE)
+    const downloaded = page.waitForEvent('download')
+    await page.getByRole('button', { name: `下载 ${FILE}`, exact: true }).click()
+    const file = await downloaded
+    expect(file.suggestedFilename()).toBe(FILE)
+    const path = await file.path()
+    if (path === null) throw new Error('browser did not save the delivered SVG')
+    expect(await readFile(path)).toEqual(await readFile(join(cwd, FILE)))
   })
 })

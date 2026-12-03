@@ -52,6 +52,8 @@
   ],
   "license": "MIT",
   "dependencies": {
+    "@deepseek-ai/dsh-skill-filesystem": "workspace:^",
+    "fflate": "^0.8.2",
     "@deepseek-ai/dsh-app-boot": "workspace:^",
     "@deepseek-ai/dsh-atomic-write": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:^",
@@ -61,6 +63,7 @@
     "@deepseek-ai/dsh-util-values": "workspace:^"
   },
   "peerDependencies": {
+    "@deepseek-ai/dsh-skill": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",
     "@deepseek-ai/cordis-plugin-loader": "workspace:^",
     "@deepseek-ai/dsh-host-plugin-inventory": "workspace:^",
@@ -82,6 +85,7 @@
     }
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-skill": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",
     "@deepseek-ai/cordis-plugin-loader": "workspace:^",
     "@deepseek-ai/dsh-host-plugin-inventory": "workspace:^",

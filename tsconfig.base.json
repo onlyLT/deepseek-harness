@@ -28,6 +28,9 @@
     // not declaration path aliases, keep each package/vendor source compiled
     // under its own tsconfig boundary.
     "paths": {
+      "@deepseek-ai/dsh-meridian-knowledge/tools": ["./packages/meridian/meridian-knowledge/src/tools.ts"],
+      "@deepseek-ai/dsh-meridian-knowledge/types": ["./packages/meridian/meridian-knowledge/src/types.ts"],
+      "@deepseek-ai/dsh-meridian-knowledge/client": ["./packages/meridian/meridian-knowledge/src/client.ts"],
       "@deepseek-ai/dsh/profile-boot": ["./apps/cli/src/profile-boot.ts"],
       "@deepseek-ai/dsh-browser-use": ["./packages/browser-use/browser-use/src/index.ts"],
       "@deepseek-ai/dsh-browser-use/brand": ["./packages/browser-use/browser-use/src/brand.ts"],
@@ -368,6 +371,8 @@
       "@deepseek-ai/dsh-meridian-app": ["./packages/bundle/meridian-app/src"],
       "@deepseek-ai/dsh-meridian-cards": ["./packages/meridian/meridian-cards/src"],
       "@deepseek-ai/dsh-meridian-client-ui-cards": ["./packages/meridian/meridian-client-ui-cards/src"],
+      "@deepseek-ai/dsh-meridian-client-ui-knowledge": ["./packages/meridian/meridian-client-ui-knowledge/src"],
+      "@deepseek-ai/dsh-meridian-knowledge": ["./packages/meridian/meridian-knowledge/src"],
       "@deepseek-ai/dsh-meridian-output-contract": ["./packages/meridian/meridian-output-contract/src"],
       "@deepseek-ai/dsh-meridian-skills": ["./packages/meridian/meridian-skills/src"],
       "@deepseek-ai/dsh-message-feedback": ["./packages/feedback/message-feedback/src"],

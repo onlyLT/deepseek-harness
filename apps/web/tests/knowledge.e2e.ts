@@ -1,0 +1,710 @@
+/** Shared knowledge browsing and uploads through the real Web Loader, authenticated API, and disk store. */
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, utimes, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { chromium, type Browser, type Page } from 'playwright'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import {
+  captureStableAria, compareOrRefreshGolden, launchWebScaffold, watchConsole,
+  webSnapshotMode, type WebScaffold,
+} from './scaffold.ts'
+import { saveFailureShot, ZH_BROWSER_LOCALE } from './support.ts'
+import { KnowledgeIngestionModel, KnowledgeRulesModel } from './fixtures/knowledge-ingestion-model.ts'
+
+const EXPECTED = fileURLToPath(new URL('./expected/knowledge/details.expected.md', import.meta.url))
+const EVIDENCE_ROOT = fileURLToPath(new URL('../../../.playwright-mcp/knowledge/', import.meta.url))
+const INSTALL_ANCHORS = [
+  fileURLToPath(new URL('../../../packages/meridian/meridian-knowledge/package.json', import.meta.url)),
+  fileURLToPath(new URL('../../../packages/meridian/meridian-client-ui-knowledge/package.json', import.meta.url)),
+]
+const MODE = webSnapshotMode()
+const projectText = '---\ntitle: 项目甲\ncategory: 项目预算\ntags: [年度预算]\n---\n# 项目甲\n\n本项目的支出依据见 [[政策乙]]。\n'
+const policyText = '---\ntitle: 政策乙\ncategory: 绩效管理\ntags: [预算审核]\n---\n# 政策乙\n\n特殊依据词：项目申报应附绩效目标。\n'
+const uploadName = '年度预算说明.txt'
+const uploadText = '共享检索验证词：新增项目应填写年度绩效目标。\n'
+let fixtureRoot: string
+let overlayPath: string
+let dataDir: string
+let projectPath: string
+let policyPath: string
+let scaffold: WebScaffold | undefined
+let browser: Browser | undefined
+let page: Page
+let secondPage: Page
+let tripwire: ReturnType<typeof watchConsole>
+let secondTripwire: ReturnType<typeof watchConsole>
+
+async function openLibrary(target: Page): Promise<void> {
+  if (scaffold === undefined) throw new Error('Knowledge test Host is not running.')
+  await target.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+  await target.getByRole('navigation', { name: '全局面板' })
+    .getByRole('button', { name: '知识库', exact: true }).click()
+  await target.locator('[data-knowledge]').getByRole('heading', { name: '财政共享知识库', exact: true }).waitFor()
+  await target.locator('[data-knowledge-document]').first().waitFor()
+}
+
+async function search(target: Page, query: string): Promise<void> {
+  const panel = target.locator('[data-knowledge]')
+  await panel.getByLabel('搜索标题、正文或标签', { exact: true }).fill(query)
+  const submit = panel.getByRole('button', { name: '搜索', exact: true })
+  await submit.click()
+  await expect.poll(() => submit.isEnabled()).toBe(true)
+}
+
+async function uploadSource(target: Page, collectionName?: string): Promise<void> {
+  await target.locator('[data-knowledge]').getByRole('button', { name: '上传资料', exact: true }).click()
+  const upload = target.getByRole('dialog', { name: '上传原始资料', exact: true })
+  await upload.getByLabel('存入知识库', { exact: true }).selectOption(collectionName === undefined ? 'policies' : { label: collectionName })
+  await upload.getByLabel('选择文件', { exact: true }).setInputFiles({ name: uploadName, mimeType: 'text/plain', buffer: Buffer.from(uploadText) })
+  await upload.getByRole('button', { name: '上传并解析', exact: true }).click()
+  await upload.waitFor({ state: 'hidden' })
+}
+
+async function classifySelected(target: Page): Promise<void> {
+  const detail = target.locator('[data-knowledge-detail]')
+  await detail.getByText('解析与分类维护', { exact: true }).click()
+  await detail.getByRole('button', { name: '编辑分类', exact: true }).click()
+  const classification = target.getByRole('dialog', { name: '编辑分类', exact: true })
+  await classification.getByLabel('财政领域', { exact: true }).fill('政府采购')
+  await classification.getByLabel('标签', { exact: true }).fill('共享分类')
+  await classification.getByRole('button', { name: '保存分类', exact: true }).click()
+  await classification.waitFor({ state: 'hidden' })
+  await detail.getByText('政府采购', { exact: true }).waitFor()
+}
+
+async function boot(): Promise<void> {
+  scaffold = await launchWebScaffold({ extraOverlayPath: overlayPath, extraInstallAnchors: INSTALL_ANCHORS })
+  browser = await chromium.launch()
+  page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: ZH_BROWSER_LOCALE })
+  tripwire = watchConsole(page)
+  await openLibrary(page)
+}
+
+async function closeHost(): Promise<void> {
+  const closingBrowser = browser
+  browser = undefined
+  const closingScaffold = scaffold
+  scaffold = undefined
+  const errors: unknown[] = []
+  try { await closingBrowser?.close() } catch (error) { errors.push(error) }
+  try { await closingScaffold?.close() } catch (error) { errors.push(error) }
+  if (errors.length > 0) throw new AggregateError(errors, 'Knowledge test cleanup failed.')
+}
+
+beforeEach(async () => {
+  fixtureRoot = await mkdtemp(join(tmpdir(), 'dsh-knowledge-web-'))
+  const projects = join(fixtureRoot, 'projects')
+  const policies = join(fixtureRoot, 'policies')
+  dataDir = join(fixtureRoot, 'shared-store')
+  await mkdir(join(projects, 'wiki'), { recursive: true })
+  await mkdir(join(policies, 'wiki'), { recursive: true })
+  projectPath = join(projects, 'wiki', '项目甲.md')
+  policyPath = join(policies, 'wiki', '政策乙.md')
+  await writeFile(projectPath, projectText)
+  await writeFile(policyPath, policyText)
+  const sourceTime = new Date('2026-01-01T00:00:00.000Z')
+  await Promise.all([utimes(projectPath, sourceTime, sourceTime), utimes(policyPath, sourceTime, sourceTime)])
+  overlayPath = join(fixtureRoot, 'knowledge.patch.yml')
+  await writeFile(overlayPath, JSON.stringify([{ insert: [
+    { id: 'meridian-knowledge', name: '@deepseek-ai/dsh-meridian-knowledge', config: {
+      roots: [{ id: 'projects', name: '项目库', path: projects }, { id: 'policies', name: '政策库', path: policies }], dataDir, autoOrganizeUploads: false,
+    } },
+    { id: 'meridian-knowledge-tools', name: '@deepseek-ai/dsh-meridian-knowledge/tools' },
+    { id: 'meridian-knowledge-download', name: '@deepseek-ai/dsh-meridian-knowledge/download' },
+    { id: 'ui-meridian-knowledge', name: '@deepseek-ai/dsh-meridian-client-ui-knowledge' },
+  ] }, { id: 'connection', config: { trustedHosts: ['knowledge.localhost'] } }], null, 2) + '\n')
+  await boot()
+})
+
+afterEach(async (context) => {
+  if (context.task.result?.state === 'fail' && browser !== undefined && page !== undefined && !page.isClosed()) {
+    await saveFailureShot(page, `web-knowledge-${basename(fixtureRoot)}`)
+    if (scaffold !== undefined) {
+      for (const document of scaffold.ctx.meridianKnowledge.search({ query: '', kind: 'source' }).items) {
+        const progress = scaffold.ctx.meridianKnowledge.curation(document.id).ingestion
+        if (progress?.sessionId === undefined) continue
+        try {
+          const log = await scaffold.ctx.meridianKnowledge.ingestionLog({ id: document.id }, new AbortController().signal)
+          const errors = log.entries.filter(entry => entry.kind === 'error').map(entry => entry.text)
+          console.error('Knowledge task failure:', JSON.stringify({ title: document.title, progress: progress.phase, error: progress.error, errors }))
+        } catch (error) {
+          console.error('Knowledge task log unavailable:', error instanceof Error ? error.message : String(error))
+        }
+      }
+    }
+  }
+  try { await closeHost() }
+  finally { if (fixtureRoot !== undefined) await rm(fixtureRoot, { recursive: true, force: true }) }
+})
+
+it('initializes a library, lets the Agent propose rules and requires approval before activation', async () => {
+  if (scaffold === undefined) throw new Error('Knowledge test Host is not running.')
+  const host = scaffold.ctx
+  host.llm.registerAdapter(['knowledge-rules-test'], new KnowledgeRulesModel())
+  await host.agentDefaultModel.saveSelection({ provider: 'knowledge-rules-test', model: 'rules' })
+  await page.getByRole('button', { name: '新建知识库', exact: true }).click()
+  const create = page.getByRole('dialog', { name: '新建知识库', exact: true })
+  await create.getByLabel('知识库名称', { exact: true }).fill('共享资料库')
+  await create.getByLabel('用途与适用范围', { exact: true }).fill('财政资料共享与来源检索。')
+  await create.getByRole('button', { name: '创建', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: '库规程与用途', exact: true })
+  const activate = settings.getByRole('button', { name: '确认并启用此版本', exact: true })
+  await expect.poll(() => activate.isDisabled()).toBe(true)
+  await settings.getByText('自动目录 index.md', { exact: true }).click()
+  await settings.getByText('资料总数：0。', { exact: false }).waitFor()
+  const library = host.meridianKnowledge.catalog().collections.find(item => item.name === '共享资料库')!
+  expect((await host.meridianKnowledge.openCollection(library.id)).settings.managedRule).toBeUndefined()
+  await settings.getByRole('button', { name: '让 Agent 完善规程', exact: true }).click()
+  await expect.poll(async () => (await host.meridianKnowledge.openCollection(library.id)).ruleDraft?.content.includes('## 专项要求')).toBe(true)
+  expect((await host.meridianKnowledge.openCollection('policies' as typeof library.id)).ruleDraft).toBeUndefined()
+  expect((await host.meridianKnowledge.openCollection(library.id)).settings.managedRule).toBeUndefined()
+  await openLibrary(page)
+  await page.getByRole('button', { name: '设置知识库「共享资料库」', exact: true }).click()
+  await settings.getByText('专项要求', { exact: true }).waitFor()
+  await settings.getByLabel('我已核对以上规程，确认将此版本用于本库', { exact: true }).check()
+  await activate.click()
+  await expect.poll(async () => (await host.meridianKnowledge.openCollection(library.id)).settings.managedRule?.content.includes('## 专项要求')).toBe(true)
+  await compareOrRefreshGolden(fileURLToPath(new URL('./expected/knowledge/library-rules.expected.md', import.meta.url)),
+    await captureStableAria(page, '[data-knowledge-rule-preview]', scaffold.workspaceCwd), MODE)
+  await settings.getByRole('button', { name: '取消', exact: true }).last().click()
+  await uploadSource(page, '共享资料库')
+  await page.getByRole('button', { name: '设置知识库「共享资料库」', exact: true }).click()
+  await settings.getByText('自动目录 index.md', { exact: true }).click()
+  await settings.getByRole('button', { name: '年度预算说明', exact: true }).click()
+  await page.locator('[data-knowledge-detail]').getByText(uploadText.trimEnd(), { exact: true }).waitFor()
+  expect(await readFile(policyPath, 'utf8')).toBe(policyText)
+  expect(tripwire.pageErrors).toEqual([])
+})
+
+it('sorts all filtered documents before pagination and resets the page when the order changes', async () => {
+  const directory = dirname(projectPath)
+  await Promise.all(Array.from({ length: 45 }, async (_, index) => {
+    const name = `排序验证${String(index + 1).padStart(2, '0')}`
+    const path = join(directory, `${name}.md`)
+    await writeFile(path, `# ${name}\n${'资料'.repeat(index + 1)}\n`)
+    const time = new Date(Date.UTC(2026, 0, index + 1))
+    await utimes(path, time, time)
+  }))
+  const panel = page.locator('[data-knowledge]')
+  await panel.getByRole('button', { name: '刷新', exact: true }).click()
+  await panel.getByRole('navigation', { name: '知识库目录' }).getByRole('button', { name: /^项目库/ }).click()
+  await search(page, '排序验证')
+  const titles = panel.locator('[data-knowledge-document] strong')
+  await expect.poll(() => titles.count()).toBe(40)
+  const sort = panel.getByLabel('排序方式', { exact: true })
+  await sort.selectOption('title_desc')
+  await expect.poll(() => titles.first().textContent()).toBe('排序验证45')
+  await expect.poll(() => titles.last().textContent()).toBe('排序验证06')
+  await panel.getByRole('button', { name: '下一页', exact: true }).click()
+  await expect.poll(() => titles.count()).toBe(5)
+  await expect.poll(() => titles.first().textContent()).toBe('排序验证05')
+  await expect.poll(() => titles.last().textContent()).toBe('排序验证01')
+  await sort.selectOption('title_asc')
+  await expect.poll(() => titles.count()).toBe(40)
+  await expect.poll(() => titles.first().textContent()).toBe('排序验证01')
+  await expect.poll(() => panel.getByRole('button', { name: '上一页', exact: true }).isDisabled()).toBe(true)
+  for (const value of ['updated_desc', 'size_desc']) {
+    await sort.selectOption(value)
+    await expect.poll(() => titles.first().textContent()).toBe('排序验证45')
+  }
+  for (const value of ['updated_asc', 'size_asc']) {
+    await sort.selectOption(value)
+    await expect.poll(() => titles.first().textContent()).toBe('排序验证01')
+  }
+  if (scaffold === undefined) throw new Error('Knowledge test Host stopped unexpectedly.')
+  const expected = fileURLToPath(new URL('./expected/knowledge/sorting.expected.md', import.meta.url))
+  await compareOrRefreshGolden(expected, await captureStableAria(page, '[aria-label="排序方式"]', scaffold.workspaceCwd), MODE)
+  expect(tripwire.pageErrors).toEqual([])
+})
+
+it('permanently deletes only confirmed recycle-bin files and collections from local disk', async () => {
+  if (scaffold === undefined) throw new Error('Knowledge test Host is not running.')
+  const localPolicyPath = await realpath(policyPath)
+  const localProjectPath = await realpath(projectPath)
+  await page.getByRole('button', { name: '查看 政策乙', exact: true }).click()
+  await page.locator('[data-knowledge-detail]').getByRole('button', { name: '删除资料', exact: true }).click()
+  const removal = page.getByRole('dialog', { name: '删除资料', exact: true })
+  await removal.getByRole('checkbox').check()
+  await removal.getByRole('button', { name: '确认移入回收站', exact: true }).click()
+  await removal.waitFor({ state: 'hidden' })
+  expect(await readFile(policyPath, 'utf8')).toBe(policyText)
+  await page.getByRole('button', { name: '回收站', exact: true }).click()
+  await page.getByRole('button', { name: '永久删除「政策乙.md」', exact: true }).click()
+  const purge = page.getByRole('dialog', { name: '永久删除本地文件', exact: true })
+  await purge.getByText(localPolicyPath, { exact: true }).waitFor()
+  const confirm = purge.getByRole('button', { name: '确认永久删除本地文件', exact: true })
+  expect(await confirm.isDisabled()).toBe(true)
+  await purge.getByLabel('输入上方文件名或知识库完整名称', { exact: true }).fill('政策乙')
+  await purge.getByRole('checkbox').check()
+  expect(await confirm.isDisabled()).toBe(true)
+  await compareOrRefreshGolden(join(dirname(EXPECTED), 'purge-document.expected.md'),
+    await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd, { replacements: [[localPolicyPath, '<POLICY_FILE>']] }), MODE)
+  await purge.getByLabel('输入上方文件名或知识库完整名称', { exact: true }).fill('政策乙.md')
+  await confirm.click()
+  await purge.waitFor({ state: 'hidden' })
+  await expect(readFile(policyPath)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await readFile(projectPath, 'utf8')).toBe(projectText)
+  const trash = page.getByRole('dialog', { name: '回收站', exact: true })
+  await trash.getByText('回收站为空。', { exact: true }).waitFor()
+  await trash.getByRole('button', { name: '取消', exact: true }).click()
+
+  const retained = join(dirname(dirname(projectPath)), 'README.md')
+  await writeFile(retained, '未收录文件保留。')
+  await page.getByRole('button', { name: '删除知识库「项目库」', exact: true }).click()
+  const collectionRemoval = page.getByRole('dialog', { name: '删除知识库', exact: true })
+  await collectionRemoval.getByLabel('输入知识库完整名称以确认', { exact: true }).fill('项目库')
+  await collectionRemoval.getByRole('checkbox').check()
+  await collectionRemoval.getByRole('button', { name: '确认移入回收站', exact: true }).click()
+  await collectionRemoval.waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: '回收站', exact: true }).click()
+  await page.getByRole('button', { name: '永久删除「项目库」', exact: true }).click()
+  await purge.getByText(localProjectPath, { exact: true }).waitFor()
+  await purge.getByLabel('输入上方文件名或知识库完整名称', { exact: true }).fill('项目库')
+  await purge.getByRole('checkbox').check()
+  await confirm.click()
+  await purge.waitFor({ state: 'hidden' })
+  await expect(readFile(projectPath)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await readFile(retained, 'utf8')).toBe('未收录文件保留。')
+  await trash.getByText('回收站为空。', { exact: true }).waitFor()
+  await writeFile(join(dirname(policyPath), '保留.md'), '# 仍可检索的资料')
+  await closeHost()
+  await boot()
+  await page.getByRole('button', { name: '回收站', exact: true }).click()
+  await page.getByRole('dialog', { name: '回收站', exact: true }).getByText('回收站为空。', { exact: true }).waitFor()
+  expect(tripwire.pageErrors).toEqual([])
+})
+
+it('searches imported Wiki text and follows cross-collection references in both directions', async () => {
+  const panel = page.locator('[data-knowledge]')
+  await search(page, '特殊依据词')
+  await expect.poll(() => panel.locator('[data-knowledge-document]').count()).toBe(1)
+  await panel.getByRole('button', { name: '查看 政策乙', exact: true }).click()
+  const detail = page.locator('[data-knowledge-detail]')
+  await detail.getByText('特殊依据词：项目申报应附绩效目标。', { exact: true }).waitFor()
+  await detail.getByRole('heading', { name: '引用此资料', exact: true }).waitFor()
+  await detail.getByRole('button', { name: '项目甲', exact: true }).waitFor()
+  if (scaffold === undefined) throw new Error('Knowledge test Host stopped unexpectedly.')
+  const sourceLink = detail.getByRole('link', { name: '下载原文件', exact: true })
+  const sourceHref = await sourceLink.getAttribute('href')
+  if (sourceHref === null) throw new Error('Knowledge source link has no download URL.')
+  const downloadReady = page.waitForEvent('download')
+  await sourceLink.click()
+  const download = await downloadReady
+  expect(download.suggestedFilename()).toBe('政策乙.md')
+  const downloadedPath = await download.path()
+  if (downloadedPath === null) throw new Error('Knowledge source download has no saved file.')
+  expect(await readFile(downloadedPath, 'utf8')).toBe(policyText)
+  // Host/Origin admission does not require a machine-specific DNS alias.
+  const remoteAuthority = `knowledge.localhost:${new URL(scaffold.baseUrl).port}`
+  const remoteHeaders = { host: remoteAuthority, origin: `http://${remoteAuthority}` }
+  // BrowserAuth signs each authority separately, including the cookie's name.
+  const remoteLogin = await page.request.get(scaffold.authenticatedUrl, { headers: { host: remoteAuthority }, maxRedirects: 0 })
+  expect(remoteLogin.status()).toBe(303)
+  const cookie = remoteLogin.headers()['set-cookie']?.split(';', 1)[0]
+  if (cookie === undefined) throw new Error('Remote knowledge login did not issue its authority-bound cookie.')
+  const remoteSource = await page.request.get(new URL(sourceHref, scaffold.baseUrl).href, { headers: { ...remoteHeaders, cookie } })
+  expect(remoteSource.status()).toBe(200)
+  expect(await remoteSource.text()).toBe(policyText)
+  expect((await page.request.get(`${scaffold.baseUrl}/api/knowledge/source?id=unknown`)).status()).toBe(404)
+  if (browser === undefined) throw new Error('Knowledge test browser stopped unexpectedly.')
+  const unauthenticated = await browser.newContext()
+  try {
+    expect((await unauthenticated.request.get(new URL(sourceHref, scaffold.baseUrl).href, { headers: remoteHeaders })).status()).toBe(401)
+  } finally { await unauthenticated.close() }
+  await compareOrRefreshGolden(EXPECTED, await captureStableAria(page, '[data-knowledge-detail]', scaffold.workspaceCwd), MODE)
+  await mkdir(EVIDENCE_ROOT, { recursive: true })
+  const evidenceDir = await mkdtemp(join(EVIDENCE_ROOT, 'run-'))
+  await page.screenshot({ path: join(evidenceDir, 'details.png'), animations: 'disabled' })
+  await detail.getByRole('button', { name: '项目甲', exact: true }).click()
+  await detail.getByRole('button', { name: '政策乙', exact: true }).waitFor()
+  await detail.getByRole('button', { name: '关闭资料详情', exact: true }).click()
+  await search(page, '')
+  await panel.getByRole('button', { name: '知识图谱', exact: true }).click()
+  const graph = page.locator('[data-knowledge-graph]')
+  await graph.getByText('2 个节点 · 1 条关联', { exact: true }).waitFor()
+  await expect.poll(() => graph.locator('canvas').count()).toBeGreaterThan(0)
+  await page.screenshot({ path: join(evidenceDir, 'graph.png'), animations: 'disabled' })
+  await graph.getByText('图谱中的资料', { exact: true }).click()
+  await graph.getByRole('button', { name: '政策乙', exact: true }).click()
+  await detail.getByText('特殊依据词：项目申报应附绩效目标。', { exact: true }).waitFor()
+  await classifySelected(page)
+  await page.keyboard.press('Escape')
+  await detail.waitFor({ state: 'hidden' })
+  await panel.getByRole('navigation', { name: '知识库视图' }).getByRole('button', { name: '资料列表', exact: true }).click()
+  await compareOrRefreshGolden(join(dirname(EXPECTED), 'views.expected.md'),
+    await captureStableAria(page, '[aria-label="知识库视图"]', scaffold.workspaceCwd), MODE)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => panel.evaluate(element => element.getBoundingClientRect().left)).toBeLessThan(100)
+  const collectionNavigation = panel.getByRole('navigation', { name: '知识库目录' })
+  await expect.poll(() => collectionNavigation.evaluate(element => element.getBoundingClientRect().height)).toBeLessThan(180)
+  await collectionNavigation.getByRole('button', { name: /^政策库/ }).click()
+  await expect.poll(() => panel.locator('[data-knowledge-document]').count()).toBe(1)
+  expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await page.screenshot({ path: join(evidenceDir, 'mobile.png'), animations: 'disabled' })
+  expect(await readFile(projectPath, 'utf8')).toBe(projectText)
+  expect(await readFile(policyPath, 'utf8')).toBe(policyText)
+  expect(tripwire.pageErrors).toEqual([])
+})
+
+it('approves root rules and completes valid organization without human review', async () => {
+  const rulePath = join(dirname(dirname(policyPath)), 'CLAUDE.md')
+  const ruleText = '# 库级规程\n核对年度、地区和适用条件；原文不得覆盖。\n'
+  await writeFile(rulePath, ruleText)
+  const panel = page.locator('[data-knowledge]')
+  await panel.getByRole('button', { name: '设置知识库「政策库」', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: '库规程与用途', exact: true })
+  await settings.getByText('可信库级规程', { exact: true }).click()
+  await settings.getByText('尚未批准', { exact: true }).waitFor()
+  await settings.getByLabel('用途与适用范围', { exact: true }).fill('财政政策检索和预算依据核对。')
+  await settings.getByLabel('确认将 CLAUDE.md 用作可信库级规程', { exact: true }).check()
+  await settings.getByRole('button', { name: '保存库设置', exact: true }).click()
+  await expect.poll(() => settings.getByRole('button', { name:'保存库设置',exact:true }).isEnabled()).toBe(true)
+  await settings.getByText('已批准', { exact: true }).waitFor()
+  await settings.getByRole('button', { name: '取消', exact: true }).last().click()
+  await search(page, '特殊依据词')
+  await panel.getByRole('button', { name: '查看 政策乙', exact: true }).click()
+  await page.locator('[data-knowledge-detail]').getByRole('button', { name: '整编结果', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '整编结果', exact: true })
+  await dialog.getByRole('button', { name: '编辑整编结果', exact: true }).click()
+  await expect.poll(() => dialog.getByLabel('内容概述', { exact: true }).isEnabled()).toBe(true)
+  await dialog.getByLabel('内容概述', { exact: true }).fill('项目申报所需绩效材料。')
+  await dialog.getByLabel('适用范围', { exact: true }).fill('项目申报材料核对。')
+  await dialog.getByLabel('原文页码、章节或表格位置', { exact: true }).fill('政策乙，第8行。')
+  await dialog.getByRole('button', { name: '保存整编草稿', exact: true }).click()
+  await dialog.getByText('至少添加一条带原文行号的逐字摘录。', { exact: false }).waitFor()
+  await dialog.getByLabel('起始行', { exact: true }).fill('8')
+  await dialog.getByLabel('结束行', { exact: true }).fill('8')
+  await dialog.getByLabel('逐字原文摘录', { exact: true }).fill('特殊依据词：项目申报应附绩效目标。')
+  await dialog.getByRole('button', { name: '添加定位依据', exact: true }).click()
+  await dialog.getByRole('button', { name: '保存整编草稿', exact: true }).click()
+  await dialog.getByText('Agent 已整编', { exact: true }).waitFor()
+  expect(await dialog.getByRole('checkbox').count()).toBe(0)
+  if (scaffold === undefined) throw new Error('Knowledge test Host stopped unexpectedly.')
+  await compareOrRefreshGolden(fileURLToPath(new URL('./expected/knowledge/curation.expected.md', import.meta.url)),
+    await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd), MODE)
+  expect(await readFile(policyPath, 'utf8')).toBe(policyText)
+  expect(await readFile(rulePath, 'utf8')).toBe(ruleText)
+  expect(await readdir(join(dataDir, 'curation'))).toHaveLength(3)
+  expect(tripwire.pageErrors).toEqual([])
+})
+
+it('runs batch subagents concurrently without chats, retains invalid evidence as failed, and retries only unfinished work', async () => {
+  await closeHost()
+  const overlay = JSON.parse(await readFile(overlayPath, 'utf8')) as { insert?: { id: string; config?: { autoOrganizeUploads?: boolean } }[] }[]
+  const entry = overlay.flatMap(item => item.insert ?? []).find(item => item.id === 'meridian-knowledge')
+  if (entry?.config === undefined) throw new Error('Knowledge test overlay missing.')
+  entry.config.autoOrganizeUploads = true
+  await writeFile(overlayPath, JSON.stringify(overlay))
+  await boot()
+  if (scaffold === undefined) throw new Error('Knowledge test Host is not running.')
+  const host = scaffold.ctx
+  const entered = new Set<string>()
+  const release = Promise.withResolvers<undefined>()
+  let retryAllowed = false
+  const foreign = host.meridianKnowledge.search({ query: '项目甲' }).items[0]!
+  host.llm.registerAdapter(['knowledge-batch-test'], new KnowledgeIngestionModel(foreign.id, async (source) => {
+    entered.add(source.id)
+    await release.promise
+  }, (title, quote) => title === '批量乙' && !retryAllowed ? '不存在的原文摘录。' : quote))
+  await host.agentDefaultModel.saveSelection({ provider: 'knowledge-batch-test', model: 'batch' })
+  const ordinaryBefore = await host.sessionController.list({}, new AbortController().signal)
+  const added: string[] = []
+  host.on('api-session/added', (summary) => { added.push(summary.sessionId) })
+  try {
+    await page.getByRole('button', { name: '上传资料', exact: true }).click()
+    const upload = page.getByRole('dialog', { name: '上传原始资料', exact: true })
+    await upload.getByLabel('存入知识库', { exact: true }).selectOption('policies')
+    await upload.getByLabel('选择文件', { exact: true }).setInputFiles(['批量甲', '批量乙'].map(name => ({
+      name: `${name}.txt`, mimeType: 'text/plain', buffer: Buffer.from(`${uploadText}${name}的补充说明。\n`),
+    })))
+    expect(await upload.getByLabel('使用 subagent 批量整编', { exact: true }).isChecked()).toBe(true)
+    await upload.getByRole('button', { name: '上传并解析', exact: true }).click()
+    await expect.poll(() => entered.size).toBe(2)
+    const tasks = page.locator('[data-knowledge-batches]')
+    await page.getByRole('heading', { name: '整编中心', exact: true }).waitFor()
+    await tasks.locator('summary').click()
+    const batch = host.meridianKnowledge.batches({}).items[0]!
+    expect(batch).toMatchObject({ uploadedFiles: 2, running: 2, parallel: true })
+    expect(added).toEqual([])
+    await page.goto('about:blank')
+    release.resolve(undefined)
+    await expect.poll(() => host.meridianKnowledge.batches({}).items[0]?.completed).toBe(1)
+    await expect.poll(() => host.meridianKnowledge.batches({}).items[0]?.failed).toBe(1)
+    const first = host.meridianKnowledge.search({ query: '批量甲' }).items[0]!
+    const firstRevision = host.meridianKnowledge.curation(first.id).record!.revision
+    const second = host.meridianKnowledge.search({ query: '批量乙' }).items[0]!
+    expect(host.meridianKnowledge.curation(second.id).state).toBe('draft')
+    const childIds = [first, second].map(document => host.meridianKnowledge.curation(document.id).ingestion!.sessionId!)
+    const stored = await host.sessionPersistence.list()
+    const children = stored.filter(record => childIds.includes(record.header.id))
+    expect(children).toHaveLength(2)
+    expect(children.every(record => record.header.origin === 'subagent' && record.header.cwd === undefined)).toBe(true)
+    expect(new Set(children.map(record => record.header.parentSession)).size).toBe(1)
+    expect(await readdir(join(dataDir, 'runs'))).toEqual([])
+    const visible = await host.sessionController.list({}, new AbortController().signal)
+    expect(visible.items.map(item => item.sessionId)).toEqual(ordinaryBefore.items.map(item => item.sessionId))
+    retryAllowed = true
+    await openLibrary(page)
+    await page.getByRole('button', { name: '整编中心', exact: true }).click()
+    await tasks.locator('summary').click()
+    await tasks.getByRole('button', { name: '处理未完成项', exact: true }).click()
+    await expect.poll(() => host.meridianKnowledge.batches({}).items[0]?.completed).toBe(2)
+    expect(host.meridianKnowledge.batches({}).items[0]?.failed).toBe(0)
+    expect(host.meridianKnowledge.curation(first.id).record?.revision).toBe(firstRevision)
+    await tasks.getByText('已收录 2 · 选中文件 2 · 已整编 2 · 运行中 0 · 排队 0 · 异常 0 · 待处理 0', { exact: true }).waitFor()
+    await compareOrRefreshGolden(fileURLToPath(new URL('./expected/knowledge/background-batch.expected.md', import.meta.url)),
+      await captureStableAria(page, '[data-knowledge-batches]', scaffold.workspaceCwd), MODE)
+    await page.getByText('当前没有需要整编的资料。', { exact: true }).waitFor()
+    await page.getByRole('tab', { name: /^已完成整编/ }).click()
+    await page.getByLabel('搜索整编文件', { exact: true }).fill('批量乙')
+    const detail = page.locator('[data-organization-document]').filter({ hasText: '批量乙' })
+    await detail.getByRole('button', { name: '查看任务记录', exact: true }).click()
+    await detail.locator('[data-knowledge-task-log]').getByText('调用工具 · knowledge_read', { exact: true }).waitFor()
+    expect(await page.getByRole('dialog').count()).toBe(0)
+    await detail.getByRole('button', { name: '查看任务记录', exact: true }).first().click()
+    expect(await detail.locator('[data-knowledge-task-log]').count()).toBe(0)
+    await detail.getByRole('button', { name: '整编结果', exact: true }).click()
+    await detail.getByRole('button', { name: '收起「批量乙」', exact: true }).click()
+    expect(await detail.getByRole('heading', { name: '整编结果', exact: true }).count()).toBe(0)
+    expect(tripwire.pageErrors).toEqual([])
+  } finally { release.resolve(undefined) }
+})
+
+it('skips renamed local originals and duplicate batch uploads and shows every file in the organization center', async () => {
+  if (scaffold === undefined) throw new Error('Knowledge test Host is not running.')
+  const host = scaffold.ctx
+  await writeFile(join(dirname(projectPath), '历史原件.txt'), '从未提交整编的历史原件。')
+  await writeFile(join(dirname(projectPath), '历史扫描件.bin'), Buffer.from([0, 1, 2]))
+  await host.meridianKnowledge.refresh()
+  expect(host.meridianKnowledge.organizationTasks({ tab: 'needed' }).total).toBe(0)
+  const before = host.meridianKnowledge.catalog().collections.reduce((total, item) => total + item.documents, 0)
+  await page.getByRole('button', { name: '上传资料', exact: true }).click()
+  const upload = page.getByRole('dialog', { name: '上传原始资料', exact: true })
+  await upload.getByLabel('存入知识库', { exact: true }).selectOption('projects')
+  await upload.getByLabel('选择文件', { exact: true }).setInputFiles([
+    { name: '改名政策.md', mimeType: 'text/markdown', buffer: Buffer.from(policyText) },
+    { name: uploadName, mimeType: 'text/plain', buffer: Buffer.from(uploadText) },
+    { name: '同一份新材料.txt', mimeType: 'text/plain', buffer: Buffer.from(uploadText) },
+  ])
+  await upload.getByRole('button', { name: '上传并解析', exact: true }).click()
+  await upload.getByText('已跳过「改名政策.md」：政策库 已有「政策乙」，未重复收录。', { exact: true }).waitFor()
+  await upload.getByText('已跳过「同一份新材料.txt」', { exact: false }).waitFor()
+  await upload.getByRole('button', { name: '取消', exact: true }).last().click()
+  const center = page.locator('[data-knowledge-organization]')
+  await center.getByRole('heading', { name: '整编中心', exact: true }).waitFor()
+  expect(host.meridianKnowledge.catalog().collections.reduce((total, item) => total + item.documents, 0)).toBe(before + 1)
+  expect(host.meridianKnowledge.batches({}).items[0]).toMatchObject({ uploadedFiles: 1, skippedFiles: 2, unfinishedUploads: 0 })
+  expect(await readdir(join(dataDir, 'records'))).toHaveLength(1)
+  const batches = center.locator('[data-knowledge-batches]')
+  await batches.locator('summary').click()
+  await batches.getByText('已跳过重复文件 2 份', { exact: true }).waitFor()
+  await batches.getByRole('button', { name: '查看批次文件', exact: true }).click()
+  await expect.poll(() => center.locator('[data-organization-document]').count()).toBe(1)
+  const uploaded = host.meridianKnowledge.search({ query: '共享检索验证词' }).items[0]!
+  const time = center.locator('time[data-upload-time]').first()
+  expect(await time.getAttribute('datetime')).toBe(uploaded.uploadedAt)
+  expect(new Date(uploaded.uploadedAt!).toISOString()).toBe(uploaded.uploadedAt)
+  const uploadTime = await time.innerText()
+  await compareOrRefreshGolden(fileURLToPath(new URL('./expected/knowledge/organization-center.expected.md', import.meta.url)),
+    await captureStableAria(page, '[data-knowledge-organization]', scaffold.workspaceCwd, {
+      replacements: [[uploadTime, '<UPLOAD_TIME>']],
+    }), MODE)
+  const row = center.locator('[data-organization-document]').first()
+  await row.getByRole('button', { name: '查看任务记录', exact: true }).click()
+  await row.getByText('暂时没有可显示的运行记录。', { exact: true }).waitFor()
+  expect(await page.getByRole('dialog').count()).toBe(0)
+  expect(await readFile(policyPath, 'utf8')).toBe(policyText)
+  expect(tripwire.pageErrors).toEqual([])
+})
+
+it('automatically organizes an upload and displays an evidence-backed result without a manual form', async () => {
+  await closeHost()
+  const overlay = JSON.parse(await readFile(overlayPath, 'utf8')) as { insert?: { id: string; config?: { autoOrganizeUploads?: boolean } }[] }[]
+  const entry = overlay.flatMap(item => item.insert ?? []).find(item => item.id === 'meridian-knowledge')
+  if (entry?.config === undefined) throw new Error('Knowledge test overlay missing.')
+  entry.config.autoOrganizeUploads = true
+  await writeFile(overlayPath, JSON.stringify(overlay))
+  await boot()
+  if (scaffold === undefined) throw new Error('Knowledge test Host is not running.')
+  const host = scaffold.ctx
+  const foreign = host.meridianKnowledge.search({ query: '项目甲' }).items[0]!
+  host.llm.registerAdapter(['knowledge-organization-test'], new KnowledgeIngestionModel(foreign.id))
+  await host.agentDefaultModel.saveSelection({ provider: 'knowledge-organization-test', model: 'organization' })
+  await uploadSource(page)
+  await search(page, '共享检索验证词')
+  await page.getByRole('button', { name: '查看 年度预算说明', exact: true }).click()
+  await page.locator('[data-knowledge-detail]').getByRole('button', { name: '整编结果', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '整编结果', exact: true })
+  await dialog.getByText('新增项目应填写年度绩效目标。', { exact: true }).waitFor()
+  expect(await dialog.getByRole('button', { name: '复核通过', exact: true }).count()).toBe(0)
+  expect(await dialog.getByLabel('内容概述', { exact: true }).count()).toBe(0)
+  await dialog.getByText(uploadText.trimEnd(), { exact: true }).waitFor()
+  await dialog.getByRole('button', { name: '查看任务记录', exact: true }).waitFor()
+  const uploaded = host.meridianKnowledge.search({ query: '共享检索验证词', kind: 'source' }).items[0]!
+  await expect.poll(() => host.meridianKnowledge.curation(uploaded.id).ingestion?.phase).toBe('completed')
+  const curation = host.meridianKnowledge.curation(uploaded.id)
+  expect(curation.state).toBe('organized')
+  expect(curation.issues).toEqual([])
+  expect(curation.ingestion?.sessionId).toBeDefined()
+  const persisted = await readFile(join(dataDir, 'ingestions.json'), 'utf8')
+  expect(persisted).toContain('completed')
+  expect(host.meridianKnowledge.search({ query: '项目甲' }).items[0]?.category).toBe(foreign.category)
+  const logs = await readdir(join(dataDir, 'curation'))
+  expect(logs).toHaveLength(2)
+  const current = await host.meridianKnowledge.sourceFile(uploaded.id)
+  expect(await readFile(current.path, 'utf8')).toBe(uploadText)
+  await using sessionLog = await host.sessionPersistence.open(curation.ingestion!.sessionId!, 'read')
+  const { events } = await sessionLog.read(0, 300)
+  expect(events.length).toBeLessThan(300)
+  const log = JSON.stringify(events)
+  expect(log).toContain('Organization writes are limited to the selected document.')
+  expect(log).toContain('"plugin":"meridian-knowledge"')
+  const prompt = events.find(event => event.type === 'user/message')?.data.content.find(block => block.type === 'text')?.text
+  if (prompt === undefined) throw new Error('Organization instructions were not logged.')
+  await expect(prompt.replace(JSON.stringify({ id: uploaded.id, collectionId: uploaded.collectionId, title: uploaded.title }),
+    JSON.stringify({ id: '<uploaded-document>', collectionId: uploaded.collectionId, title: uploaded.title })))
+    .toMatchFileSnapshot('./expected/knowledge/organization-prompt.expected.md')
+  await expect.poll(() => dialog.getByRole('button', { name: '让 Agent 重新整理', exact: true }).isEnabled()).toBe(true)
+  await compareOrRefreshGolden(fileURLToPath(new URL('./expected/knowledge/automatic-organization.expected.md', import.meta.url)),
+    await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd), MODE)
+  expect(tripwire.pageErrors).toEqual([])
+})
+
+it('shares parsed uploads across authenticated browsers and retains originals after Host restart', async () => {
+  const panel = page.locator('[data-knowledge]')
+  for (const name of ['空知识库', '政府采购库']) {
+    await panel.getByRole('button', { name: '新建知识库', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '新建知识库', exact: true })
+    await dialog.getByLabel('知识库名称', { exact: true }).fill(name)
+    await dialog.getByRole('button', { name: '创建', exact: true }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    await page.getByRole('dialog', { name: '库规程与用途', exact: true }).getByRole('button', { name: '取消', exact: true }).last().click()
+    await expect.poll(() => panel.getByRole('navigation', { name: '知识库目录' }).getByRole('button', { name: new RegExp(`^${name}`) }).getAttribute('aria-pressed')).toBe('true')
+  }
+  await uploadSource(page, '政府采购库')
+  await panel.getByRole('button', { name: '资料列表', exact: true }).click()
+  await search(page, '共享检索验证词')
+  const uploaded = panel.locator('[data-knowledge-document]')
+  await expect.poll(() => uploaded.count()).toBe(1)
+  await uploaded.getByText('正文可检索', { exact: true }).waitFor()
+  const fileDirectories = await readdir(join(dataDir, 'files'))
+  expect(fileDirectories).toHaveLength(1)
+  const revisions = await readdir(join(dataDir, 'files', fileDirectories[0]!))
+  expect(revisions).toHaveLength(1)
+  const original = join(dataDir, 'files', fileDirectories[0]!, revisions[0]!, uploadName)
+  expect(await readFile(original, 'utf8')).toBe(uploadText)
+
+  if (browser === undefined) throw new Error('Knowledge test browser stopped unexpectedly.')
+  secondPage = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: ZH_BROWSER_LOCALE })
+  secondTripwire = watchConsole(secondPage)
+  await openLibrary(secondPage)
+  await secondPage.getByRole('navigation', { name: '知识库目录' }).getByRole('button', { name: /^空知识库/ }).waitFor()
+  await search(secondPage, '共享检索验证词')
+  await expect.poll(() => secondPage.locator('[data-knowledge-document]').count()).toBe(1)
+  await secondPage.locator('[data-knowledge-document]').getByRole('button').first().click()
+  await secondPage.locator('[data-knowledge-detail]').getByText(uploadText.trim(), { exact: true }).waitFor()
+  await classifySelected(secondPage)
+  const sourceHref = await secondPage.locator('[data-knowledge-detail]').getByRole('link', { name: '下载原文件', exact: true }).getAttribute('href')
+  if (sourceHref === null || scaffold === undefined) throw new Error('Uploaded source has no authenticated download URL.')
+  await secondPage.locator('[data-knowledge-detail]').getByRole('button', { name: '删除资料', exact: true }).click()
+  const deletion = secondPage.getByRole('dialog', { name: '删除资料', exact: true })
+  expect(await deletion.getByRole('button', { name: '确认移入回收站', exact: true }).isDisabled()).toBe(true)
+  await deletion.getByRole('checkbox').check()
+  await deletion.getByRole('button', { name: '确认移入回收站', exact: true }).click()
+  await deletion.waitFor({ state: 'hidden' })
+  expect((await secondPage.request.get(new URL(sourceHref, scaffold.baseUrl).href)).status()).toBe(404)
+  await secondPage.getByRole('button', { name: '删除知识库「政府采购库」', exact: true }).click()
+  const collectionDeletion = secondPage.getByRole('dialog', { name: '删除知识库', exact: true })
+  await collectionDeletion.getByRole('checkbox').check()
+  await collectionDeletion.getByLabel('输入知识库完整名称以确认', { exact: true }).fill('政府采购')
+  expect(await collectionDeletion.getByRole('button', { name: '确认移入回收站', exact: true }).isDisabled()).toBe(true)
+  await collectionDeletion.getByLabel('输入知识库完整名称以确认', { exact: true }).fill('政府采购库')
+  await collectionDeletion.getByRole('button', { name: '确认移入回收站', exact: true }).click()
+  await collectionDeletion.waitFor({ state: 'hidden' })
+  await panel.getByRole('button', { name: '刷新', exact: true }).click()
+  await search(page, '共享检索验证词')
+  await expect.poll(() => panel.locator('[data-knowledge-document]').count()).toBe(0)
+  expect(secondTripwire.pageErrors).toEqual([])
+  expect(tripwire.pageErrors).toEqual([])
+
+  await closeHost()
+  await boot()
+  await page.getByRole('navigation', { name: '知识库目录' }).getByRole('button', { name: /^空知识库/ }).waitFor()
+  expect(await page.getByRole('button', { name: /^政府采购库/ }).count()).toBe(0)
+  await page.getByRole('button', { name: '回收站', exact: true }).click()
+  const trash = page.getByRole('dialog', { name: '回收站', exact: true })
+  await trash.getByRole('button', { name: '恢复「政府采购库」', exact: true }).waitFor()
+  expect(await trash.getByRole('button', { name: `恢复「${uploadName}」`, exact: true }).isDisabled()).toBe(true)
+  if (scaffold === undefined) throw new Error('Knowledge test Host is not running.')
+  await compareOrRefreshGolden(fileURLToPath(new URL('./expected/knowledge/trash.expected.md', import.meta.url)),
+    await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd), MODE)
+  await trash.getByRole('button', { name: '恢复「政府采购库」', exact: true }).click()
+  await expect.poll(() => trash.getByRole('button', { name: `恢复「${uploadName}」`, exact: true }).isEnabled()).toBe(true)
+  await trash.getByRole('button', { name: `恢复「${uploadName}」`, exact: true }).click()
+  await trash.getByText('回收站为空。', { exact: true }).waitFor()
+  await trash.getByRole('button', { name: '取消', exact: true }).click()
+  await page.getByRole('navigation', { name: '知识库目录' }).getByRole('button', { name: /^政府采购库/ }).click()
+  await search(page, '共享分类')
+  await expect.poll(() => page.locator('[data-knowledge-document]').count()).toBe(1)
+  await page.getByRole('button', { name: '查看 年度预算说明', exact: true }).waitFor()
+  await search(page, '共享检索验证词')
+  await expect.poll(() => page.locator('[data-knowledge-document]').count()).toBe(1)
+  await page.locator('[data-knowledge-document]').getByRole('button').first().click()
+  await page.locator('[data-knowledge-detail]').getByText(uploadText.trim(), { exact: true }).waitFor()
+  expect(await readFile(original, 'utf8')).toBe(uploadText)
+  expect(await readFile(projectPath, 'utf8')).toBe(projectText)
+  expect(await readFile(policyPath, 'utf8')).toBe(policyText)
+  expect(tripwire.pageErrors).toEqual([])
+})
+
+it.skipIf(MODE !== 'record')('builds a cited Wiki through an ordinary live-model chat', async () => {
+  if (scaffold === undefined) throw new Error('Knowledge test Host is not running.')
+  await uploadSource(page)
+  await search(page, '共享检索验证词')
+  await page.getByRole('button', { name: '查看 年度预算说明', exact: true }).click()
+  const detail = page.locator('[data-knowledge-detail]')
+  const sourceHref = await detail.getByRole('link', { name: '下载原文件', exact: true }).getAttribute('href')
+  if (sourceHref === null) throw new Error('Uploaded source has no download URL.')
+  const sourceId = new URL(sourceHref, scaffold.baseUrl).searchParams.get('id')
+  if (sourceId === null) throw new Error('Uploaded source has no document identity.')
+  await detail.getByRole('button', { name: '让智能体构建 Wiki', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '让智能体构建 Wiki', exact: true })
+  await dialog.getByLabel('整理要求（可选）', { exact: true }).fill(
+    '仅根据选定资料创建一篇标题为“年度预算说明测试”的 Wiki。必须先调用 knowledge_read，再调用 knowledge_write_wiki；'
+    + '正文保留“年度绩效目标”的要求并引用选定资料 ID。只创建这一篇，不调用其他文件写入工具。完成后回复“知识整理完成”。',
+  )
+  const settled = scaffold.whenTurnSettled()
+  await dialog.getByRole('button', { name: '开始整理', exact: true }).click()
+  const sessionId = await settled
+  const session = scaffold.ctx.agents.get(sessionId)?.session
+  if (session === undefined) throw new Error('Wiki construction did not retain its ordinary chat.')
+  const events = session.snapshotEvents()
+  expect(events.some(event => event.type === 'tool/call' && event.data.name === 'knowledge_read')).toBe(true)
+  expect(events.some(event => event.type === 'tool/call' && event.data.name === 'knowledge_write_wiki')).toBe(true)
+  expect(events.filter(event => event.type === 'turn/end').at(-1)?.data.reason.kind).toBe('completed')
+  const records = await Promise.all((await readdir(join(dataDir, 'records')))
+    .map(async name => JSON.parse(await readFile(join(dataDir, 'records', name), 'utf8')) as {
+      document: { title: string; kind: string; readOnly: boolean }
+      sourceIds: string[]
+      fileRelative?: string
+    }))
+  const wikiRecords = records.filter(record => record.document.kind === 'wiki')
+  expect(wikiRecords).toHaveLength(1)
+  expect(wikiRecords[0]?.document).toMatchObject({ title: '年度预算说明测试', kind: 'wiki', readOnly: false })
+  expect(wikiRecords[0]?.sourceIds).toEqual([sourceId])
+  const wikiPath = wikiRecords[0]?.fileRelative
+  if (wikiPath === undefined) throw new Error('The committed Wiki record does not name its saved Markdown.')
+  const wikiText = await readFile(join(dataDir, wikiPath), 'utf8')
+  expect(wikiText).toContain('年度绩效目标')
+  expect(wikiText).toContain(sourceId)
+  const sourceRevisions = await readdir(join(dataDir, 'files', sourceId))
+  expect(sourceRevisions).toHaveLength(1)
+  expect(await readFile(join(dataDir, 'files', sourceId, sourceRevisions[0]!, uploadName), 'utf8')).toBe(uploadText)
+  await openLibrary(page)
+  await search(page, '年度预算说明测试')
+  await page.getByRole('button', { name: '查看 年度预算说明测试', exact: true }).waitFor()
+  expect(await readFile(projectPath, 'utf8')).toBe(projectText)
+  expect(await readFile(policyPath, 'utf8')).toBe(policyText)
+  expect(tripwire.pageErrors).toEqual([])
+})

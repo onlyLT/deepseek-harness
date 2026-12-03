@@ -223,11 +223,12 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   }
 
   private watchNavigation(): () => void {
+    const navigation = AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
     let initial: 'waiting' | 'connecting' | 'done' = 'waiting'
     const reconcile = (): void => {
       if (this.lifetime.signal.aborted) return
       if (this.clearArchivedCurrent()) return
-      if (initial !== 'waiting') return
+      if (initial !== 'waiting' || navigation.aborted) return
       const workspace = this.workspaces.list.getSnapshot()
       const sessions = this.sessions.list.getSnapshot()
       if (workspace.phase !== 'ready' || sessions.phase !== 'ready') return
@@ -246,7 +247,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
           if (saved.subagentAddress !== undefined) {
             void this.sessions.refreshSubagents(saved.subagentAddress.parentSessionId)
           }
-          this.openSession(savedTarget)
+          this.replaceMain(savedTarget, navigation)
           initial = 'done'
         } catch (reason: unknown) {
           initial = 'waiting'
@@ -262,12 +263,12 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       initial = 'connecting'
       void this.connectWorkspace(target).then(
         (sessionId) => {
-          if (this.mainReference === undefined) this.openSession(sessionId)
+          if (!navigation.aborted && this.mainReference === undefined) this.replaceMain(sessionId, navigation)
         },
       ).then(
         () => { initial = 'done' },
         (reason: unknown) => {
-          if (this.lifetime.signal.aborted) return
+          if (navigation.aborted) return
           initial = 'waiting'
           console.warn('initial workspace selection failed:', reason)
         },

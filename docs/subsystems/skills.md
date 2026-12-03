@@ -327,6 +327,27 @@ async get(name: string, options: SkillViewOptions = {}): Promise<SkillDefinition
 
 Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/index.ts)
 
+<a id="skill-filesystem-events"></a>
+
+### `skill-filesystem/*` events
+
+<a id="skill-filesystemchanged--emit"></a>
+
+#### `skill-filesystem/changed` — emit
+
+Invalidate filesystem skill catalogs after a committed management operation.
+
+```ts cordis-catalog
+/**
+ * Invalidate filesystem skill catalogs after a committed management operation.
+ * @mode emit
+ * @param directory - user-home skill directory changed by the operation.
+ */
+'skill-filesystem/changed'(directory: string): void
+```
+
+Source: [`packages/skill/skill-filesystem/src/index.ts`](../../packages/skill/skill-filesystem/src/index.ts)
+
 <a id="skills-events"></a>
 
 ### `skills/*` events

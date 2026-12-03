@@ -1,5 +1,5 @@
 ---
-description: "meridian 组地图：政务 skill、带输出契约的卡片运行，以及组成 dsh-meridian 的浏览器卡片页，供浏览本组的用户与维护者阅读。"
+description: "Meridian 包地图：政务 skill、卡片运行和共享财政知识，供浏览本组的用户与维护者阅读。"
 kind: "package-group"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-group"
 
 ## 概述
 
-meridian 组把 meridian-V2 的政务工作流移植到 dsh 上。七个内置 skill 承载评审与起草方法论；卡片是放在 skill 旁的表单，提交后成为一个在全新独立运行目录中工作的普通 Session；输出契约检查运行的 `output/result.json` 并引导一次纠正重试；浏览器卡片页是人们填写表单与跟踪运行的地方。`packages/bundle` 中的 `dsh-meridian-app` 组合包把本组组合成随附的 `meridian` profile。
+Meridian 提供政务评审与起草 skill（技能）、任务卡片及共享财政知识。用户可通过卡片启动普通会话并检查输出文件，搜索原始资料与 Wiki，浏览引用关系，以及让 agent（智能体）整理选中的资料。`dsh-meridian-app` 组合包将这些包组合为随附的 `meridian` profile。
 
 ## 目录
 
@@ -28,6 +28,8 @@ meridian 组把 meridian-V2 的政务工作流移植到 dsh 上。七个内置 s
 | [`meridian-cards`](meridian-cards/README.zh.md) | 卡片发现、表单到 prompt 的组装、每次运行的独立工作区、运行记录与 `meridianCards` Remote | `ctx.meridianCards`、`ctx.meridianRuns` |
 | [`meridian-output-contract`](meridian-output-contract/README.zh.md) | 回合结束时校验 `output/result.json`、一次纠正重试、运行状态结算 | 无服务键 |
 | [`meridian-client-ui-cards`](meridian-client-ui-cards/README.zh.md) | 浏览器卡片页与侧栏入口 | 仅浏览器 |
+| [`meridian-knowledge`](meridian-knowledge/README.zh.md) | 共享知识索引、原文上传、正文提取、引用及智能体工具 | `ctx.meridianKnowledge` |
+| [`meridian-client-ui-knowledge`](meridian-client-ui-knowledge/README.zh.md) | 浏览器知识库页面、资料操作及引用图谱 | 仅浏览器 |
 
 -----
 
@@ -35,9 +37,10 @@ meridian 组把 meridian-V2 的政务工作流移植到 dsh 上。七个内置 s
 ## 相关文档
 
 - [Meridian 子系统](../../docs/subsystems/meridian.zh.md) — 卡片、运行、运行记录与生成的服务 API。
-- [meridian 组合包](../bundle/meridian-app/README.zh.md) — 插入四行的 profile 层。
+- [Meridian 组合包](../bundle/meridian-app/README.zh.md) — 组合这些功能的 profile 层。
+- [知识库指南](../../docs/user/guide/knowledge.zh.md) — 共享原文、Wiki 与引用。
 - [Skill 注册表](../skill/skill/README.zh.md) — 内置 skill 加入的发现与优先级机制。
-- [API Gateway](../../docs/api-gateway.zh.md) — `meridianCards` Remote 如何到达浏览器。
+- [API Gateway](../../docs/api-gateway.zh.md) — 卡片与知识库 Remote 如何到达浏览器。
 
 -----
 

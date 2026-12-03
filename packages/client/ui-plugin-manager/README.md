@@ -29,6 +29,12 @@ Select **Plugins** in the sidebar. The page reads the inventory and the bundles 
 
 The Agent Teams, Agent Teams Web UI, and Auto Authorization Review packages have localized names and descriptions that follow the UI language. Their detail pages retain the full npm package name; other packages display their short package name and original description.
 
+### Managing skills
+
+The **Skills** section searches discovered skills by name or description and opens their instructions for preview. **Upload skill** accepts one Markdown file, a ZIP, or an entire folder. ZIPs and folders contain one `SKILL.md` at the root, optionally inside one enclosing folder, and preserve supporting resources. The file requires valid `name` and `description` frontmatter. Imported skills go to the Harness user's `skills/<name>` directory; an existing active or disabled name is refused rather than replaced. Upload limits come from [Plugin Manager](../../boot/plugin-manager/README.md).
+
+User-home skills have enable switches and confirmed uninstall actions. Disabling preserves files in `skills/.disabled/<name>`; enabling restores them to discovery. Uninstall deletes the selected skill and its resources. Project, bundled, shared-directory, and other provider skills are labeled read-only. Discovery follows the filesystem provider's configured roots and watcher; a deployment that excludes the user root does not advertise uploaded skills to agents.
+
 ### Installing a bundle
 
 **Add plugin** takes a package name with an optional version, a Git address, a tarball, or an absolute local path; the dialog says a package name is what follows `dsh plugin add` in a README. **Not sure what to enter?** under the field opens a guide that shows the three common forms with an example each; **Use example** drops one into the field. **Install** first asks the Host to read what the spec names (`pluginManager.inspect`): a name the list already shows, a name the registry does not have, a path without a package, a package without a bundle patch, or a spec pnpm would refuse comes back under the field as one sentence, with the spec kept for editing. An accepted spec opens the installing screen, which shows the package's name, one-liner, and version as the Host read them and folds pnpm's command and output behind **Show install details**. A finished install offers **Enable now**, which switches the new bundle on, closes the dialog, and scrolls the list to it; closing instead leaves it installed and off. A failed install says what went wrong in one line — the registry or network could not be reached, the package was not found, the disk is full, the profile is not writable, pnpm blocked a build script — with pnpm's output behind the details and **Retry** at hand; the Host has already put the profile files back. When pnpm blocked a dependency's install scripts, the failed screen lists the packages whose scripts wait for permission and offers **Allow these scripts and retry** in place of **Retry**; the Host saves the permission in the profile's `pnpm-workspace.yaml`, which a failed run leaves as pnpm wrote it, then runs pnpm again, and the installed screen names what was allowed. A successful installation does not certify that a module can activate.
@@ -111,7 +117,7 @@ None; this package neither assembles nor sends a provider request.
 
 These limits define the reach of the management view; they are current package constraints.
 
-- **Only bundles are managed** — a dependency without a bundle patch is refused before it installs; one the profile already holds is left off the page unless the profile selects it, and loading plain plugin modules stays a file operation.
+- **Plugin installs require bundles** — a dependency without a bundle patch is refused before it installs; one the profile already holds is left off the page unless the profile selects it, and loading plain plugin modules stays a file operation.
 - **Rows show a phase, not a reason** — a failed row reads as failed without the Host's error text; the Host log has it.
 - **One install at a time** — the dialog runs one pnpm command; a second spec waits for the first to finish.
 - **No version picker** — the spec is typed as pnpm accepts it; the page neither lists registry versions nor offers upgrades.

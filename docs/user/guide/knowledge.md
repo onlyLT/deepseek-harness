@@ -1,0 +1,78 @@
+# Use the shared knowledge library
+
+English | [中文](knowledge.zh.md)
+
+The Meridian sidebar's **Knowledge** page holds original files and Wiki pages for everyone authenticated to the same DSH server. Search and text extraction run locally. Readable uploads automatically queue Agent organization using the configured model; topic Wiki construction remains on demand. Existing library imports do not trigger a full model run.
+
+## Find and read documents
+
+Switch between **Document list**, **Knowledge graph** and **Organization center** at the top of the page. Choose a collection, enter a keyword, and select **Search**. Filters narrow results by original or Wiki, fiscal area, and file format. Open a result in the right-hand drawer to read its available text, inspect its sources and backlinks, or download the original file. Close the drawer with its button or Escape.
+
+Use **Sort by** in the document list to order by relevance, name, update time, file size or extraction status. Name, update time and size support both directions. Sorting covers every result in the current filters before pagination, and changing the order returns to the first page. Update time describes the document record, not a policy's issue date.
+
+The status distinguishes a saved original from searchable text:
+
+| Status | Meaning and next action |
+|---|---|
+| Text searchable | The extracted or imported text is available to search and agents. |
+| Awaiting extraction | The file is indexed; select **Extract text** to read its body. |
+| External parser needed | The original remains available. Use external OCR or conversion, then upload the extracted document. |
+| Extraction failed | The original remains available. Read the reported error, correct the extraction conditions, and retry. |
+
+An error in a Markdown page's YAML metadata does not discard its body. The page remains searchable with a warning; fix the metadata in its original directory and refresh the library to re-read it.
+
+Choose **All terms**, **Any term** or **Exact phrase** for multiword searches. Results show the matched line and section. Coverage includes every document in the current filters, including unavailable or warned text; a zero-match result with incomplete coverage does not mean that the library contains no relevant evidence.
+
+## Configure collection guidance
+
+Create a library with a name and a short purpose; creation opens its rule draft. Edit it or choose **Ask Agent to refine rules**. Review the latest draft, check the confirmation and choose **Approve and activate this version**. Edits create new drafts while the approved version stays active; stale versions cannot be approved. Existing libraries can generate a starter draft in Settings or retain approved root instructions.
+
+**Automatic index.md** lists categories, topics, document links and pending work. Uploads, removal, classification, organization and Wiki changes update it automatically, with continuation for large directories. The DSH data directory holds this index; source-library indexes remain unchanged.
+
+## Agent-managed organization
+
+After library-rule approval, the Agent classifies readable uploads, organizes fields and records source evidence. The library home page shows live organization counts and a progress bar. Open **Organization center** to use **Needs organization** or **Organization completed**, then expand **Organization results**, **Read organization history** or **View task log** in the same list. The center includes uploaded originals and documents with an explicit organization task or saved draft. Historical imports remain in the document list until you request organization; extraction alone does not add a task. The needed tab contains unfinished work, and completed results appear in the other tab. Both the home-page progress and tab badges use these task counts. Running, queued and failed counters also filter the list. Task logs and revision history open separate read-only panels; failure details expand on demand. Search filenames, filter pending states or collections, or narrow to one upload batch. Repeat a card action or choose **Collapse** at its top to close it; collapsing leaves background work running. Automatic organization runs on the server after the browser closes, creates no ordinary chat, and exposes its internal execution log through **View task log**. The Agent completes organization after automatic validation; no individual human review is required. Failures retain specific issues for correction or retry. **Edit organization result** offers optional corrections.
+
+Changes to source content, templates or approved rules invalidate affected results. History is retained, and ordinary uploads never become instructions.
+
+## Add original files
+
+Click **New collection** above the collection list, enter a unique name of up to 100 characters, and choose **Create**. The page selects the new collection so you can upload documents into it. Empty collections survive refresh and server restarts; all authenticated users share them. Administrators can mount existing server directories as described below.
+
+Select **Upload documents**, choose a collection, and select one or more files. **Upload and extract** saves each original on the server and attempts text extraction. For multiple files, **Use subagents for batch organization** is checked by default. Each subagent handles one document within the server concurrency limit (default three). The center’s **Upload batches and progress** section shows admitted and duplicate-skipped files, progress and specific failures; **Process unfinished items** retries only unfinished readable documents and preserves successful results. Partial uploads retain accepted files and show how many were not uploaded. Before admission, DSH compares original file contents across all live collections, including mounted local libraries. Identical files are skipped even after renaming, and the upload result identifies the existing collection and title. The same filename with different contents can be admitted. DSH records each new original’s upload time separately from its modification time. Cards and details show it; older missing times remain marked as unrecorded. The dialog shows the configured per-file limit. Check each resulting status before treating its content as searchable.
+
+The parser reads text, Markdown, CSV/TSV, JSON, XML, HTML, and PDF with selectable text. Word, Excel, and PowerPoint extraction uses the server's Office-to-PDF provider. Scanned pages and images require external OCR; WPS files need external conversion. Keeping the original does not imply that its text was extracted.
+
+Use **Edit classification** to adjust a document's fiscal area and tags. These changes belong to the shared library; they do not rewrite a mounted original.
+
+## Delete and restore documents
+
+To remove documents, open a document and choose **Delete documents**, or select several rows and use the batch action. Check the filenames and acknowledge that the removal affects all shared users. The trash button beside a collection removes the entire collection after you type its full name and confirm. These actions move entries to **Recycle bin**: original files are retained, and removed entries stay out of searches, downloads and graphs after refresh or restart. Restore a collection before restoring any individually removed documents inside it. To also delete local files, choose **Delete permanently** on a recycle-bin document or collection. Check every local path, enter the exact displayed filename or full collection name, and acknowledge that no shared user can restore the deletion. The preview includes originals, Wiki revisions and organization files; collection deletion also includes independently trashed children. Source directories, unindexed files, referenced documents and chat logs are retained. The server rejects changed files and shared or linked paths. An incomplete deletion cannot be restored; reload its preview and confirm again to retry. Refresh and restart never restore permanently deleted entries.
+
+## Explore the graph
+
+Switch to **Knowledge graph** to inspect resolved Wiki links and source citations. Drag the canvas to pan, scroll to zoom, and select a node to open its document. A document's **View this document's graph** action focuses on its references and backlinks.
+
+Large graphs display a bounded selection and an explicit notice when documents are omitted. Choose a collection, search, or focus a document to narrow the view. A line means a stored reference; it does not assert that two policies agree or that one remains legally effective.
+
+## Build a Wiki with an agent
+
+Select one or more documents and choose **Build Wiki from selection**. Add instructions, then select **Start organizing**. DSH opens an ordinary chat, where the agent reads the selected documents, classifies them, and writes Wiki pages with explicit source citations. You can continue giving instructions or stop the task from that chat. Model usage follows the server's configured provider.
+
+For example, ask the agent to separate policy requirements, application evidence, and funding decisions, preserve document numbers and effective dates, and mark uncertain conclusions for review. Check amounts, eligibility, and source passages before using generated content in fiscal work.
+
+In any Meridian chat, you can also ask the agent to search the shared library and apply an installed skill to the results. The knowledge tools return retrieved text through ordinary logged tool calls; adding a collection does not load its entire contents into every chat.
+
+## Mount existing libraries
+
+The server administrator configures the knowledge plugin's `roots` as named collections with absolute server paths; the [example overlay](../../../apps/cli/config/examples/knowledge/cordis.patch.yml) shows the fields. Existing Markdown pages and their `[[Wiki links]]` can be indexed directly. Retrieval and organization keep mounted directories read-only; explicit recycle-bin permanent deletion can unlink their indexed files; uploaded originals, parsed text, classification changes, and generated Wiki pages use its separate writable data directory.
+
+After changing files outside DSH, select **Refresh** to rebuild the index. Hidden paths, common tool/cache directories, and symbolic links are excluded. Unresolved references remain visible in document details; references to missing files or files outside the configured collections do not grant access to those paths.
+
+See the [knowledge package configuration](../../../packages/meridian/meridian-knowledge/README.md) for deployment fields and limits. The [Meridian deployment guide](../../../packages/bundle/meridian-app/README.md#use-this-package) covers server access. Every authenticated browser shares the library's read and write access; collection-level permissions and individual user ownership are not provided.
+
+## Continue
+
+- [Configure models](providers.md)
+- [Use the Web UI](index.md)
+- [Knowledge page reference](../../../packages/meridian/meridian-client-ui-knowledge/README.md)

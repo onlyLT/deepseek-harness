@@ -1,0 +1,11 @@
+- group:
+  - text: 上传批次与进度
+  - paragraph: 批量文件由独立子智能体处理，并发数遵循服务器设置。仅修改各自资料，统一校验后完成；关闭页面不影响后台执行。
+  - button "刷新"
+  - heading "上传批次 · 2 份文件" [level=3]
+  - progressbar "批次已处理进度"
+  - paragraph: 已跳过重复文件 0 份
+  - button "查看批次文件"
+  - paragraph: subagent 批量整编
+  - paragraph: 已收录 2 · 选中文件 2 · 已整编 2 · 运行中 0 · 排队 0 · 异常 0 · 待处理 0
+  - button "处理未完成项" [disabled]

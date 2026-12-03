@@ -34,3 +34,10 @@
     - button "查看 bundle": bundle
     - text: "Web e2e fixture: a bundle whose one row is an inert plugin."
     - switch "启用 bundle" [checked]
+- heading "Skills" [level=2]
+- paragraph: 导入和管理技能指令及其配套资源，供智能体按需使用。
+- button "刷新 Skills"
+- button "上传 Skill"
+- searchbox "搜索 Skill 名称或描述"
+- paragraph: 还没有可用的 Skill。上传文件或文件夹开始使用。
+- list

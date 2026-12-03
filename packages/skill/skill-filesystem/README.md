@@ -41,6 +41,10 @@ Catalog entries and loaded skills expose the resolved instruction-file path, so 
 
 The catalog and the body have separate lifecycles: discovery parses frontmatter into the catalog entry, and every load re-reads the current file, so editing a skill body needs no versioning or cache invalidation.
 
+`parseSkillMarkdown(content)` validates imported instructions with the same name, description, and invocation rules used by discovery. It returns parsed metadata and the instruction body, and throws for invalid frontmatter; it performs no filesystem access.
+
+Committed management operations emit `skill-filesystem/changed` with the affected directory. The provider invalidates its catalog synchronously, including when filesystem watching is disabled.
+
 ### Roots and priority
 
 Default roots are scanned in this provider's rank order:

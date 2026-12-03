@@ -36,6 +36,8 @@
   "dependencies": {
     "@deepseek-ai/dsh-meridian-cards": "workspace:^",
     "@deepseek-ai/dsh-meridian-client-ui-cards": "workspace:^",
+    "@deepseek-ai/dsh-meridian-client-ui-knowledge": "workspace:^",
+    "@deepseek-ai/dsh-meridian-knowledge": "workspace:^",
     "@deepseek-ai/dsh-meridian-output-contract": "workspace:^",
     "@deepseek-ai/dsh-meridian-skills": "workspace:^"
   },

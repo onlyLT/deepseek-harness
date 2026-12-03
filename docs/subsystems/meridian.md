@@ -1,8 +1,8 @@
-# Meridian cards
+# Meridian cards and knowledge
 
 English | [中文](meridian.zh.md)
 
-The meridian subsystem turns a form beside a skill into one ordinary Session and settles that Session's outcome against an output contract. It is a product extension over existing seams — the skill registry, the Agent factory, Workspaces, storage domains, and the Typert Remote gateway — and adds two Host services and one event scope. The [meridian group README](../../packages/meridian/README.md) maps the packages; this page records the shared vocabulary and the service API.
+The Meridian subsystem provides card runs and a shared fiscal knowledge library. Cards become ordinary Sessions whose outcomes are checked against output contracts; knowledge documents support retrieval, classification, references, and agent Wiki work. The [Meridian group README](../../packages/meridian/README.md) maps the packages; this page defines their shared records and service API.
 
 ## Cards and runs
 
@@ -17,6 +17,16 @@ A run is one submission of a card. `RunCardRequest` carries the card id, the typ
 ## Output contract
 
 At `agent/turn-stopping` the contract plugin reads `output/result.json`, validates it against the record's contract with the hand-written JSON Schema subset in [`packages/meridian/meridian-output-contract/src/validate.ts`](../../packages/meridian/meridian-output-contract/src/validate.ts), and either marks the run `succeeded` or steers one corrective user message (`source.kind: 'plugin'`, `plugin: 'meridian-output-contract'`) into the same turn. A second failure settles `incomplete-output`; turn aborts settle `cancelled`; turn and Agent errors settle `failed`.
+
+## Knowledge records
+
+A collection identifies a configured server directory or shared managed storage. `KnowledgeDocument` identifies one original or Wiki page and records its extraction status, classification, and source-relative location. A document id is an opaque lookup key, not a filesystem path; clients cannot add server roots through a request. The records are declared in [`meridian-knowledge/src/types.ts`](../../packages/meridian/meridian-knowledge/src/types.ts).
+
+`KnowledgeRead` returns the admitted text, resolved outgoing and incoming references, and unresolved reference names when present. `KnowledgeGraph` contains links resolved from Wiki references and explicit source citations; its `truncated` flag reports an omitted part of the requested view. Neither structure infers that referenced policies agree or remain effective.
+
+`KnowledgeTrash` lists removed documents and collections, including `purging` identities whose partial permanent deletion blocks restoration. `KnowledgePurgeTarget` selects a removed document or collection; `KnowledgePurgePreview` returns exact local file paths, a document count, the required name and an opaque `KnowledgePurgeToken`. `KnowledgePurgeRequest` confirms that token, the exact name and irreversible local-file deletion acknowledgement. File or selection changes invalidate confirmation. The [knowledge package](../../packages/meridian/meridian-knowledge/README.md) defines deletion scope and restart behavior.
+
+`KnowledgeWikiWrite` records explicit source document ids beside managed Wiki content. `KnowledgeWikiRun` selects documents for an ordinary Agent Session and returns that Session's id. Uploads and text extraction do not start model requests; Wiki construction follows the normal Session log and tool pipeline. The [knowledge package](../../packages/meridian/meridian-knowledge/README.md) owns storage and extraction limits, and the [user guide](../user/guide/knowledge.md) owns the browser workflow.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -66,6 +76,310 @@ Card catalog plus the run launcher exposed as the `meridianCards` Remote.
 ```
 
 Source: [`packages/meridian/meridian-cards/src/index.ts`](../../packages/meridian/meridian-cards/src/index.ts)
+
+<a id="ctxmeridianknowledge--meridianknowledge"></a>
+
+### `ctx.meridianKnowledge` — `MeridianKnowledge`
+
+Shared knowledge service with serialized metadata changes and confirmed permanent file deletion.
+
+```ts cordis-catalog
+/**
+ * Read current collection counts and the bounds needed by upload controls.
+ * @returns a catalog shared by all authenticated users.
+ */
+@Remote catalog(): KnowledgeCatalog
+
+/**
+ * Rescan trusted directories and durable records, replacing the visible index only on success.
+ * @returns fresh shared collection counts.
+ */
+@Remote refresh(): Promise<KnowledgeCatalog>
+
+/**
+ * Create a shared, initially empty collection without mounting a server filesystem directory.
+ * Names must be nonempty, unique after normalization, and at most 100 characters.
+ * @param request - display name for the new collection.
+ * @returns stable identity and trimmed name after the registry is durable.
+ */
+@Remote createCollection(request: KnowledgeCollectionCreate): Promise<KnowledgeCollectionDefinition>
+
+/**
+ * Remove selected documents from shared searches, reads, downloads and graphs, retaining original files.
+ * The complete selection is validated and saved atomically; refresh and restart preserve the removal.
+ * @param ids - nonempty selection of existing document identities.
+ * @returns completion after the selection is durably moved to the recycle bin.
+ */
+@Remote deleteDocuments(ids: readonly KnowledgeId[]): Promise<void>
+
+/**
+ * Remove a shared collection and all its documents without deleting source files or managed originals.
+ * The exclusion is durable, including for configured source roots; the last collection may be removed.
+ * @param id - existing collection identity to remove.
+ * @returns completion after the collection is durably moved to the recycle bin.
+ */
+@Remote deleteCollection(id: CollectionId): Promise<void>
+
+/**
+ * List retained metadata for explicitly removed entries.
+ * @returns removed labels and names, with incomplete permanent deletions marked as non-restorable.
+ */
+@Remote trash(): KnowledgeTrash
+
+/**
+ * Preview exact local originals, Wiki revisions and organization files selected from the recycle bin.
+ * Source directories and unindexed files are retained; referenced documents are never selected implicitly.
+ * @param target - removed document or collection identity, never an arbitrary server path.
+ * @returns file paths and a current token requiring exact-name and irreversible-deletion acknowledgement.
+ */
+@Remote previewPurge(target: KnowledgePurgeTarget): Promise<KnowledgePurgePreview>
+
+/**
+ * Permanently unlink the current preview's files after revalidating its selection and file versions.
+ * Partial failures remain in the recycle bin for an explicitly confirmed retry and cannot be restored.
+ * @param request - current preview token, exact name and irreversible local-file deletion acknowledgement.
+ * @returns completion after file deletion and durable exclusion from restoration, refresh and restart.
+ */
+@Remote purgeTrash(request: KnowledgePurgeRequest): Promise<void>
+
+/**
+ * Restore selected documents after their parent collections are active.
+ * @param ids - nonempty selection of document identities in the recycle bin.
+ * @returns completion after restoration is saved and the source index is refreshed.
+ */
+@Remote restoreDocuments(ids: readonly KnowledgeId[]): Promise<void>
+
+/**
+ * Restore a removed collection and documents not independently moved to the recycle bin.
+ * @param id - collection identity in the recycle bin.
+ * @returns completion after restoration is saved and the source index is refreshed.
+ */
+@Remote restoreCollection(id: CollectionId): Promise<void>
+
+/**
+ * Search filenames, titles, categories, tags, and admitted full text.
+ * @param request - query, filters, result order, and bounded pagination.
+ * @returns matching document metadata and total count.
+ */
+@Remote search(request: KnowledgeSearch): KnowledgeSearchResult
+
+/**
+ * Open a visible collection's purpose, approved rules, index sections and extraction coverage.
+ * @param id - visible collection identity.
+ * @returns the library entry; changed instruction files lose their approved status.
+ */
+@Remote async openCollection(id: CollectionId): Promise<KnowledgeCollectionGuide>
+
+/**
+ * Save a library instruction draft without changing the approved revision.
+ * @param request - complete draft and expected current revision.
+ * @returns the immutable new draft.
+ */
+@Remote saveCollectionRuleDraft(request: KnowledgeRuleDraftWrite): Promise<KnowledgeRuleDraft>
+
+/**
+ * Complete a saved organization revision under approved instructions and deterministic validation.
+ * @param request - live document identity and expected revision.
+ * @returns organized content; invalid evidence and stale sources reject completion.
+ */
+@Remote completeCuration(request: { id: KnowledgeId; revision: string }): Promise<KnowledgeCuration>
+
+/**
+ * Activate exactly the draft version and hash reviewed by the user.
+ * @param request - visible library, current revision and previewed hash.
+ * @returns settings with the approved instructions; stale approvals reject.
+ */
+@Remote approveCollectionRules(request: { id: CollectionId; revision: string; sha256: string }): Promise<KnowledgeCollectionSettings>
+
+/**
+ * Read the generated library index; directory links identify live knowledge documents.
+ * @param request - library identity and bounded character pagination.
+ * @returns directory Markdown, content hash and explicit continuation.
+ */
+@Remote readCollectionIndex(request: { id: CollectionId; offset?: number; limit?: number }): Promise<KnowledgeCollectionIndex>
+
+/**
+ * Prepare a starter draft for an existing library without replacing an existing draft or approval.
+ * @param id - visible library identity.
+ * @returns the current or newly initialized draft.
+ */
+@Remote prepareCollectionRules(id: CollectionId): Promise<KnowledgeRuleDraft>
+
+/**
+ * Open a restricted Agent chat that may propose a new rule draft but cannot approve it.
+ * @param id - library whose name, purpose, draft and documents may inform the proposal.
+ * @param signal - request cancellation until the chat has been created.
+ * @returns the normal task chat identity.
+ */
+@Remote generateCollectionRules(id: CollectionId, signal: AbortSignal): Promise<KnowledgeWikiRunResult>
+
+/**
+ * Save explicit purpose, template, controlled tags and exact root-level instruction approvals.
+ * @param request - complete manager-confirmed collection settings.
+ * @returns durable settings; uploaded files cannot become instruction candidates.
+ */
+@Remote saveCollectionSettings(request: KnowledgeCollectionSettings): Promise<KnowledgeCollectionSettings>
+
+/**
+ * Search live indexed text with literal terms or bounded RE2 expressions and source positions.
+ * @param request - expression, filters, context and continuation.
+ * @param signal - caller cancellation.
+ * @returns a bounded match page and extraction coverage, excluding recycle-bin entries.
+ */
+@Remote grep(request: KnowledgeGrep, signal: AbortSignal): Promise<KnowledgeGrepResult>
+
+/**
+ * Read section locations without returning the complete body of a large index page.
+ * @param request - live document identity and section pagination.
+ * @returns heading lines and character offsets for subsequent located reads.
+ */
+@Remote outline(request: { id: KnowledgeId; offset?: number; limit?: number }): KnowledgeOutline
+
+/**
+ * Read business organization state separately from extraction status.
+ * @param id - live document identity.
+ * @returns current draft, validation blockers, decimal results and duplicate suggestions.
+ */
+@Remote curation(id: KnowledgeId): KnowledgeCuration
+
+/**
+ * Read organization work for uploaded originals and explicitly submitted documents without activating Agents.
+ * @param request - collection, keyword, batch, tab, state and bounded pagination.
+ * @returns counts before the state filter, sorted rows and continuation.
+ */
+@Remote organizationTasks(request: KnowledgeOrganizationQuery): KnowledgeOrganizationPage
+
+/**
+ * Start or retry a dedicated Agent that fills the document's organization draft.
+ * @param id - live document selected explicitly by the user.
+ * @returns durable queue progress; originals remain searchable independently of review.
+ */
+@Remote organize(id: KnowledgeId): Promise<KnowledgeIngestion>
+
+/**
+ * Save a structured draft and immutable audit revision without rewriting imported originals.
+ * @param request - fields, located source evidence, decimal checks and expected revision.
+ * @returns committed draft and validation results.
+ */
+@Remote saveCuration(request: KnowledgeCurationDraft): Promise<KnowledgeCuration>
+
+/**
+ * Submit a valid current draft for explicit review.
+ * @param request - live document and expected draft revision.
+ * @returns durable pending-review state; incomplete or inconsistent drafts reject submission.
+ */
+@Remote submitCuration(request: { id: KnowledgeId; revision: string }): Promise<KnowledgeCuration>
+
+/**
+ * Record an explicit source/applicability review without overriding failed validation.
+ * @param request - expected pending revision, decision, acknowledgements and review note.
+ * @returns reviewed state or a returned draft.
+ */
+@Remote reviewCuration(request: KnowledgeCurationReview): Promise<KnowledgeCuration>
+
+/**
+ * Read immutable organization audit revisions, newest first.
+ * @param request - live document and optional older-revision continuation.
+ * @returns retained revisions and the next older revision identity.
+ */
+@Remote curationHistory(request: { id: KnowledgeId; revision?: string; limit?: number }): Promise<{ records: readonly KnowledgeCurationRecord[] nextRevision: string | null }>
+
+/**
+ * Read extracted text and resolved Wiki references without calling a model.
+ * @param id - indexed document identity.
+ * @returns text, metadata, outgoing references, and backlinks.
+ */
+@Remote read(id: KnowledgeId): Promise<KnowledgeRead>
+
+/**
+ * Project actual document references with an explicit truncation flag.
+ * @param request - graph filters, focus, and node bound.
+ * @returns a graph whose nodes open the corresponding indexed documents.
+ */
+@Remote graph(request: KnowledgeGraphQuery): KnowledgeGraph
+
+/**
+ * Create a durable upload group without starting a model or ordinary chat.
+ * @param request - visible library, selected file count and child-agent preference.
+ * @returns the group identity used by uploads and progress reads.
+ */
+@Remote createUploadBatch(request: { collectionId: CollectionId; totalFiles: number; parallel: boolean }): Promise<KnowledgeBatch>
+
+/**
+ * Finish file admission while queued organization continues on the server.
+ * @param id - visible upload group.
+ * @returns the sealed group; partial uploads remain explicit in its counts.
+ */
+@Remote finishUploadBatch(id: KnowledgeBatchId): Promise<KnowledgeBatch>
+
+/**
+ * List bounded batch progress without reading model logs or promoting task Sessions.
+ * @param request - optional library filter and batch-offset pagination.
+ * @returns current counts and bounded failure previews; originals remain independent.
+ */
+@Remote batches(request: { collectionId?: CollectionId; offset?: number }): { items: readonly KnowledgeBatchProgress[] nextOffset: number | null }
+
+/**
+ * Retry only unfinished readable documents from a visible batch.
+ * @param id - retained upload group.
+ * @returns the number queued or already active; completed results remain unchanged.
+ */
+@Remote retryBatch(id: KnowledgeBatchId): Promise<number>
+
+/**
+ * Preserve one original upload and extract its text; extraction failures remain visible records.
+ * @param request - collection, leaf filename, and canonical base64 bytes.
+ * @returns added metadata or an existing byte-identical document; duplicates create no file or organization task.
+ */
+@Remote upload(request: KnowledgeUpload): Promise<KnowledgeUploadResult>
+
+/**
+ * Extract a bounded original without rewriting it or making a model request.
+ * @param id - indexed original or Wiki identity.
+ * @returns updated metadata; unsupported, scanned, and invalid files retain their original bytes.
+ */
+@Remote parse(id: KnowledgeId): Promise<KnowledgeDocument>
+
+/**
+ * Save shared category/tag overrides without changing an imported source.
+ * @param request - document identity and complete classification.
+ * @returns durable updated metadata.
+ */
+@Remote classify(request: KnowledgeClassification): Promise<KnowledgeDocument>
+
+/**
+ * Create or update an owned Wiki page with nonempty citations to indexed documents.
+ * Imported Wiki pages are immutable; an update must name an owned Wiki in the same collection.
+ * @param request - Markdown body, title, classification, and source identities.
+ * @returns metadata after the new source version and record are durable.
+ */
+@Remote writeWiki(request: KnowledgeWikiWrite): Promise<KnowledgeDocument>
+
+/**
+ * Start an ordinary logged chat that reads selected sources and creates cited Wiki pages through tools.
+ * @param request - selected source identities and optional user directions.
+ * @param signal - caller cancellation before the chat has accepted its first message.
+ * @returns the normal session identity used by the UI to open the chat.
+ */
+@Remote runWiki(request: KnowledgeWikiRun, signal: AbortSignal): Promise<KnowledgeWikiRunResult>
+
+/**
+ * Read bounded task-log excerpts for a live library document without opening a chat.
+ * @param request - document identity and event-offset pagination; arbitrary Session ids are not accepted.
+ * @param signal - cancellation for the persisted log read.
+ * @returns progress and read-only excerpts, including explicit text truncation and continuation.
+ */
+@Remote async ingestionLog(request: { id: KnowledgeId; offset?: number; limit?: number }, signal: AbortSignal): Promise<KnowledgeIngestionLog>
+
+/**
+ * Resolve an original selected by identity for authenticated downloads and extraction.
+ * @param id - existing indexed document identity.
+ * @returns a confined regular file and its display name; arbitrary paths are never accepted.
+ */
+async sourceFile(id: KnowledgeId): Promise<{ path: string; name: string; bytes: number }>
+```
+
+Source: [`packages/meridian/meridian-knowledge/src/index.ts`](../../packages/meridian/meridian-knowledge/src/index.ts)
 
 <a id="ctxmeridianruns--meridianrunstore"></a>
 

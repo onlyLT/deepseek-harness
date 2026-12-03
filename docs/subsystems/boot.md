@@ -6,6 +6,8 @@ The [boot package group](../../packages/boot/README.md) owns launcher-provided p
 
 ## Management records
 
+`ManagedSkillCatalog` carries the global manager's skill entries and import limits. `ManagedSkill` identifies the skill name, source, user-home management availability, discovery state, and optional file path or metadata error. `SkillUpload` selects Markdown, ZIP, or directory intake and carries relative paths with base64 file bytes. [User skills](../../packages/boot/plugin-manager/README.md#user-skills) defines persistence, validation, and removal ownership.
+
 `PluginEntryId` identifies one Loader entry; callers obtain it from `listPlugins` rather than constructing a patch id.
 
 `PluginInfo` carries module identity, effective enablement and fiber phase, plus a unique `patchId` or a `readOnlyReason`.
@@ -60,6 +62,41 @@ Source: [`packages/boot/hmr/src/index.ts`](../../packages/boot/hmr/src/index.ts)
 Manage profile files and apply their declared reload lifecycle.
 
 ```ts cordis-catalog
+/**
+ * Read user-home skills, read-only discoveries, and import limits.
+ * @returns metadata including disabled and invalid local skills.
+ */
+@Remote async listSkills(): Promise<ManagedSkillCatalog>
+
+/**
+ * Read instructions for preview without accepting arbitrary filesystem paths.
+ * @param name - skill name.
+ * @param enabled - user-home location; omission reads the registry's winning skill.
+ * @returns Markdown instructions, including frontmatter for user-home entries.
+ */
+@Remote async readSkill(name: string, enabled?: boolean): Promise<string>
+
+/**
+ * Install one validated skill and its resources without replacing an existing name.
+ * @param upload - complete Markdown, ZIP, or directory selection.
+ * @returns the newly installed user-home entry.
+ */
+@Remote uploadSkill(upload: SkillUpload): Promise<ManagedSkill>
+
+/**
+ * Enable or disable discovery of an installed user-home skill.
+ * @param name - user-owned skill name.
+ * @param enabled - desired discovery state.
+ */
+@Remote setSkillEnabled(name: string, enabled: boolean): Promise<void>
+
+/**
+ * Delete a user-home skill and its resources; other sources are read-only.
+ * @param name - user-owned skill name.
+ * @param enabled - current active or disabled location.
+ */
+@Remote removeSkill(name: string, enabled: boolean): Promise<void>
+
 /** Read current plugins, including why a row cannot be changed through the profile patch.
  * @returns Current runtime entries with persistent patch targets.
  */

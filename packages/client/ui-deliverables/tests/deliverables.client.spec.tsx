@@ -48,6 +48,7 @@ function openProps(controller = new PresentedOpenController(), summaries = new C
     usePresentedHost: <T,>(select: (state: ReturnType<typeof controller.host.getSnapshot>) => T): T =>
       select(controller.host.getSnapshot()),
     openPresented: vi.fn((...args: Parameters<PresentedOpenController['open']>) => controller.open(...args)),
+    downloadPresented: vi.fn<DeliverablesInjected['downloadPresented']>(() => Promise.resolve()),
     openChanged: vi.fn((...args: Parameters<PresentedOpenController['openChanged']>) => controller.openChanged(...args)),
     openChangesReview: vi.fn<DeliverablesInjected['openChangesReview']>(),
     usePresentedOpen: <T,>(select: (state: ReturnType<typeof controller.state.getSnapshot>) => T): T =>
@@ -754,6 +755,10 @@ describe('plugin registration', () => {
     expect(face.hooks.changesSummary.getSnapshot()).toEqual({})
     await face.openPresented(SessionId('child-session'), 2, 0)
     expect(face.hooks.presentedOpen.getSnapshot()['/api/present.open?sessionId=child-session&seq=2&index=0']).toBe('opened')
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    await face.downloadPresented(SessionId('child-session'), 2, 0, 'report.docx')
+    expect(fetcher).toHaveBeenLastCalledWith('/api/present.download?sessionId=child-session&seq=2&index=0', { signal: expect.any(AbortSignal) as AbortSignal })
+    expect(face.hooks.presentedOpen.getSnapshot()['/api/present.open?sessionId=child-session&seq=2&index=0']).toBe('downloadError')
     await face.openChanged(SessionId('child-session'), 5, 0)
     expect(face.hooks.presentedOpen.getSnapshot()['/api/changes.open?sessionId=child-session&seq=5&index=0']).toBe('opened')
     face.openChangesReview({ sessionId: SessionId('child-session'), seq: 5, turn: 3 }, 1)
@@ -838,6 +843,8 @@ describe('presented files', () => {
     fireEvent.click(view.getByRole('button', { name: 'More file actions for report-0.docx' }))
     fireEvent.click(view.getByRole('menuitem', { name: 'Open in default app' }))
     expect(props.openPresented).toHaveBeenCalledWith('child-session', 2, 0, 'open')
+    fireEvent.click(view.getByRole('button', { name: 'Download report-0.docx' }))
+    expect(props.downloadPresented).toHaveBeenCalledWith('child-session', 2, 0, 'report-0.docx')
     fireEvent.click(view.getByRole('button', { name: 'Collapse delivered files' }))
     expect(view.container.querySelectorAll('[data-presented-file]')).toHaveLength(4)
     expect(view.container.querySelector('[data-changed-files]')).toBeNull()

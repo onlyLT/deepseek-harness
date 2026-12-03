@@ -1,14 +1,14 @@
 /** Current-profile plugin and bundle management over shared dsh plugin operations. */
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { readFile, rm } from 'node:fs/promises'
+import { mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { Context } from '@deepseek-ai/cordis'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import z from '@deepseek-ai/schemastery'
-import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
+import { TypertRemoteService, Remote, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { pluginEntryId, readPluginInventory } from '@deepseek-ai/dsh-host-plugin-inventory'
 import {
   readProfileManifest, resolveBundleDir, loadOverlayPatches, composeEntries, reconcileProfilePatches, readProfilePatches, OPTIONAL_BUNDLES,
@@ -21,9 +21,11 @@ import { InvalidInstallSpecError, parseInstallSpec } from './install-spec.ts'
 import { writePluginEnabled } from './patch.ts'
 import { ManagementFailure } from './failure.ts'
 import { approveBuilds, readPendingBuilds } from './build-approval.ts'
+import { importManagedSkill, listManagedSkills, readManagedSkill, removeManagedSkill, setManagedSkillEnabled } from './skills.ts'
 import type {
   BundleInfo, BundleRowInfo, ChangeResult, InstallBundleOptions, ManagementError, PackageResult, PluginChange, PluginEntryId, PluginInfo,
   PluginInspectProblem, PluginInstallCancellation, PluginInstallProgress, PluginInstallRequestId, PluginSpecInspection,
+  ManagedSkill, ManagedSkillCatalog, SkillUpload,
 } from './types.ts'
 export type * from './types.ts'
 export { classifyInstallFailure, type InstallFailureFacts } from './install-failure.ts'
@@ -39,6 +41,10 @@ export interface Config {
   lockWaitMs?: number
   /** Bound on one registry lookup an inspection runs, in milliseconds. */
   inspectTimeoutMs?: number
+  /** Maximum bytes in one skill upload and its expanded resources. */
+  skillUploadBytes?: number
+  /** Maximum files in one imported skill directory or archive. */
+  skillUploadFiles?: number
 }
 
 const protectedModules = new Set([
@@ -135,6 +141,8 @@ export class PluginManager extends TypertRemoteService {
     outputBytes: z.number().step(1).min(1).default(16384),
     lockWaitMs: z.number().step(1).min(0).default(120000),
     inspectTimeoutMs: z.number().step(1).min(1000).default(20000),
+    skillUploadBytes: z.number().step(1).min(1).default(16 * 1024 * 1024),
+    skillUploadFiles: z.number().step(1).min(1).default(500),
   })
   private readonly ownerEntryId: string | undefined
   private readonly packageOperations = new Set<Promise<unknown>>()
@@ -144,6 +152,7 @@ export class PluginManager extends TypertRemoteService {
   private readonly inspectTimeoutMs: number
   private readonly pnpmCommand: string
   private readonly ownerContext: Context
+  private readonly skillLimits: { bytes: number; files: number }
   private readonly abort = new AbortController()
   /** Installations by request id, from their call until it settles. */
   private readonly installs = new Map<PluginInstallRequestId, InstallControl>()
@@ -157,10 +166,80 @@ export class PluginManager extends TypertRemoteService {
     this.lockWaitMs = (config as Required<Config>).lockWaitMs
     this.inspectTimeoutMs = (config as Required<Config>).inspectTimeoutMs
     this.pnpmCommand = (config as Required<Config>).pnpmCommand
+    this.skillLimits = { bytes: (config as Required<Config>).skillUploadBytes, files: (config as Required<Config>).skillUploadFiles }
     ctx.effect(() => async () => {
       this.abort.abort()
       await Promise.allSettled([...this.packageOperations])
     }, 'plugin-manager: package cancellation')
+  }
+
+  /**
+   * Read user-home skills, read-only discoveries, and import limits.
+   * @returns metadata including disabled and invalid local skills.
+   */
+  @Remote
+  async listSkills(): Promise<ManagedSkillCatalog> {
+    return { skills: await listManagedSkills(this.ownerContext, this.profile.home),
+      uploadBytes: this.skillLimits.bytes, uploadFiles: this.skillLimits.files }
+  }
+
+  /**
+   * Read instructions for preview without accepting arbitrary filesystem paths.
+   * @param name - skill name.
+   * @param enabled - user-home location; omission reads the registry's winning skill.
+   * @returns Markdown instructions, including frontmatter for user-home entries.
+   */
+  @Remote
+  async readSkill(name: string, enabled?: boolean): Promise<string> {
+    if (enabled !== undefined) return readManagedSkill(this.profile.home, name, enabled)
+    const skill = await this.ownerContext.get('skills')?.get(name)
+    if (skill === undefined) throw new RemoteError('skills/refused', `Skill not found: ${name}`, { reason: 'not-found' })
+    return skill.content
+  }
+
+  /**
+   * Install one validated skill and its resources without replacing an existing name.
+   * @param upload - complete Markdown, ZIP, or directory selection.
+   * @returns the newly installed user-home entry.
+   */
+  @Remote
+  uploadSkill(upload: SkillUpload): Promise<ManagedSkill> {
+    return this.skillChange(() => importManagedSkill(this.profile.home, upload, this.skillLimits, this.abort.signal))
+  }
+
+  /**
+   * Enable or disable discovery of an installed user-home skill.
+   * @param name - user-owned skill name.
+   * @param enabled - desired discovery state.
+   */
+  @Remote
+  setSkillEnabled(name: string, enabled: boolean): Promise<void> {
+    return this.skillChange(() => setManagedSkillEnabled(this.profile.home, name, enabled))
+  }
+
+  /**
+   * Delete a user-home skill and its resources; other sources are read-only.
+   * @param name - user-owned skill name.
+   * @param enabled - current active or disabled location.
+   */
+  @Remote
+  removeSkill(name: string, enabled: boolean): Promise<void> {
+    return this.skillChange(() => removeManagedSkill(this.profile.home, name, enabled))
+  }
+
+  private async skillChange<T>(operation: () => Promise<T>): Promise<T> {
+    const task = mkdir(join(this.profile.home, 'skills'), { recursive: true, mode: 0o700 }).then(() => withFileLock(join(this.profile.home, 'skills', '.management'), async () => {
+      this.abort.signal.throwIfAborted()
+      const result = await operation()
+      if (!this.abort.signal.aborted) {
+        this.ownerContext.emit('skill-filesystem/changed', join(this.profile.home, 'skills'))
+        this.ownerContext.emit('plugin-manager/changed', { reason: 'skill' })
+      }
+      return result
+    }, { waitMs: this.lockWaitMs }))
+    this.packageOperations.add(task)
+    try { return await task }
+    finally { this.packageOperations.delete(task) }
   }
 
   /** Read current plugins, including why a row cannot be changed through the profile patch.

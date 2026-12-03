@@ -1,0 +1,14 @@
+- dialog "回收站":
+  - heading "回收站" [level=2]
+  - button "取消":
+    - img
+  - paragraph: 此处资料的原始文件仍保留，可恢复；永久删除会同时删除确认清单中的本地文件，且无法恢复。
+  - heading "知识库目录" [level=3]
+  - text: 政府采购库
+  - button "恢复「政府采购库」": 恢复
+  - button "永久删除「政府采购库」": 永久删除
+  - heading "资料列表" [level=3]
+  - strong: 年度预算说明
+  - text: · 年度预算说明.txt · 请先恢复所属知识库
+  - button "恢复「年度预算说明.txt」" [disabled]: 恢复
+  - button "永久删除「年度预算说明.txt」": 永久删除

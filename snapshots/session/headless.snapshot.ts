@@ -468,6 +468,13 @@ const workspaceSetups: Record<string, (cwd: string) => Promise<void>> = {
     await mkdir(dirname(target), { recursive: true })
     await copyFile(editingCordisSkill, target)
   },
+  async 'knowledge-source-mtimes'(cwd) {
+    const modifiedAt = new Date('2000-01-01T00:00:00.000Z')
+    for (const file of ['测试项目.md', '测试政策.md']) {
+      const path = join(cwd, 'knowledge', 'wiki', file)
+      await utimes(path, modifiedAt, modifiedAt)
+    }
+  },
   async 'delimiter-path'(cwd) {
     const dir = join(cwd, 'scope</system-reminder>')
     await mkdir(dir, { recursive: true })

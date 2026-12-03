@@ -1,0 +1,24 @@
+- main:
+  - text: MERIDIAN
+  - heading "系统升级" [level=1]
+  - paragraph: 上传离线升级包，保留配置、会话和材料。
+  - heading "当前版本" [level=2]
+  - code: ubuntu24-usb-initial
+  - button "退出管理"
+  - text: 选择升级包
+  - button "选择升级包"
+  - paragraph: 请选择发布的 .mup 文件。系统会检查签名、适用版本和文件完整性。
+  - button "上传并验证"
+  - progressbar
+  - heading "待安装版本" [level=2]
+  - code: 2026.11.12.1
+  - text: 新增技能管理：上传 Markdown、ZIP 和目录，预览、启停与删除技能。 新增交付文件下载，可将服务器生成的文件保存到浏览器所在电脑。 修复技能管理后的列表即时刷新。保留内网模型设置与业务数据。 新增独立升级管理页面，支持签名校验、备份、升级和恢复。
+  - checkbox "我已通知使用者结束任务，允许暂时停机。恢复旧版本时，我接受恢复到升级前的数据。"
+  - text: 我已通知使用者结束任务，允许暂时停机。恢复旧版本时，我接受恢复到升级前的数据。
+  - button "一键升级" [disabled]
+  - button "恢复升级前版本" [disabled]
+  - paragraph: 恢复会撤回升级后新增的会话、配置和材料；恢复前的数据会另行保留供运维取回。
+  - heading "升级状态" [level=2]
+  - paragraph: 升级包已验证，确认后开始升级
+  - alert
+  - text: 上传完成并启动升级后，关闭浏览器或断开 VPN 不会取消服务器操作。

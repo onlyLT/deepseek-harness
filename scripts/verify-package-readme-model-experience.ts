@@ -181,6 +181,7 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/skill/skill-office': { kind: 'indirect', reason: 'The bundled Office provider delegates model rendering to dsh-tool-skill.' },
   'packages/meridian/meridian-skills': { kind: 'indirect', reason: 'The bundled meridian provider delegates model rendering to dsh-tool-skill.' },
   'packages/meridian/meridian-client-ui-cards': { kind: 'none', reason: 'The browser Cards page only renders forms and run records; the Host cards plugin owns the user message a run starts with.' },
+  'packages/meridian/meridian-client-ui-knowledge': { kind: 'none', reason: 'The browser Knowledge page renders shared documents and starts requested work; the Host knowledge plugin owns model input and tool results.' },
   'packages/bundle/meridian-app': { kind: 'indirect', reason: 'The bundle only inserts the meridian Host plugins, which own every model-facing effect.' },
   'packages/skill/skill-filesystem': { kind: 'indirect', reason: 'The provider backend delegates model rendering to dsh-tool-skill.' },
   'packages/spill/spill': { kind: 'indirect', reason: 'The storage seam delegates model rendering to spill consumers.' },

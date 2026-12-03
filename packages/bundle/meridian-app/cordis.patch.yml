@@ -11,3 +11,11 @@
       name: '@deepseek-ai/dsh-meridian-output-contract'
     - id: ui-meridian-cards
       name: '@deepseek-ai/dsh-meridian-client-ui-cards'
+    - id: meridian-knowledge
+      name: '@deepseek-ai/dsh-meridian-knowledge'
+    - id: meridian-knowledge-tools
+      name: '@deepseek-ai/dsh-meridian-knowledge/tools'
+    - id: meridian-knowledge-download
+      name: '@deepseek-ai/dsh-meridian-knowledge/download'
+    - id: ui-meridian-knowledge
+      name: '@deepseek-ai/dsh-meridian-client-ui-knowledge'

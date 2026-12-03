@@ -1,0 +1,619 @@
+/** Read-only source discovery and in-memory full-text and Wiki-reference indexes. */
+import { createHash, randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { lstat, open, readdir, realpath } from 'node:fs/promises'
+import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:path'
+import { parse as parseYaml } from 'yaml'
+import { RE2JS } from 're2js'
+import { knowledgeLocation, knowledgeReferences, knowledgeSections } from './markdown.ts'
+import type {
+  CollectionId, KnowledgeDocument, KnowledgeGraph, KnowledgeGraphEdge, KnowledgeGraphQuery,
+  KnowledgeCoverage, KnowledgeCursor, KnowledgeGrep, KnowledgeGrepResult, KnowledgeId, KnowledgeOutline,
+  KnowledgeRead, KnowledgeSearch, KnowledgeSearchHit, KnowledgeSearchResult, KnowledgeSort, KnowledgeStatus,
+} from './types.ts'
+
+/** Indexed bytes belong to an original file; content is its admitted text or parsed text. */
+export interface IndexedKnowledge {
+  readonly document: KnowledgeDocument
+  readonly path: string
+  readonly content: string
+  readonly sourceIds: readonly KnowledgeId[]
+}
+
+/** Trusted deployment root, never accepted as an arbitrary browser path. */
+export interface KnowledgeRoot {
+  readonly id: CollectionId
+  readonly name: string
+  readonly path: string
+}
+
+/** Bounds enforced before reading source text or admitting another document. */
+export interface KnowledgeScanLimits {
+  readonly maxFileBytes: number
+  readonly maxTextCharacters: number
+  readonly maxDocuments: number
+}
+
+const textExtensions = new Set(['.md', '.txt', '.csv', '.tsv', '.json', '.yaml', '.yml', '.html', '.htm'])
+const ignoredNames = new Set(['node_modules', '__pycache__', 'Thumbs.db', 'desktop.ini', '工具', 'scripts', 'cache'])
+const ancillaryMarkdown = new Set(['claude.md', 'agents.md', 'readme.md'])
+const originalDirectories = new Set(['原文库', '原文', 'raw', 'sources', 'source', 'originals'])
+
+function ignored(name: string): boolean {
+  return name.startsWith('.') || name.startsWith('~$') || name.endsWith('~') || ignoredNames.has(name) || ancillaryMarkdown.has(name.toLowerCase())
+}
+
+function normalized(value: string): string { return value.normalize('NFC').toLowerCase() }
+
+function within(root: string, path: string): boolean {
+  const rest = relative(root, path)
+  return rest === '' || (rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest))
+}
+
+function strings(value: unknown): string[] {
+  if (typeof value === 'string') return value.split(/[,，\s]+/u).filter(Boolean)
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+}
+
+function frontmatter(content: string): { record: Record<string, unknown>; error?: string } {
+  const match = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(content)
+  if (match?.[1] === undefined) return { record: {} }
+  try {
+    const parsed: unknown = parseYaml(match[1])
+    return { record: typeof parsed === 'object' && parsed !== null ? parsed as Record<string, unknown> : {} }
+  } catch (error) {
+    return { record: {}, error: `Invalid YAML metadata: ${error instanceof Error ? error.message : String(error)}` }
+  }
+}
+
+function metadata(content: string): {
+  title?: string
+  category?: string
+  tags: string[]
+  sourceIds: KnowledgeId[]
+  error?: string
+  importedStatus?: string
+} {
+  const { record, error } = frontmatter(content)
+  const heading = /^#\s+(.+?)\s*#*\s*$/mu.exec(content)?.[1]
+  const title = typeof record.title === 'string' && record.title.trim() !== '' ? record.title.trim() : heading
+  const categoryValues = strings(record.category ?? record['领域'] ?? record['分类'] ?? record['科室'])
+  const category = categoryValues.length > 0 ? categoryValues.join(' / ') : undefined
+  return {
+    ...(title === undefined ? {} : { title }),
+    ...(category === undefined ? {} : { category }),
+    tags: [...new Set([...strings(record.tags), ...strings(record['主题'])])],
+    sourceIds: strings(record.sourceIds ?? record.source_ids) as KnowledgeId[],
+    ...(typeof record['状态'] === 'string' ? { importedStatus: record['状态'] } : {}),
+    ...(error === undefined ? {} : { error }),
+  }
+}
+
+function excerpt(content: string): string { return content.replaceAll(/\s+/gu, ' ').trim().slice(0, 240) }
+
+async function readText(path: string, root: string, limits: KnowledgeScanLimits, signal: AbortSignal): Promise<string> {
+  const target = await realpath(path)
+  if (!within(root, target)) throw new Error('The source resolves outside its configured collection.')
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+  try {
+    const info = await handle.stat()
+    if (!info.isFile() || info.size > limits.maxFileBytes) throw new Error('The source exceeds the configured text-read byte limit.')
+    const buffer = Buffer.alloc(Math.min(info.size + 1, limits.maxFileBytes + 1))
+    let length = 0
+    while (length < buffer.length) {
+      signal.throwIfAborted()
+      const part = await handle.read(buffer, length, buffer.length - length, null)
+      if (part.bytesRead === 0) break
+      length += part.bytesRead
+    }
+    if (length > info.size || length > limits.maxFileBytes) throw new Error('The source changed during indexing; refresh the collection.')
+    const content = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length))
+    if (content.length > limits.maxTextCharacters) throw new Error('The source exceeds the configured text-character limit.')
+    if (content.includes('\u0000')) throw new Error('The source contains binary data, not UTF-8 text.')
+    return content
+  } finally { await handle.close() }
+}
+
+/**
+ * Index configured directories without changing originals or reading binary bodies.
+ * Symlinks and hidden directories are excluded; invalid roots and document-count overflow reject the scan.
+ * Individual unreadable text files remain visible with a failed status.
+ * @param roots - trusted deployment collection directories.
+ * @param limits - resolved source and corpus limits.
+ * @param signal - cancellation observed between directory and file reads.
+ * @returns metadata and bounded plaintext for every admitted regular file.
+ */
+export async function scanKnowledgeRoots(
+  roots: readonly KnowledgeRoot[], limits: KnowledgeScanLimits, signal: AbortSignal,
+): Promise<IndexedKnowledge[]> {
+  const records: IndexedKnowledge[] = []
+  for (const root of roots) {
+    signal.throwIfAborted()
+    if (!isAbsolute(root.path)) throw new Error(`Knowledge collection '${root.id}' requires an absolute directory.`)
+    const rootInfo = await lstat(root.path)
+    if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) throw new Error(`Knowledge collection '${root.id}' must be a real directory.`)
+    const canonical = await realpath(root.path)
+    const pending = [canonical]
+    while (pending.length > 0) {
+      signal.throwIfAborted()
+      const directory = pending.pop() as string
+      const current = await lstat(directory)
+      if (current.isSymbolicLink() || !current.isDirectory() || !within(canonical, await realpath(directory))) continue
+      const entries = (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name, 'en'))
+      for (const entry of entries) {
+        signal.throwIfAborted()
+        if (ignored(entry.name) || entry.isSymbolicLink()) continue
+        const path = join(directory, entry.name)
+        if (entry.isDirectory()) { pending.push(path); continue }
+        if (!entry.isFile()) continue
+        const info = await lstat(path)
+        if (info.isSymbolicLink() || !info.isFile()) continue
+        if (records.length >= limits.maxDocuments) throw new Error(`Knowledge collections exceed maxDocuments (${limits.maxDocuments}).`)
+        const relativePath = relative(canonical, path).split(sep).join('/')
+        const extension = extname(entry.name).toLowerCase()
+        const original = relativePath.split('/').slice(0, -1).some(segment => originalDirectories.has(normalized(segment)))
+        const document: KnowledgeDocument = {
+          id: `src-${createHash('sha256').update(JSON.stringify([root.id, relativePath])).digest('hex')}` as KnowledgeId,
+          collectionId: root.id, name: entry.name, title: basename(entry.name, extname(entry.name)), relativePath,
+          kind: extension === '.md' && !original ? 'wiki' : 'source', status: 'unparsed', extension: extension.slice(1),
+          category: relativePath.includes('/') ? relativePath.split('/')[0] as string : '', tags: [],
+          bytes: info.size, updatedAt: info.mtime.toISOString(), readOnly: true, excerpt: '',
+        }
+        if (!textExtensions.has(extension)) { records.push({ document, path, content: '', sourceIds: [] }); continue }
+        try {
+          const content = await readText(path, canonical, limits, signal)
+          const meta = metadata(content)
+          records.push({ document: { ...document, status: 'ready', title: meta.title ?? document.title,
+            category: meta.category ?? document.category, tags: meta.tags, excerpt: excerpt(content),
+            ...(meta.importedStatus === undefined ? {} : { importedStatus: meta.importedStatus }),
+            ...(meta.error === undefined ? {} : { error: meta.error }) }, path, content, sourceIds: meta.sourceIds })
+        } catch (error) {
+          signal.throwIfAborted()
+          records.push({ document: { ...document, status: 'failed', error: error instanceof Error ? error.message : String(error) },
+            path, content: '', sourceIds: [] })
+        }
+      }
+    }
+  }
+  return records
+}
+
+function pageLimit(value: number | undefined, maximum: number): number {
+  if (value === undefined) return maximum
+  if (!Number.isSafeInteger(value) || value < 1 || value > maximum) throw new Error(`limit must be an integer from 1 to ${maximum}.`)
+  return value
+}
+
+function decodedTarget(raw: string): string | undefined {
+  const value = raw.trim().split('#', 1)[0]?.split('?', 1)[0] ?? ''
+  if (value === '' || /^[a-z][\w+.-]*:/iu.test(value) || value.startsWith('//')) return undefined
+  try { return decodeURIComponent(value).replaceAll('\\', '/') }
+  catch (error) { if (error instanceof URIError) return undefined; throw error }
+}
+
+function localReference(raw: string): boolean {
+  const value = raw.trim()
+  if (value === '' || value.startsWith('#') || value.startsWith('?')) return false
+  if (/^[a-z]:[\\/]/iu.test(value) || /^file:/iu.test(value)) return true
+  return !/^[a-z][\w+.-]*:/iu.test(value) && !value.startsWith('//')
+}
+
+/** Mutable index published only after its caller commits a source or metadata update. */
+export class KnowledgeIndex {
+  private readonly generation = randomUUID()
+  private revision = 0
+  private readonly collectionNames = new Map<string, CollectionId>()
+  private readonly documents = new Map<KnowledgeId, IndexedKnowledge>()
+  private readonly searchable = new Map<KnowledgeId, { title: string; metadata: string; content: string }>()
+  private references: {
+    readonly edges: readonly KnowledgeGraphEdge[]
+    readonly unresolved: ReadonlyMap<KnowledgeId, readonly string[]>
+    readonly issues: ReadonlyMap<KnowledgeId, NonNullable<KnowledgeRead['referenceIssues']>>
+  } | undefined
+
+  /**
+   * @param maxSearchResults - maximum records returned by one search page.
+   * @param maxGraphNodes - maximum visible graph nodes.
+   */
+  constructor(private readonly maxSearchResults: number, private readonly maxGraphNodes: number) {}
+
+  /** Replace the complete index after a successful scan.
+   * @param records - committed source and owned-library records.
+   */
+  replace(records: readonly IndexedKnowledge[]): void {
+    this.documents.clear()
+    this.searchable.clear()
+    for (const record of records) this.upsert(record)
+    this.references = undefined
+  }
+
+  /** Publish one durable update and invalidate derived references.
+   * @param record - committed document metadata and admitted text.
+   */
+  upsert(record: IndexedKnowledge): void {
+    this.revision += 1
+    const { document } = record
+    this.documents.set(document.id, record)
+    this.searchable.set(document.id, { title: normalized(document.title),
+      metadata: normalized([document.name, document.relativePath, document.category, ...document.tags].join('\n')),
+      content: normalized(record.content) })
+    this.references = undefined
+  }
+
+  /** Read one indexed record without filesystem access.
+   * @param id - stable document identity.
+   * @returns record, or undefined when the identity is absent.
+   */
+  get(id: KnowledgeId): IndexedKnowledge | undefined { return this.documents.get(id) }
+
+  /** Snapshot the indexed records for counts and persistence overlays.
+   * @returns records in insertion order.
+   */
+  records(): readonly IndexedKnowledge[] { return [...this.documents.values()] }
+
+  /**
+   * Set explicit logical collection names used to resolve cross-library relative links.
+   * @param collections - visible collections with stable ids and display names.
+   */
+  setCollections(collections: readonly { id: CollectionId; name: string }[]): void {
+    this.collectionNames.clear()
+    for (const collection of collections) {
+      this.collectionNames.set(normalized(collection.id), collection.id)
+      this.collectionNames.set(normalized(collection.name), collection.id)
+    }
+    this.references = undefined
+  }
+
+  /**
+   * Count text availability in the metadata-filtered scope before matching keywords.
+   * @param request - collection and metadata filters.
+   * @returns counts whose warnings prevent an empty result from implying complete coverage.
+   */
+  coverage(request: KnowledgeSearch): KnowledgeCoverage {
+    const records = this.filtered(request)
+    return { documents: records.length, ready: records.filter(record => record.document.status === 'ready').length,
+      warned: records.filter(record => record.document.error !== undefined).length,
+      unparsed: records.filter(record => record.document.status === 'unparsed').length,
+      unsupported: records.filter(record => record.document.status === 'unsupported').length,
+      failed: records.filter(record => record.document.status === 'failed').length }
+  }
+
+  /** Search title, classification, filename, and complete admitted text using all query terms.
+   * @param request - optional collection/kind filters and bounded page.
+   * @param maxBytes - complete UTF-8 response budget, when configured.
+   * @param project - additional document metadata included before the byte budget is applied.
+   * @returns ranked matching metadata and the total before pagination.
+   */
+  search(
+    request: KnowledgeSearch, maxBytes?: number, project?: (document: KnowledgeDocument) => KnowledgeSearchHit,
+  ): KnowledgeSearchResult {
+    const limit = pageLimit(request.limit, this.maxSearchResults)
+    const signature = this.signature('search', request)
+    const offset = request.cursor === undefined ? request.offset ?? 0 : this.cursorOffset(request.cursor, signature)
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('offset must be a non-negative integer.')
+    if (request.cursor !== undefined && request.offset !== undefined) throw new Error('Use cursor or offset, not both.')
+    const found = this.matches(request)
+    const terms = this.terms(request)
+    const items = found.slice(offset, offset + limit).map((record) => {
+      const document = project === undefined ? record.document : project(record.document)
+      const positions = terms.map((term) => {
+        const match = RE2JS.compile(RE2JS.quote(term), RE2JS.CASE_INSENSITIVE).matcher(record.content)
+        return match.find() ? match.start() : -1
+      }).filter(position => position >= 0)
+      return positions.length === 0 ? document : { ...document,
+        match: knowledgeLocation(record.content, Math.min(...positions), terms[0]?.length ?? 1) }
+    })
+    const coverage = this.coverage(request)
+    const page = (): KnowledgeSearchResult => {
+      const nextOffset = Math.min(found.length, offset + items.length)
+      return { items, total: found.length, nextOffset,
+        nextCursor: nextOffset < found.length ? this.cursor(signature, nextOffset) : null,
+        truncated: nextOffset < found.length, coverage,
+        outcome: found.length > 0 ? 'matches' : coverage.unparsed + coverage.unsupported + coverage.failed + coverage.warned > 0 ? 'incomplete' : 'no_match' }
+    }
+    while (maxBytes !== undefined && Buffer.byteLength(JSON.stringify(page())) > maxBytes && items.length > 1) items.pop()
+    if (maxBytes !== undefined && Buffer.byteLength(JSON.stringify(page())) > maxBytes) throw new Error('One search result exceeds the response budget; increase maxResponseBytes.')
+    return page()
+  }
+
+  /**
+   * Return a section page without requiring a complete large index in one model response.
+   * @param id - live indexed document identity.
+   * @param offset - zero-based section offset.
+   * @param limit - positive section page size.
+   * @returns document size and section locations with continuation.
+   */
+  outline(id: KnowledgeId, offset: number, limit: number): KnowledgeOutline {
+    const record = this.documents.get(id)
+    if (record === undefined) throw new Error(`Unknown knowledge document: ${id}`)
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Outline offset must be a non-negative integer.')
+    pageLimit(limit, this.maxSearchResults)
+    const sections = knowledgeSections(record.content)
+    return { id, title: record.document.title, characters: record.content.length, lines: record.content.split('\n').length,
+      sections: sections.slice(offset, offset + limit), nextOffset: offset + limit < sections.length ? offset + limit : null }
+  }
+
+  /**
+   * Search live extracted text using literal terms or bounded RE2 expressions, with source locations.
+   * @param request - filters, expression, context and continuation.
+   * @param limits - resolved output and scan bounds.
+   * @param signal - caller cancellation checked between documents and scan batches.
+   * @returns a byte-bounded page; nextCursor indicates remaining lines, including after a zero-match page.
+   */
+  async grep(
+    request: KnowledgeGrep,
+    limits: { maxBytes: number; scanLines: number; contextLines: number; patternCharacters: number },
+    signal: AbortSignal,
+  ): Promise<KnowledgeGrepResult> {
+    if (request.pattern === '' || request.pattern.length > limits.patternCharacters) throw new Error('Grep pattern is empty or exceeds maxGrepPatternCharacters.')
+    const context = request.contextLines ?? 2
+    if (!Number.isSafeInteger(context) || context < 0 || context > limits.contextLines) throw new Error('Grep contextLines exceeds maxGrepContextLines.')
+    const limit = pageLimit(request.limit, this.maxSearchResults)
+    const signature = this.signature('grep', request)
+    const start = request.cursor === undefined ? 0 : this.cursorOffset(request.cursor, signature)
+    const expression = RE2JS.compile(request.regex ? request.pattern : RE2JS.quote(request.pattern),
+      request.caseSensitive ? 0 : RE2JS.CASE_INSENSITIVE)
+    const records = this.filtered({ ...request, query: '' })
+    const items: KnowledgeGrepResult['items'][number][] = []
+    const coverage = this.coverage({ ...request, query: '' })
+    let ordinal = 0
+    let scannedLines = 0
+    let next: number | null = null
+    const page = (): KnowledgeGrepResult => ({ items, nextCursor: next === null ? null : this.cursor(signature, next),
+      truncated: next !== null, coverage, scannedLines })
+    scan: for (const record of records) {
+      signal.throwIfAborted()
+      if (record.content === '') continue
+      const lines = record.content.split('\n')
+      let character = 0
+      for (let line = 0; line < lines.length; line += 1) {
+        const text = lines[line] ?? ''
+        const current = ordinal++
+        const offset = character
+        character += text.length + 1
+        if (current < start) continue
+        if (scannedLines >= limits.scanLines || items.length >= limit) { next = current; break scan }
+        scannedLines += 1
+        const match = expression.matcher(text)
+        const found = match.find() ? match.start() : -1
+        if (found >= 0) {
+          const location = knowledgeLocation(record.content, offset + found, match.group()?.length ?? 1)
+          const hit = { id: record.document.id, collectionId: record.document.collectionId, title: record.document.title,
+            relativePath: record.document.relativePath, location,
+            context: lines.slice(Math.max(0, line - context), line + context + 1).join('\n').slice(0, 2000) }
+          items.push(hit)
+          next = ordinal
+          if (Buffer.byteLength(JSON.stringify(page())) > limits.maxBytes) {
+            items.pop()
+            next = current
+            if (items.length === 0) throw new Error('One grep match exceeds the response budget; increase maxResponseBytes.')
+            break scan
+          }
+          next = null
+        }
+        if (scannedLines % 500 === 0) {
+          await new Promise<void>((resolve) => { setImmediate(resolve) })
+          signal.throwIfAborted()
+        }
+      }
+    }
+    return page()
+  }
+
+  private signature(kind: string, request: KnowledgeSearch | KnowledgeGrep): string {
+    const { cursor: _cursor, offset: _offset, limit: _limit, maxBytes: _bytes, ...fields } = request as KnowledgeSearch
+    return createHash('sha256').update(JSON.stringify([kind, Object.entries(fields).sort(([a], [b]) => a.localeCompare(b))])).digest('hex')
+  }
+
+  private cursor(signature: string, offset: number): KnowledgeCursor {
+    return Buffer.from(JSON.stringify({ generation: this.generation, revision: this.revision, signature, offset })).toString('base64url') as KnowledgeCursor
+  }
+
+  private cursorOffset(cursor: KnowledgeCursor, signature: string): number {
+    if (cursor.length > 1024) throw new Error('Invalid knowledge cursor.')
+    const value: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'))
+    if (typeof value !== 'object' || value === null) throw new Error('Invalid knowledge cursor.')
+    const entry = value as Record<string, unknown>
+    if (entry.generation !== this.generation || entry.revision !== this.revision || entry.signature !== signature) throw new Error('Knowledge cursor expired or belongs to another query; restart the search.')
+    if (!Number.isSafeInteger(entry.offset) || Number(entry.offset) < 0) throw new Error('Invalid knowledge cursor offset.')
+    return Number(entry.offset)
+  }
+
+  private filtered(request: KnowledgeSearch): IndexedKnowledge[] {
+    return [...this.documents.values()].filter(({ document }) =>
+      (request.collectionId === undefined || document.collectionId === request.collectionId)
+      && (request.kind === undefined || document.kind === request.kind)
+        && (request.category === undefined || document.category === request.category)
+      && (request.extension === undefined || document.extension === request.extension.replace(/^\./u, '').toLowerCase()))
+  }
+
+  private terms(request: KnowledgeSearch): string[] {
+    const query = normalized(request.query).trim()
+    return request.mode === 'phrase' ? query === '' ? [] : [query] : query.split(/\s+/u).filter(Boolean)
+  }
+
+  /** Read a page and its actual resolved references; unknown identities reject.
+   * @param id - document identity.
+   * @returns admitted content, resolved references, and local targets absent from the configured collections.
+   */
+  read(id: KnowledgeId): KnowledgeRead {
+    const record = this.documents.get(id)
+    if (record === undefined) throw new Error(`Unknown knowledge document: ${id}`)
+    const edges = this.edges()
+    const related = (ids: readonly KnowledgeId[]): KnowledgeDocument[] => [...new Set(ids)]
+      .map(key => this.documents.get(key)?.document).filter((value): value is KnowledgeDocument => value !== undefined)
+    return { document: record.document, content: record.content,
+      links: related(edges.filter(edge => edge.source === id).map(edge => edge.target)),
+      backlinks: related(edges.filter(edge => edge.target === id).map(edge => edge.source)),
+      unresolvedLinks: this.references?.unresolved.get(id) ?? [], referenceIssues: this.references?.issues.get(id) ?? [] }
+  }
+
+  /** Project a bounded graph of actual references; a focused page is always included before its filtered neighbors.
+   * @param request - optional focus identity, collection and text filters, and node bound.
+   * @returns actual links and a truncation flag when matching documents were omitted.
+   */
+  graph(request: KnowledgeGraphQuery): KnowledgeGraph {
+    const limit = pageLimit(request.limit, this.maxGraphNodes)
+    const edges = this.edges()
+    const degree = new Map<KnowledgeId, number>()
+    for (const edge of edges) {
+      degree.set(edge.source, (degree.get(edge.source) ?? 0) + 1)
+      degree.set(edge.target, (degree.get(edge.target) ?? 0) + 1)
+    }
+    let found = this.matches({ query: request.query ?? '',
+      ...(request.mode === undefined ? {} : { mode: request.mode }),
+      ...(request.collectionId === undefined ? {} : { collectionId: request.collectionId }),
+      ...(request.kind === undefined ? {} : { kind: request.kind }),
+      ...(request.category === undefined ? {} : { category: request.category }),
+      ...(request.extension === undefined ? {} : { extension: request.extension }) })
+    if (request.query === undefined || request.query.trim() === '') {
+      found.sort((left, right) => (degree.get(right.document.id) ?? 0) - (degree.get(left.document.id) ?? 0)
+        || Number(right.document.kind === 'wiki') - Number(left.document.kind === 'wiki'))
+    }
+    if (request.focus !== undefined) {
+      const focused = this.documents.get(request.focus)
+      if (focused === undefined) throw new Error(`Unknown knowledge document: ${request.focus}`)
+      const neighbors = new Set<KnowledgeId>()
+      for (const edge of edges) {
+        if (edge.source === request.focus) neighbors.add(edge.target)
+        if (edge.target === request.focus) neighbors.add(edge.source)
+      }
+      found = [focused, ...found.filter(record => record.document.id !== request.focus && neighbors.has(record.document.id))]
+    }
+    const selected = found.slice(0, limit)
+    const ids = new Set(selected.map(record => record.document.id))
+    return {
+      nodes: selected.map(({ document }) => ({ id: document.id, title: document.title,
+        collectionId: document.collectionId, kind: document.kind, category: document.category })),
+      edges: edges.filter(edge => ids.has(edge.source) && ids.has(edge.target)),
+      truncated: found.length > limit,
+    }
+  }
+
+  private matches(request: KnowledgeSearch): IndexedKnowledge[] {
+    const terms = this.terms(request)
+    const found: { record: IndexedKnowledge; score: number }[] = []
+    for (const record of this.documents.values()) {
+      const { document } = record
+      if (request.collectionId !== undefined && document.collectionId !== request.collectionId) continue
+      if (request.kind !== undefined && document.kind !== request.kind) continue
+      if (request.category !== undefined && document.category !== request.category) continue
+      if (request.extension !== undefined && document.extension !== request.extension.replace(/^\./u, '').toLowerCase()) continue
+      const text = this.searchable.get(document.id) as { title: string; metadata: string; content: string }
+      let score = 0
+      let matches = true
+      let matched = 0
+      for (const term of terms) {
+        if (text.title.includes(term)) { score += 4; matched += 1 }
+        else if (text.metadata.includes(term)) { score += 2; matched += 1 }
+        else if (text.content.includes(term)) { score += 1; matched += 1 }
+        else if (request.mode !== 'any') { matches = false; break }
+      }
+      if (matches && (request.mode !== 'any' || terms.length === 0 || matched > 0)) found.push({ record, score })
+    }
+    const collator = new Intl.Collator('zh-CN', { numeric: true })
+    const title = (left: typeof found[number], right: typeof found[number]): number =>
+      collator.compare(left.record.document.title, right.record.document.title)
+    const status: Record<KnowledgeStatus, number> = { ready: 0, unparsed: 1, unsupported: 2, failed: 3 }
+    const compare: Record<KnowledgeSort, (left: typeof found[number], right: typeof found[number]) => number> = {
+      relevance: (left, right) => right.score - left.score,
+      title_asc: title,
+      title_desc: (left, right) => title(right, left),
+      updated_desc: (left, right) => right.record.document.updatedAt.localeCompare(left.record.document.updatedAt),
+      updated_asc: (left, right) => left.record.document.updatedAt.localeCompare(right.record.document.updatedAt),
+      size_desc: (left, right) => right.record.document.bytes - left.record.document.bytes,
+      size_asc: (left, right) => left.record.document.bytes - right.record.document.bytes,
+      status: (left, right) => status[left.record.document.status] - status[right.record.document.status],
+    }
+    return found.sort((left, right) => compare[request.sort ?? 'relevance'](left, right)
+      || title(left, right)
+      || left.record.document.id.localeCompare(right.record.document.id, 'en')).map(({ record }) => record)
+  }
+
+  private edges(): readonly KnowledgeGraphEdge[] {
+    if (this.references !== undefined) return this.references.edges
+    const paths = new Map<string, KnowledgeId[]>()
+    const names = new Map<string, KnowledgeId[]>()
+    const globalNames = new Map<string, KnowledgeId[]>()
+    const add = (map: Map<string, KnowledgeId[]>, key: string, id: KnowledgeId): void => {
+      const values = map.get(key)
+      if (values === undefined) map.set(key, [id])
+      else if (!values.includes(id)) values.push(id)
+    }
+    const keyOf = (collection: CollectionId, path: string): string => JSON.stringify([collection, normalized(path)])
+    for (const { document } of this.documents.values()) {
+      add(paths, keyOf(document.collectionId, document.relativePath), document.id)
+      add(names, keyOf(document.collectionId, posix.basename(document.relativePath)), document.id)
+      add(globalNames, normalized(posix.basename(document.relativePath)), document.id)
+      if (document.extension === 'md') {
+        const extension = posix.extname(document.relativePath)
+        add(names, keyOf(document.collectionId, posix.basename(document.relativePath, extension)), document.id)
+        add(names, keyOf(document.collectionId, document.title), document.id)
+        add(globalNames, normalized(posix.basename(document.relativePath, extension)), document.id)
+        add(globalNames, normalized(document.title), document.id)
+      }
+    }
+    const edges = new Map<string, KnowledgeGraphEdge>()
+    const unresolved = new Map<KnowledgeId, readonly string[]>()
+    const issues = new Map<KnowledgeId, NonNullable<KnowledgeRead['referenceIssues']>>()
+    const addEdge = (source: KnowledgeId, target: KnowledgeId, kind: KnowledgeGraphEdge['kind']): void => {
+      if (source === target) return
+      const key = JSON.stringify([source, target])
+      if (kind === 'source' || !edges.has(key)) edges.set(key, { source, target, kind })
+    }
+    for (const record of this.documents.values()) {
+      const document = record.document
+      const missing = new Set<string>()
+      const diagnostics: NonNullable<KnowledgeRead['referenceIssues']>[number][] = []
+      for (const target of record.sourceIds) {
+        if (this.documents.has(target)) addEdge(document.id, target, 'source')
+        else missing.add(target)
+      }
+      for (const reference of knowledgeReferences(record.content)) {
+        const raw = reference.target
+        if (reference.invalid) { missing.add(raw); diagnostics.push({ target: raw, reason: 'invalid', line: reference.line }); continue }
+        if (!localReference(raw)) continue
+        const target = decodedTarget(raw)
+        if (target === undefined) { missing.add(raw); diagnostics.push({ target: raw, reason: /^[a-z]:|^file:/iu.test(raw) ? 'outside' : 'invalid', line: reference.line }); continue }
+        const rootRelative = posix.normalize(target.replace(/^\//u, ''))
+        const candidates = target.startsWith('/') ? [rootRelative]
+          : [posix.normalize(posix.join(posix.dirname(document.relativePath), target)), rootRelative]
+        let resolved: KnowledgeId | undefined
+        let ambiguous = false
+        const logical = rootRelative.replace(/^(?:\.\.\/)+/u, '').split('/')
+        const collection = this.collectionNames.get(normalized(logical[0] ?? ''))
+        if (collection !== undefined && logical.length > 1) {
+          const cross = paths.get(keyOf(collection, logical.slice(1).join('/')))
+          if (cross?.length === 1) resolved = cross[0]
+          else if ((cross?.length ?? 0) > 1) ambiguous = true
+        }
+        for (const candidate of candidates) {
+          if (candidate.startsWith('../')) continue
+          const exact = paths.get(keyOf(document.collectionId, candidate))
+            ?? paths.get(keyOf(document.collectionId, `${candidate}.md`))
+          if (exact?.length === 1 && resolved === undefined) { resolved = exact[0]; break }
+          if ((exact?.length ?? 0) > 1) ambiguous = true
+        }
+        if (resolved === undefined && !target.includes('/')) {
+          const named = names.get(keyOf(document.collectionId, target))
+          if (named?.length === 1) resolved = named[0]
+          else if ((named?.length ?? 0) > 1) ambiguous = true
+          else if (named === undefined) {
+            const global = globalNames.get(normalized(target))
+            if (global?.length === 1) resolved = global[0]
+            else if ((global?.length ?? 0) > 1) ambiguous = true
+          }
+        }
+        if (resolved !== undefined) addEdge(document.id, resolved, this.documents.get(resolved)?.document.kind === 'source' ? 'source' : 'link')
+        else {
+          missing.add(raw)
+          diagnostics.push({ target: raw, reason: ambiguous ? 'ambiguous' : rootRelative.startsWith('../') && collection === undefined ? 'outside' : 'missing', line: reference.line })
+        }
+      }
+      if (missing.size > 0) unresolved.set(document.id, [...missing])
+      if (diagnostics.length > 0) issues.set(document.id, diagnostics)
+    }
+    this.references = { edges: [...edges.values()], unresolved, issues }
+    return this.references.edges
+  }
+}
