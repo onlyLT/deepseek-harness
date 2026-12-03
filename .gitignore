@@ -31,6 +31,16 @@ tmp/
 mise.toml
 dist-exe/
 /dist/
+# Local Meridian data and offline deliveries may contain knowledge-library documents.
+/.dsh/
+/knowledge/
+/knowledge-libraries/
+/meridian-knowledge-seed/
+/knowledge-files.json
+/knowledge-summary.json
+/meridian-upgrade-*/
+meridian-upgrade-*.zip
+*.mup
 apps/desktop/.desktop-build/
 python/sdk-runtime/src/deepseek_harness_runtime/runtime/deepseek-harness-sdk-runtime-*
 python/sdk-runtime/src/deepseek_harness_runtime/runtime/node/

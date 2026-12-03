@@ -118,6 +118,8 @@ Before pushing, follow [dsh-pre-push-checks](.agents/skills/dsh-pre-push-checks/
 
 ## Secrets / .env
 
+**Meridian knowledge libraries stay local.** Before pushing a branch or tag, check its outgoing Git history for library originals, generated Wiki pages, file inventories and offline upgrade packages. Use fictional documents and citations in test fixtures.
+
 Windows packaging/signing: [required reading](apps/desktop/README.md#windows-ev-signing).
 
 Real-API tests/demos read `DEEPSEEK_API_KEY`, optional `DEEPSEEK_BASE_URL`, and root `.env`. cordis.yml allows `!!js` (never `!js`) under plugin `config` and entry `disabled`; other metadata stays literal, so conditional composition also uses overlays ([primer](docs/cordis-primer.md#loader-configuration)). Never commit credentials. CI e2e skips without a key; [testing.md](docs/testing.md) owns key policy.
