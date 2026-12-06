@@ -2,7 +2,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { OfficeToPdfRequest, OfficeToPdfResult } from '@deepseek-ai/dsh-office-to-pdf/types'
-import { extractDocument, type ExtractRequest } from '../src/extract.ts'
+import { extractDocument, needsVisualSource, withVisualSource, type ExtractRequest } from '../src/extract.ts'
+
+const imageLimits = { maxImageBytes: 1_048_576, maxImagesPerMessage: 1, maxMessageImageBytes: 1_048_576,
+  maxImageDimension: 300, maxImagePixels: 90_000, mediaTypes: ['image/png'] as const }
 
 function request(path: string, text: string | Uint8Array, options: Partial<ExtractRequest> = {}): ExtractRequest {
   return { path, bytes: typeof text === 'string' ? new TextEncoder().encode(text) : text,
@@ -90,10 +93,11 @@ describe('knowledge original extraction', () => {
     expect(await extractDocument(request(`original.${extension}`, 'bytes'))).toMatchObject({ status: 'unsupported', text: '', truncated: false })
   })
 
-  it.each(['png', 'jpg', 'tiff'])('reports OCR requirements for .%s', async (extension) => {
+  it.each(['png', 'jpg', 'tiff'])('reports visual recognition requirements for .%s', async (extension) => {
     const result = await extractDocument(request(`scan.${extension}`, 'bytes'))
     expect(result).toMatchObject({ status: 'needs-ocr', text: '' })
-    expect(result.error).toContain('OCR')
+    expect(result.error).toContain('Visual recognition')
+    expect(needsVisualSource({ extension })).toBe(extension !== 'tiff')
   })
 
   it('extracts actual PDF text with original page numbers and retains owned input bytes', async () => {
@@ -109,6 +113,23 @@ describe('knowledge original extraction', () => {
     const mixed = await extractDocument(request('mixed.pdf', pdf([null, 'Known text'])))
     expect(mixed).toMatchObject({ status: 'ready', text: '## Page 2\n\nKnown text' })
     expect(mixed.error).toContain(': 1.')
+  })
+
+  it('renders the exact scanned pages of a mixed PDF as bounded PNG attachments', async () => {
+    const input = request('mixed.pdf', pdf(['Known text', null, 'Other text', null]))
+    const original = Uint8Array.from(input.bytes)
+    await withVisualSource(input, 'mixed.pdf', imageLimits, 180, async (source) => {
+      expect(source.pages).toEqual([2, 4])
+      const image = await source.image(4, input.signal)
+      expect(image.mediaType).toBe('image/png')
+      const png = Buffer.from(image.data)
+      expect(png.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+      expect(png.readUInt32BE(16)).toBe(300)
+      expect(png.readUInt32BE(20)).toBe(150)
+    })
+    expect(input.bytes).toEqual(original)
+    await expect(withVisualSource({ ...input, maxPages: 3 }, 'mixed.pdf', imageLimits, 180, async () => {}))
+      .rejects.toThrow('exceeds maxPdfPages')
   })
 
   it('bounds PDF page traversal and text including page labels', async () => {

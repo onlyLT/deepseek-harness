@@ -5,7 +5,7 @@ import { lstat, open, readdir, realpath } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { RE2JS } from 're2js'
-import { knowledgeLocation, knowledgeReferences, knowledgeSections } from './markdown.ts'
+import { knowledgeLocation, knowledgeReferences, knowledgeSections, type KnowledgeLinkEdit } from './markdown.ts'
 import type {
   CollectionId, KnowledgeDocument, KnowledgeGraph, KnowledgeGraphEdge, KnowledgeGraphQuery,
   KnowledgeCoverage, KnowledgeCursor, KnowledgeGrep, KnowledgeGrepResult, KnowledgeId, KnowledgeOutline,
@@ -18,6 +18,11 @@ export interface IndexedKnowledge {
   readonly path: string
   readonly content: string
   readonly sourceIds: readonly KnowledgeId[]
+}
+
+/** One unresolved link, with an optional edit covering its exact Markdown source span. */
+export type KnowledgeReferenceIssue = NonNullable<KnowledgeRead['referenceIssues']>[number] & {
+  readonly edit?: KnowledgeLinkEdit
 }
 
 /** Trusted deployment root, never accepted as an arbitrary browser path. */
@@ -208,7 +213,7 @@ export class KnowledgeIndex {
   private references: {
     readonly edges: readonly KnowledgeGraphEdge[]
     readonly unresolved: ReadonlyMap<KnowledgeId, readonly string[]>
-    readonly issues: ReadonlyMap<KnowledgeId, NonNullable<KnowledgeRead['referenceIssues']>>
+    readonly issues: ReadonlyMap<KnowledgeId, readonly KnowledgeReferenceIssue[]>
   } | undefined
 
   /**
@@ -250,6 +255,15 @@ export class KnowledgeIndex {
    * @returns records in insertion order.
    */
   records(): readonly IndexedKnowledge[] { return [...this.documents.values()] }
+
+  /**
+   * Resolve local links against all visible collections before selecting a health-check scope.
+   * @returns diagnostics and exact source edits by originating document.
+   */
+  referenceDiagnostics(): ReadonlyMap<KnowledgeId, readonly KnowledgeReferenceIssue[]> {
+    this.edges()
+    return this.references?.issues ?? new Map()
+  }
 
   /**
    * Set explicit logical collection names used to resolve cross-library relative links.
@@ -445,7 +459,8 @@ export class KnowledgeIndex {
     return { document: record.document, content: record.content,
       links: related(edges.filter(edge => edge.source === id).map(edge => edge.target)),
       backlinks: related(edges.filter(edge => edge.target === id).map(edge => edge.source)),
-      unresolvedLinks: this.references?.unresolved.get(id) ?? [], referenceIssues: this.references?.issues.get(id) ?? [] }
+      unresolvedLinks: this.references?.unresolved.get(id) ?? [],
+      referenceIssues: (this.references?.issues.get(id) ?? []).map(({ edit: _edit, ...issue }) => issue) }
   }
 
   /** Project a bounded graph of actual references; a focused page is always included before its filtered neighbors.
@@ -555,7 +570,7 @@ export class KnowledgeIndex {
     }
     const edges = new Map<string, KnowledgeGraphEdge>()
     const unresolved = new Map<KnowledgeId, readonly string[]>()
-    const issues = new Map<KnowledgeId, NonNullable<KnowledgeRead['referenceIssues']>>()
+    const issues = new Map<KnowledgeId, readonly KnowledgeReferenceIssue[]>()
     const addEdge = (source: KnowledgeId, target: KnowledgeId, kind: KnowledgeGraphEdge['kind']): void => {
       if (source === target) return
       const key = JSON.stringify([source, target])
@@ -564,7 +579,7 @@ export class KnowledgeIndex {
     for (const record of this.documents.values()) {
       const document = record.document
       const missing = new Set<string>()
-      const diagnostics: NonNullable<KnowledgeRead['referenceIssues']>[number][] = []
+      const diagnostics: KnowledgeReferenceIssue[] = []
       for (const target of record.sourceIds) {
         if (this.documents.has(target)) addEdge(document.id, target, 'source')
         else missing.add(target)
@@ -607,7 +622,9 @@ export class KnowledgeIndex {
         if (resolved !== undefined) addEdge(document.id, resolved, this.documents.get(resolved)?.document.kind === 'source' ? 'source' : 'link')
         else {
           missing.add(raw)
-          diagnostics.push({ target: raw, reason: ambiguous ? 'ambiguous' : rootRelative.startsWith('../') && collection === undefined ? 'outside' : 'missing', line: reference.line })
+          const reason = ambiguous ? 'ambiguous' : rootRelative.startsWith('../') && collection === undefined ? 'outside' : 'missing'
+          diagnostics.push({ target: raw, reason, line: reference.line,
+            ...(reference.edit === undefined ? {} : { edit: reference.edit }) })
         }
       }
       if (missing.size > 0) unresolved.set(document.id, [...missing])

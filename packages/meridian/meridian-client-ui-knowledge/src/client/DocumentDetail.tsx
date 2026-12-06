@@ -35,6 +35,7 @@ export function DocumentDetail({
   const markdown = document.kind === 'wiki' || document.extension === 'md'
   const frontmatter = markdown ? /^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/u.exec(detail.content)?.[0] : undefined
   const body = frontmatter === undefined ? detail.content : detail.content.slice(frontmatter.length)
+  const visualWiki = document.status === 'unsupported' && detail.ingestion?.phase === 'completed' && detail.backlinks.some(item => item.kind === 'wiki')
   const refs = (items: readonly KnowledgeDocument[]): ReactNode => items.length === 0
     ? <p className={css.muted}>{t('noLinks')}</p>
     : <ul className={css.references}>{items.map(item => <li key={item.id}>
@@ -61,7 +62,7 @@ export function DocumentDetail({
       {document.kind === 'source' && <Button size="sm" disabled={busy} onClick={() => { parse(document.id) }}>{t(document.status === 'ready' ? 'reparse' : 'parse')}</Button>}
       <Button size="sm" disabled={busy} onClick={classify}>{t('classify')}</Button>
     </div></details>
-    {document.status !== 'ready' && <p className={css.notice}>{t(document.status === 'unparsed' ? 'parseHint' : document.status === 'unsupported' ? 'unsupportedHint' : 'failedHint')}</p>}
+    {document.status !== 'ready' && <p className={css.notice}>{t(document.status === 'unparsed' ? 'parseHint' : document.status === 'failed' ? 'failedHint' : visualWiki ? 'visualWikiHint' : 'unsupportedHint')}</p>}
     {document.error !== undefined && <section><h3>{t('documentWarning')}</h3><p className={css.error}>{document.error}</p></section>}
     <div className={css.documentContent}>
       {frontmatter !== undefined && <details className={css.documentProperties}>

@@ -12,6 +12,10 @@ export type CollectionId = Branded<'KnowledgeCollectionId'>
 export type KnowledgeCursor = Branded<'KnowledgeCursor'>
 /** One server-issued permanent-deletion preview. */
 export type KnowledgePurgeToken = Branded<'KnowledgePurgeToken'>
+/** Opaque identity for a finding in one knowledge health report. */
+export type KnowledgeHealthFindingId = Branded<'KnowledgeHealthFindingId'>
+/** Opaque version of the findings and files behind a knowledge health report. */
+export type KnowledgeHealthRevision = Branded<'KnowledgeHealthRevision'>
 /** Explicit keyword matching semantics. */
 export type KnowledgeQueryMode = 'all' | 'any' | 'phrase'
 /** Global result order applied before pagination; ties use title and document identity. */
@@ -459,6 +463,44 @@ export interface KnowledgeRead {
   readonly unresolvedLinks?: readonly string[]
   readonly referenceIssues?: readonly { target: string; reason: 'missing' | 'outside' | 'ambiguous' | 'invalid'; line?: number }[]
   readonly ingestion?: KnowledgeIngestion
+}
+
+/** Scan a live collection or the complete shared library, with a zero-based findings offset. */
+export interface KnowledgeHealthScope {
+  readonly collectionId?: CollectionId
+  readonly offset?: number
+}
+
+/** One broken reference, unavailable document, or unclaimed managed file. */
+export interface KnowledgeHealthFinding {
+  readonly id: KnowledgeHealthFindingId
+  readonly kind: 'broken_link' | 'missing_citation' | 'missing_file' | 'unreadable_document' | 'orphan_file'
+  readonly collectionId?: CollectionId
+  readonly documentId?: KnowledgeId
+  readonly path: string
+  readonly target?: string
+  readonly line?: number
+  readonly reason?: NonNullable<KnowledgeRead['referenceIssues']>[number]['reason']
+  readonly status?: KnowledgeStatus
+  readonly repairable: boolean
+}
+
+/** Counts for the full scanned scope and a bounded page of its findings. */
+export interface KnowledgeHealthReport {
+  readonly collectionId?: CollectionId
+  readonly revision: KnowledgeHealthRevision
+  readonly collections: number
+  readonly documents: number
+  readonly totalFindings: number
+  readonly findings: readonly KnowledgeHealthFinding[]
+  readonly nextOffset: number | null
+}
+
+/** Explicitly selected repairable findings from a current report for the same scope. */
+export interface KnowledgeHealthRepair {
+  readonly collectionId?: CollectionId
+  readonly revision: KnowledgeHealthRevision
+  readonly findingIds: readonly KnowledgeHealthFindingId[]
 }
 
 /** Scope for a bounded visualization of actual document references. */

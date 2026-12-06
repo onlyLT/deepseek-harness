@@ -1,7 +1,7 @@
 /** Keyless organization adapter exercising the real document tools and scoped write guard. */
 import { LlmAdapter, ToolCallId, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
 
-/** Deterministic model fixture: reject a foreign write, then read, draft and submit the uploaded source. */
+/** Deterministic model fixture for scoped curation and automatic Wiki publication. */
 export class KnowledgeIngestionModel extends LlmAdapter {
   /** @param foreignId - another document that the Agent must be unable to modify. */
   constructor(private readonly foreignId: string,
@@ -45,6 +45,16 @@ export class KnowledgeIngestionModel extends LlmAdapter {
         call = { name: 'knowledge_curate', args: { id: source.id, action: 'complete', revision: draft.revision } }
         break
       }
+      case 6: {
+        const result = options.messages.flatMap(message => message.content).filter(block => block.type === 'tool-result').at(-1)
+        const body = result?.content.filter(block => block.type === 'text').map(block => block.text).join('')
+        if (body?.includes('organized')) {
+          call = { name: 'knowledge_save_upload_wiki', args: {
+            title: `${source.title} Wiki`, content: '## 整编摘要\n年度绩效目标要随新增项目一并填写。',
+          } }
+        }
+        break
+      }
     }
     if (call !== undefined) {
       const id = ToolCallId(`organization-${String(calls.length)}`)
@@ -59,6 +69,33 @@ export class KnowledgeIngestionModel extends LlmAdapter {
     yield { type: 'text-delta', index: 0, text: '整编结果已保存并通过自动校验，原文依据见第1行。' }
     yield { type: 'block-end', index: 0, block: { type: 'text', text: '整编结果已保存，原文依据见第1行，等待人工复核。' } }
     yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+}
+
+/** Deterministic vision route for an uploaded image and its logged Wiki publication. */
+export class KnowledgeImageModel extends LlmAdapter {
+  override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+    return Promise.resolve({ provider, id: model, name: model, contextWindow: 100_000, inputModalities: ['text', 'image'] })
+  }
+
+  async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    const blocks = options.messages.flatMap(message => message.content)
+    const calls = blocks.filter(block => block.type === 'tool-call')
+    if (calls.length >= 2) {
+      yield { type: 'finish', reason: { kind: 'stop' } }
+      return
+    }
+    const reading = calls.length === 0
+    if (!reading && !blocks.some(block => block.type === 'tool-result' && block.content.some(result => result.type === 'image'))) {
+      throw new Error('Image upload did not reach the configured vision model.')
+    }
+    const id = ToolCallId(reading ? 'image-read' : 'image-wiki')
+    const name = reading ? 'knowledge_read_upload_image' : 'knowledge_save_upload_wiki'
+    const args = JSON.stringify(reading ? { page: 1 } : { title: '图片整编 Wiki', content: '## 图片识读\n图中标明年度绩效目标。' })
+    yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+    yield { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: args }
+    yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: args } }
+    yield { type: 'finish', reason: { kind: 'tool-calls' } }
   }
 }
 

@@ -1437,6 +1437,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'fresh shared collection counts.',
       },
       {
+        signature: '@Remote healthCheck(request: KnowledgeHealthScope): Promise<KnowledgeHealthReport>',
+        description: 'Inspect current files and local references across the selected scope without changing library data.',
+        parameters: [{ name: 'request', description: 'optional live collection and findings offset.' }],
+        returns: 'a current findings page and the revision required to approve repairs.',
+      },
+      {
+        signature: '@Remote repairHealth(request: KnowledgeHealthRepair): Promise<KnowledgeHealthReport>',
+        description: 'Apply explicitly selected repairs from a current health report. Previous Wiki revisions and quarantined bytes are retained.',
+        parameters: [{ name: 'request', description: 'scope, observed revision and selected repairable findings.' }],
+        returns: 'the first page of findings remaining after a fresh scan.',
+      },
+      {
         signature: '@Remote createCollection(request: KnowledgeCollectionCreate): Promise<KnowledgeCollectionDefinition>',
         description: 'Create a shared, initially empty collection without mounting a server filesystem directory. Names must be nonempty, unique after normalization, and at most 100 characters.',
         parameters: [{ name: 'request', description: 'display name for the new collection.' }],
@@ -1564,7 +1576,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote organize(id: KnowledgeId): Promise<KnowledgeIngestion>',
-        description: 'Start or retry a dedicated Agent that fills the document\'s organization draft.',
+        description: 'Start or retry a dedicated Agent for organization and an indexed Wiki for original sources.',
         parameters: [{ name: 'id', description: 'live document selected explicitly by the user.' }],
         returns: 'durable queue progress; originals remain searchable independently of review.',
       },
@@ -1624,13 +1636,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote retryBatch(id: KnowledgeBatchId): Promise<number>',
-        description: 'Retry only unfinished readable documents from a visible batch.',
+        description: 'Retry only unfinished supported documents from a visible batch.',
         parameters: [{ name: 'id', description: 'retained upload group.' }],
         returns: 'the number queued or already active; completed results remain unchanged.',
       },
       {
         signature: '@Remote upload(request: KnowledgeUpload): Promise<KnowledgeUploadResult>',
-        description: 'Preserve one original upload and extract its text; extraction failures remain visible records.',
+        description: 'Preserve one original upload, extract available text, and queue organization for supported sources.',
         parameters: [{ name: 'request', description: 'collection, leaf filename, and canonical base64 bytes.' }],
         returns: 'added metadata or an existing byte-identical document; duplicates create no file or organization task.',
       },
@@ -5464,6 +5476,30 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'KnowledgeGrepResult',
     declaration: 'export interface KnowledgeGrepResult {\n    readonly items: readonly KnowledgeGrepHit[];\n    readonly nextCursor: KnowledgeCursor | null;\n    readonly truncated: boolean;\n    readonly coverage: KnowledgeCoverage;\n    readonly scannedLines: number;\n}',
+  },
+  {
+    name: 'KnowledgeHealthFinding',
+    declaration: 'export interface KnowledgeHealthFinding {\n    readonly id: KnowledgeHealthFindingId;\n    readonly kind: \'broken_link\' | \'missing_citation\' | \'missing_file\' | \'unreadable_document\' | \'orphan_file\';\n    readonly collectionId?: CollectionId;\n    readonly documentId?: KnowledgeId;\n    readonly path: string;\n    readonly target?: string;\n    readonly line?: number;\n    readonly reason?: NonNullable<KnowledgeRead[\'referenceIssues\']>[number][\'reason\'];\n    readonly status?: KnowledgeStatus;\n    readonly repairable: boolean;\n}',
+  },
+  {
+    name: 'KnowledgeHealthFindingId',
+    declaration: 'export type KnowledgeHealthFindingId = Branded<\'KnowledgeHealthFindingId\'>;',
+  },
+  {
+    name: 'KnowledgeHealthRepair',
+    declaration: 'export interface KnowledgeHealthRepair {\n    readonly collectionId?: CollectionId;\n    readonly revision: KnowledgeHealthRevision;\n    readonly findingIds: readonly KnowledgeHealthFindingId[];\n}',
+  },
+  {
+    name: 'KnowledgeHealthReport',
+    declaration: 'export interface KnowledgeHealthReport {\n    readonly collectionId?: CollectionId;\n    readonly revision: KnowledgeHealthRevision;\n    readonly collections: number;\n    readonly documents: number;\n    readonly totalFindings: number;\n    readonly findings: readonly KnowledgeHealthFinding[];\n    readonly nextOffset: number | null;\n}',
+  },
+  {
+    name: 'KnowledgeHealthRevision',
+    declaration: 'export type KnowledgeHealthRevision = Branded<\'KnowledgeHealthRevision\'>;',
+  },
+  {
+    name: 'KnowledgeHealthScope',
+    declaration: 'export interface KnowledgeHealthScope {\n    readonly collectionId?: CollectionId;\n    readonly offset?: number;\n}',
   },
   {
     name: 'KnowledgeId',

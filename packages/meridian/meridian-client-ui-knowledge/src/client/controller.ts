@@ -13,6 +13,7 @@ import type {
   KnowledgeIngestionLog,
   KnowledgeBatch, KnowledgeBatchId, KnowledgeBatchProgress, KnowledgeUploadResult, KnowledgeOrganizationQuery, KnowledgeOrganizationPage,
   KnowledgePurgeTarget, KnowledgePurgePreview, KnowledgePurgeRequest,
+  KnowledgeHealthScope, KnowledgeHealthRepair, KnowledgeHealthReport,
 } from '@deepseek-ai/dsh-meridian-knowledge/types'
 
 /** Number of documents presented on one list page. */
@@ -55,6 +56,8 @@ export interface KnowledgeFace {
   readonly restoreCollection: (id: CollectionId) => Promise<boolean>
   readonly previewPurge: (target: KnowledgePurgeTarget) => Promise<KnowledgePurgePreview>
   readonly purgeTrash: (request: KnowledgePurgeRequest) => Promise<boolean>
+  readonly scanHealth: (request: KnowledgeHealthScope) => Promise<KnowledgeHealthReport>
+  readonly repairHealth: (request: KnowledgeHealthRepair) => Promise<KnowledgeHealthReport>
   readonly uploadDocument: (request: KnowledgeUpload) => Promise<KnowledgeUploadResult | null>
   readonly parse: (id: KnowledgeId) => void
   readonly classify: (request: KnowledgeClassification) => Promise<boolean>
@@ -163,6 +166,13 @@ export class KnowledgeController {
       purgeTrash: request => this.mutate(async () => {
         valueOf(await this.ctx.remote.meridianKnowledge.purgeTrash(request))
         await this.loadTrash()
+      }),
+      scanHealth: async request => valueOf(await this.ctx.remote.meridianKnowledge.healthCheck(request)),
+      repairHealth: request => this.writeOrganization(async () => {
+        const report = valueOf(await this.ctx.remote.meridianKnowledge.repairHealth(request))
+        const { selectedId } = this.store.getSnapshot()
+        if (selectedId !== null) await this.read(selectedId)
+        return report
       }),
       restoreDocuments: ids => this.mutate(async () => {
         valueOf(await this.ctx.remote.meridianKnowledge.restoreDocuments(ids))

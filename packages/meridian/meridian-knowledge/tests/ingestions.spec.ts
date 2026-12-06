@@ -51,6 +51,7 @@ it('keeps one document interval active and makes duplicate requests idempotent',
   await queue.schedule(first)
   await queue.schedule(first)
   await queue.schedule(second)
+  await queue.schedule(second, undefined, true)
   await vi.waitFor(() => { expect(queue.get(first)?.sessionId).toBe(`knowledge-${first}`) })
   expect(run).toHaveBeenCalledTimes(1)
   expect(queue.get(second)?.phase).toBe('queued')
@@ -58,6 +59,64 @@ it('keeps one document interval active and makes duplicate requests idempotent',
   await vi.waitFor(() => { expect(run).toHaveBeenCalledTimes(2) })
   gates.get(second)!.resolve(undefined)
   await vi.waitFor(() => { expect(saved().every(job => job.phase === 'completed')).toBe(true) })
+  expect(run).toHaveBeenCalledTimes(2)
+})
+
+it.each([
+  { description: 'one follow-up for a Wiki-only run', rulesBeforeStart: false, intervals: 2 },
+  { description: 'no further turn for a run that read approved rules', rulesBeforeStart: true, intervals: 1 },
+])('schedules $description when approval arrives during work', async ({ rulesBeforeStart, intervals }) => {
+  const gate = Promise.withResolvers<undefined>()
+  const batch = 'batch-11111111-1111-4111-8111-111111111111' as KnowledgeBatchId
+  let approved = rulesBeforeStart
+  let count = 0
+  const run = vi.fn<IngestionRunner['run']>(async (_id, _signal, started) => {
+    const usesApprovedRules = approved
+    count += 1
+    await started(`knowledge-approval-${count}` as SessionId)
+    await gate.promise
+    if (!usesApprovedRules) return 'awaiting-rules'
+  })
+  const { queue } = fixture(run, [], () => { gate.resolve(undefined) })
+  await queue.initialize()
+  await queue.schedule(first, batch)
+  await vi.waitFor(() => { expect(queue.get(first)?.sessionId).toBe('knowledge-approval-1') })
+  approved = true
+  await queue.schedule(first, batch, true)
+  await queue.schedule(first, batch, true)
+  gate.resolve(undefined)
+  await vi.waitFor(() => {
+    expect(queue.get(first)).toMatchObject({ phase: 'completed', sessionId: `knowledge-approval-${intervals}`, batchId: batch })
+  })
+  expect(run).toHaveBeenCalledTimes(intervals)
+})
+
+it('keeps an approval accepted during the final progress write', async () => {
+  const gate = Promise.withResolvers<undefined>()
+  const writeEntered = Promise.withResolvers<undefined>()
+  const writeReleased = Promise.withResolvers<undefined>()
+  const run = vi.fn<IngestionRunner['run']>()
+    .mockImplementationOnce(async () => { await gate.promise; return 'awaiting-rules' })
+    .mockResolvedValue(undefined)
+  const { queue, store } = fixture(run, [], () => { gate.resolve(undefined); writeReleased.resolve(undefined) })
+  await queue.initialize()
+  await queue.schedule(first)
+  await vi.waitFor(() => { expect(run).toHaveBeenCalledOnce() })
+  const save = store.saveIngestions.getMockImplementation()!
+  store.saveIngestions.mockImplementationOnce(async (items) => {
+    expect(items[0]?.phase).toBe('completed')
+    writeEntered.resolve(undefined)
+    await writeReleased.promise
+    await save(items)
+  })
+  gate.resolve(undefined)
+  await writeEntered.promise
+  await queue.schedule(first, undefined, true)
+  writeReleased.resolve(undefined)
+  await vi.waitFor(() => {
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(queue.get(first)?.phase).toBe('completed')
+  })
 })
 
 it('retains failed work and interrupts unfinished persisted work without resubmitting a model request', async () => {
@@ -79,11 +138,13 @@ it('waits for aborted workers and never starts another queued document while clo
     entered.resolve(undefined)
     await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { canceled.resolve(undefined); resolve() }, { once: true }) })
     await drained.promise
+    return 'awaiting-rules'
   })
   const { queue } = fixture(run, [], () => { drained.resolve(undefined) })
   await queue.initialize()
   await queue.schedule(first)
   await entered.promise
+  await queue.schedule(first, undefined, true)
   await queue.schedule(second)
   let closed = false
   const closing = queue.close().then(() => { closed = true })

@@ -1775,6 +1775,8 @@ export interface Config {
   readonly maxTextCharacters: number
   /** Maximum PDF pages considered during one parse. */
   readonly maxPdfPages: number
+  /** Preferred scan rendering resolution before attachment limits are applied. */
+  readonly pdfVisionDpi: number
   /** Maximum combined source and owned document count. */
   readonly maxDocuments: number
   /** Maximum records in one search response. */
@@ -1797,7 +1799,7 @@ export interface Config {
   readonly maxCurationOperands: number
   /** Maximum non-destructive duplicate suggestions. */
   readonly maxDuplicateCandidates: number
-  /** Automatically organize newly uploaded readable originals with a dedicated Agent. */
+  /** Automatically organize newly uploaded supported originals and publish a cited Wiki with a dedicated Agent. */
   readonly autoOrganizeUploads: boolean
   /** Maximum simultaneous document organization Agents. */
   readonly ingestionConcurrency: number
@@ -1808,7 +1810,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/meridian/meridian-knowledge/src/index.ts:51`](../packages/meridian/meridian-knowledge/src/index.ts)
+Source: [`packages/meridian/meridian-knowledge/src/index.ts:56`](../packages/meridian/meridian-knowledge/src/index.ts)
 
 <a id="deepseek-aidsh-meridian-skills"></a>
 

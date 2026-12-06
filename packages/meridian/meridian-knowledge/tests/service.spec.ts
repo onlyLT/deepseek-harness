@@ -1,7 +1,8 @@
 /** Shared-library persistence, immutable sources, and Agent launch behavior. */
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import MeridianKnowledge from '../src/index.ts'
@@ -61,6 +62,98 @@ async function mount(paths: Awaited<ReturnType<typeof fixture>>, config: Partial
 }
 
 describe('shared fiscal knowledge service', () => {
+  it('repairs only selected local links in managed Wiki while retaining original and previous revision bytes', async () => {
+    const paths = await fixture()
+    const otherRoot = join(paths.root, 'other-sources')
+    const other = 'other' as CollectionId
+    await mkdir(otherRoot)
+    await writeFile(join(otherRoot, 'cross.md'), '# 另一知识库\n')
+    const original = '# 导入页面\n[[失效的导入链接]]\n'
+    await writeFile(paths.wiki, original)
+    const { service } = await mount(paths, { roots: [
+      { id: collection, name: '政策库', path: paths.sources }, { id: other, name: '其他库', path: otherRoot },
+    ] })
+    const source = service.search({ query: '', collectionId: collection, kind: 'source' }).items[0]!
+    const request = { collectionId: collection, title: '测试 Wiki', sourceIds: [source.id],
+      content: '查询 [[另一知识库]]。\r\n\r\n[旧材料](missing.md)。[[旧说明|可读别名]]。\r\n补充。\r\n\r\n`[[保留代码]]`\r\n' }
+    const wiki = await service.writeWiki(request)
+    const first = await service.sourceFile(wiki.id)
+    const before = await service.healthCheck({ collectionId: collection })
+    expect(before.collections).toBe(1)
+    expect(before.findings.filter(item => item.kind === 'broken_link').map(item => item.target).sort())
+      .toEqual(['missing.md', '失效的导入链接', '旧说明'].sort())
+    const repairable = before.findings.filter(item => item.repairable)
+    expect(repairable.map(item => item.documentId)).toEqual([wiki.id, wiki.id])
+    await expect(service.repairHealth({ collectionId: collection, revision: before.revision,
+      findingIds: [before.findings.find(item => item.target === '失效的导入链接')!.id] })).rejects.toThrow('cannot be repaired')
+    await service.writeWiki({ ...request, id: wiki.id, content: `${request.content}\n追加内容` })
+    await expect(service.repairHealth({ collectionId: collection, revision: before.revision,
+      findingIds: repairable.map(item => item.id) })).rejects.toThrow('findings changed')
+    const current = await service.healthCheck({ collectionId: collection })
+    const repaired = await service.repairHealth({ collectionId: collection, revision: current.revision,
+      findingIds: current.findings.filter(item => item.repairable).map(item => item.id) })
+    expect(repaired.findings.filter(item => item.kind === 'broken_link').map(item => item.target)).toEqual(['失效的导入链接'])
+    const detail = await service.read(wiki.id)
+    expect(detail.content).toContain('旧材料。可读别名。')
+    expect(detail.content).toContain('[[另一知识库]]')
+    expect(detail.content).toContain('`[[保留代码]]`')
+    expect(detail.links.some(item => item.collectionId === other)).toBe(true)
+    expect(await readFile(first.path, 'utf8')).toContain('[旧材料](missing.md)')
+    expect(await readFile(paths.wiki, 'utf8')).toBe(original)
+  })
+
+  it('quarantines unclaimed managed payloads without touching removed documents or attributed source files', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths)
+    const upload = await service.upload({ collectionId: collection, name: '原件.txt', data: Buffer.from('原件').toString('base64') })
+    const retained = await service.sourceFile(upload.id)
+    await service.deleteDocuments([upload.id])
+    const relative = join('files', `doc-${randomUUID()}`, randomUUID(), 'orphan.txt')
+    const path = join(paths.dataDir, relative)
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, '保留的孤立文件')
+    expect((await service.healthCheck({ collectionId: collection })).findings).toEqual([])
+    const report = await service.healthCheck({})
+    expect(report.findings).toEqual([expect.objectContaining({ kind: 'orphan_file', repairable: true })])
+    await writeFile(path, '新版本的孤立文件')
+    await expect(service.repairHealth({ revision: report.revision, findingIds: [report.findings[0]!.id] })).rejects.toThrow('findings changed')
+    const current = await service.healthCheck({})
+    const after = await service.repairHealth({ revision: current.revision, findingIds: [current.findings[0]!.id] })
+    expect(after.totalFindings).toBe(0)
+    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    const quarantine = join(paths.dataDir, 'health-quarantine')
+    const [batch] = await readdir(quarantine)
+    expect(await readFile(join(quarantine, batch!, relative), 'utf8')).toBe('新版本的孤立文件')
+    expect(await readFile(retained.path, 'utf8')).toBe('原件')
+  })
+
+  it('reports an owned original that disappeared after index publication', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths)
+    const upload = await service.upload({ collectionId: collection, name: '缺失.txt', data: Buffer.from('原件').toString('base64') })
+    await unlink((await service.sourceFile(upload.id)).path)
+    const report = await service.healthCheck({ collectionId: collection })
+    expect(report.findings).toEqual([expect.objectContaining({ kind: 'missing_file', documentId: upload.id, repairable: false })])
+  })
+
+  it('pages a scoped report and quarantines its extraction overlay after the mounted source disappears', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths, { maxSearchResults: 1 })
+    const source = service.search({ query: '', collectionId: collection, kind: 'source' }).items[0]!
+    await service.parse(source.id)
+    await unlink(paths.original)
+    const first = await service.healthCheck({ collectionId: collection })
+    expect(first).toMatchObject({ totalFindings: 2, nextOffset: 1 })
+    const second = await service.healthCheck({ collectionId: collection, offset: first.nextOffset! })
+    expect(second).toMatchObject({ revision: first.revision, totalFindings: 2, nextOffset: null })
+    const overlay = [...first.findings, ...second.findings].find(item => item.kind === 'orphan_file')!
+    const result = await service.repairHealth({ collectionId: collection, revision: second.revision, findingIds: [overlay.id] })
+    expect(result.findings).toEqual([expect.objectContaining({ kind: 'broken_link', repairable: false })])
+    const quarantine = join(paths.dataDir, 'health-quarantine')
+    const [batch] = await readdir(quarantine)
+    expect(await readFile(join(quarantine, batch!, overlay.path), 'utf8')).toContain('财政支出标准按适用年度执行。')
+  })
+
   it('requires a current exact-name preview before deleting an imported original and its extraction data', async () => {
     const paths = await fixture()
     const first = await mount(paths)

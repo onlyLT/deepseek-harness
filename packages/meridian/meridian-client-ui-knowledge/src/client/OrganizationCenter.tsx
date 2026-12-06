@@ -100,11 +100,11 @@ export function OrganizationCenter({ actions, collectionId, collections, pollMs,
     </div>
     <div className={css.form} role="tabpanel" id={tabId + 'panel'} aria-labelledby={tabId + tab}>
       {summary !== undefined && tab === 'needed' && <div className={css.taskMetrics}>
-        {([{ key: 'running', label: 'taskRunningShort' }, { key: 'queued', label: 'taskQueuedShort' },
-          { key: 'failed', label: 'taskFailedShort' }] as const).map(item => <button type="button" key={item.key}
+        {([{ key: 'running', labelKey: 'taskRunningShort' }, { key: 'queued', labelKey: 'taskQueuedShort' },
+          { key: 'failed', labelKey: 'taskFailedShort' }] as const).map(item => <button type="button" key={item.key}
           className={css.taskMetric} aria-pressed={phase === item.key} data-tone={item.key}
           onClick={() => { reset(); setPhase(current => current === item.key ? '' : item.key) }}>
-          <span>{t(item.label)}</span><strong>{summary[item.key]}</strong>
+          <span>{t(item.labelKey)}</span><strong>{summary[item.key]}</strong>
         </button>)}
       </div>}
       {tab === 'needed' && <BatchTasks actions={actions} pollMs={pollMs} t={t} {...(collectionId === undefined ? {} : { collectionId })}

@@ -205,8 +205,9 @@ export function UploadDialog({ catalog, initialCollection, upload, createBatch, 
     }
   }
 
+  const submitKey = catalog.autoOrganizeUploads ? 'uploadOrganize' : 'uploadSubmit'
   return <Modal open className={css.modal as string} contentClassName={css.dialogContent as string} title={t('uploadTitle')} closeLabel={t('cancel')} onClose={() => { void closeUpload() }}
-    footer={<><Button disabled={busy} onClick={() => { void closeUpload() }}>{t('cancel')}</Button><Button variant="primary" disabled={busy || collection === '' || files.length === 0} onClick={() => { void submit() }}>{t(busy ? 'busy' : 'uploadSubmit')}</Button></>}>
+    footer={<><Button disabled={busy} onClick={() => { void closeUpload() }}>{t('cancel')}</Button><Button variant="primary" disabled={busy || collection === '' || files.length === 0} onClick={() => { void submit() }}>{t(busy ? 'busy' : submitKey)}</Button></>}>
     <div className={css.form}>
       <p className={css.muted}>{t(catalog.autoOrganizeUploads ? 'autoUploadHint' : 'uploadHint')}</p>
       <p className={css.muted}>{t('duplicateUploadHint')}</p>

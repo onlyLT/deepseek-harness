@@ -26,7 +26,7 @@ A collection identifies a configured server directory or shared managed storage.
 
 `KnowledgeTrash` lists removed documents and collections, including `purging` identities whose partial permanent deletion blocks restoration. `KnowledgePurgeTarget` selects a removed document or collection; `KnowledgePurgePreview` returns exact local file paths, a document count, the required name and an opaque `KnowledgePurgeToken`. `KnowledgePurgeRequest` confirms that token, the exact name and irreversible local-file deletion acknowledgement. File or selection changes invalidate confirmation. The [knowledge package](../../packages/meridian/meridian-knowledge/README.md) defines deletion scope and restart behavior.
 
-`KnowledgeWikiWrite` records explicit source document ids beside managed Wiki content. `KnowledgeWikiRun` selects documents for an ordinary Agent Session and returns that Session's id. Uploads and text extraction do not start model requests; Wiki construction follows the normal Session log and tool pipeline. The [knowledge package](../../packages/meridian/meridian-knowledge/README.md) owns storage and extraction limits, and the [user guide](../user/guide/knowledge.md) owns the browser workflow.
+`KnowledgeWikiWrite` records explicit source document ids beside managed Wiki content. `KnowledgeWikiRun` selects documents for an ordinary Agent Session and returns that Session's id. Automatic upload organization uses internal Sessions and publishes a cited managed Wiki through the same knowledge store and index. The [knowledge package](../../packages/meridian/meridian-knowledge/README.md) owns storage and extraction limits, and the [user guide](../user/guide/knowledge.md) owns the browser workflow.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -95,6 +95,20 @@ Shared knowledge service with serialized metadata changes and confirmed permanen
  * @returns fresh shared collection counts.
  */
 @Remote refresh(): Promise<KnowledgeCatalog>
+
+/**
+ * Inspect current files and local references across the selected scope without changing library data.
+ * @param request - optional live collection and findings offset.
+ * @returns a current findings page and the revision required to approve repairs.
+ */
+@Remote healthCheck(request: KnowledgeHealthScope): Promise<KnowledgeHealthReport>
+
+/**
+ * Apply explicitly selected repairs from a current health report. Previous Wiki revisions and quarantined bytes are retained.
+ * @param request - scope, observed revision and selected repairable findings.
+ * @returns the first page of findings remaining after a fresh scan.
+ */
+@Remote repairHealth(request: KnowledgeHealthRepair): Promise<KnowledgeHealthReport>
 
 /**
  * Create a shared, initially empty collection without mounting a server filesystem directory.
@@ -250,7 +264,7 @@ Shared knowledge service with serialized metadata changes and confirmed permanen
 @Remote organizationTasks(request: KnowledgeOrganizationQuery): KnowledgeOrganizationPage
 
 /**
- * Start or retry a dedicated Agent that fills the document's organization draft.
+ * Start or retry a dedicated Agent for organization and an indexed Wiki for original sources.
  * @param id - live document selected explicitly by the user.
  * @returns durable queue progress; originals remain searchable independently of review.
  */
@@ -320,14 +334,14 @@ Shared knowledge service with serialized metadata changes and confirmed permanen
 @Remote batches(request: { collectionId?: CollectionId; offset?: number }): { items: readonly KnowledgeBatchProgress[] nextOffset: number | null }
 
 /**
- * Retry only unfinished readable documents from a visible batch.
+ * Retry only unfinished supported documents from a visible batch.
  * @param id - retained upload group.
  * @returns the number queued or already active; completed results remain unchanged.
  */
 @Remote retryBatch(id: KnowledgeBatchId): Promise<number>
 
 /**
- * Preserve one original upload and extract its text; extraction failures remain visible records.
+ * Preserve one original upload, extract available text, and queue organization for supported sources.
  * @param request - collection, leaf filename, and canonical base64 bytes.
  * @returns added metadata or an existing byte-identical document; duplicates create no file or organization task.
  */

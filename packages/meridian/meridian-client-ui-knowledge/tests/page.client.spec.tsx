@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { KnowledgeCursor, KnowledgeBatchId, KnowledgeUploadResult, KnowledgeOrganizationPage, KnowledgeCuration, KnowledgeIngestionLog } from '@deepseek-ai/dsh-meridian-knowledge/types'
+import type { KnowledgeHealthFinding, KnowledgeHealthRepair, KnowledgeHealthReport, KnowledgeHealthScope } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { KnowledgeState } from '../src/client/controller.ts'
 import { KnowledgePage, type KnowledgePageProps } from '../src/client/KnowledgePage.tsx'
 import { KnowledgePanelIcon } from '../src/client/KnowledgePanelIcon.tsx'
@@ -13,6 +14,12 @@ import { catalog, collectionId, detail, document, documentId, otherId, wiki } fr
 afterEach(cleanup)
 const t = makeTranslate(zh) as KnowledgePageProps['t']
 const batchId = 'batch-11111111-1111-4111-8111-111111111111' as KnowledgeBatchId
+const healthy: KnowledgeHealthReport = { revision: 'updated-report' as KnowledgeHealthReport['revision'],
+  collections: 1, documents: 2, totalFindings: 0, findings: [], nextOffset: null }
+const brokenLink: KnowledgeHealthFinding = { id: 'broken-link' as KnowledgeHealthFinding['id'], kind: 'broken_link',
+  collectionId, path: wiki.relativePath, target: 'missing.md', line: 3, repairable: true }
+const missingFile: KnowledgeHealthFinding = { id: 'missing-file' as KnowledgeHealthFinding['id'], kind: 'missing_file',
+  collectionId, path: document.relativePath, repairable: false }
 
 function bench(overrides: Partial<KnowledgeState> = {}) {
   const state = createSnapshotStore<KnowledgeState>({
@@ -23,6 +30,8 @@ function bench(overrides: Partial<KnowledgeState> = {}) {
   })
   const callbacks = {
     ensure: vi.fn(), refresh: vi.fn(), search: vi.fn(), select: vi.fn(), closeDetail: vi.fn(), loadGraph: vi.fn(),
+    scanHealth: vi.fn(async (_scope: KnowledgeHealthScope) => healthy),
+    repairHealth: vi.fn(async (_request: KnowledgeHealthRepair) => healthy),
     createCollection: vi.fn(async () => 'collection-new' as typeof collectionId | null),
     openCollection: vi.fn(async () => ({ collection:catalog.collections[0],settings:{ id:collectionId,purpose:'',profile:'general',tags:[],rules:[] },rules:[],indexes:[],fields:[],coverage:{} })),
     deleteDocuments: vi.fn(async () => true), deleteCollection: vi.fn(async () => true), loadTrash: vi.fn(),
@@ -44,6 +53,56 @@ function bench(overrides: Partial<KnowledgeState> = {}) {
 }
 
 describe('knowledge page', () => {
+  it('checks the selected collection and cleans only the reviewed repairable findings', async () => {
+    const b = bench({ request: { query: '', limit: 40, collectionId } })
+    const scan = Promise.withResolvers<KnowledgeHealthReport>()
+    const pending = Promise.withResolvers<KnowledgeHealthReport>()
+    const revision = 'current-report' as KnowledgeHealthReport['revision']
+    b.callbacks.scanHealth.mockReturnValueOnce(scan.promise)
+    b.callbacks.repairHealth.mockReturnValueOnce(pending.promise)
+    fireEvent.click(screen.getByRole('button', { name: '体检' }))
+    const dialog = within(screen.getByRole('dialog', { name: '知识库体检' }))
+    expect(dialog.getByRole<HTMLSelectElement>('combobox', { name: '体检范围' }).value).toBe(collectionId)
+    fireEvent.click(dialog.getByRole('button', { name: '开始体检' }))
+    expect(dialog.getByRole('status').textContent).toBe('正在检查知识库…')
+    expect(b.callbacks.scanHealth).toHaveBeenCalledWith({ collectionId })
+    scan.resolve({ ...healthy, collectionId, revision, totalFindings: 2, findings: [brokenLink, missingFile] })
+    expect(await dialog.findByText('missing.md')).toBeTruthy()
+    expect(dialog.getByText('需人工处理')).toBeTruthy()
+    const submit = dialog.getByRole<HTMLButtonElement>('button', { name: '确认清理' })
+    expect(submit.disabled).toBe(true)
+    fireEvent.click(dialog.getByRole('checkbox', { name: '选择清单中所有可清理项' }))
+    fireEvent.click(submit)
+    expect(b.callbacks.repairHealth).toHaveBeenCalledWith({ collectionId, revision, findingIds: [brokenLink.id] })
+    expect(dialog.getByRole('status').textContent).toBe('正在清理所选问题…')
+    pending.resolve({ ...healthy, collectionId, totalFindings: 1, findings: [missingFile] })
+    expect(await dialog.findByText('清理完成。')).toBeTruthy()
+    expect(dialog.queryByText('missing.md')).toBeNull()
+  })
+
+  it('switches to all collections and discards cleanup selection when paging or changing scope', async () => {
+    const b = bench()
+    b.callbacks.scanHealth.mockResolvedValueOnce({ ...healthy, totalFindings: 2, findings: [brokenLink], nextOffset: 1 })
+      .mockResolvedValueOnce({ ...healthy, totalFindings: 2, findings: [missingFile] })
+    fireEvent.click(screen.getByRole('button', { name: '体检' }))
+    const dialog = within(screen.getByRole('dialog', { name: '知识库体检' }))
+    const scope = dialog.getByRole<HTMLSelectElement>('combobox', { name: '体检范围' })
+    expect(scope.value).toBe('')
+    fireEvent.click(dialog.getByRole('button', { name: '开始体检' }))
+    expect(b.callbacks.scanHealth).toHaveBeenCalledWith({})
+    fireEvent.click(await dialog.findByRole('checkbox', { name: '选择清单中所有可清理项' }))
+    fireEvent.click(dialog.getByRole('button', { name: '下一页' }))
+    expect(b.callbacks.scanHealth).toHaveBeenLastCalledWith({ offset: 1 })
+    expect(await dialog.findByText('资料文件缺失')).toBeTruthy()
+    expect(dialog.queryByRole('button', { name: '确认清理' })).toBeNull()
+    fireEvent.change(scope, { target: { value: collectionId } })
+    expect(dialog.queryByText('资料文件缺失')).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: '开始体检' }))
+    await dialog.findByText('已检查 1 个知识库、2 份资料，发现 0 个问题。')
+    expect(b.callbacks.scanHealth).toHaveBeenLastCalledWith({ collectionId })
+    expect(b.callbacks.repairHealth).not.toHaveBeenCalled()
+  })
+
   it('defaults to needed work and switches to completed organization without carrying an expanded card', async () => {
     const b = bench()
     fireEvent.click(screen.getByRole('button', { name: '整编中心' }))
@@ -262,6 +321,20 @@ describe('knowledge page', () => {
     expect(screen.getByRole('link', { name: '下载原文件' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '查看此资料的关联图谱' }))
     expect(b.callbacks.loadGraph).toHaveBeenCalledWith(documentId)
+  })
+
+  it('shows the recognized-content Wiki for a visually organized source', () => {
+    const image = { ...document, status: 'unsupported', curationState: 'unavailable',
+      ingestion: { id: documentId, phase: 'completed', updatedAt: document.updatedAt } } as const
+    bench({ catalog: { ...catalog, autoOrganizeUploads: true }, selectedId: documentId,
+      detail: { ...detail, document: image, ingestion: image.ingestion },
+      result: { items: [image, wiki], total: 2 } })
+    expect(screen.getByText('自动整编完成')).toBeTruthy()
+    expect(screen.getByText('已完成整编，识别内容可在关联的 Wiki 中检索。')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '上传资料' }))
+    const dialog = within(screen.getByRole('dialog', { name: '上传原始资料' }))
+    expect(dialog.getByRole('button', { name: '上传并整编' })).toBeTruthy()
+    expect(dialog.getByText(/识别支持的图片和扫描页/)).toBeTruthy()
   })
 
   it('renders the sidebar icon at the requested size', () => {

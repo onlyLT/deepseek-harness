@@ -2,9 +2,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Button, Checkbox, FileTypeIcon, IconTrashOutline16, IconSettingsOutline16, Input, Pill, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { CollectionId, KnowledgeCollection, KnowledgeDocument, KnowledgeId, KnowledgeKind, KnowledgeQueryMode, KnowledgeSearch } from '@deepseek-ai/dsh-meridian-knowledge/types'
+import type { CollectionId, KnowledgeCollection, KnowledgeDocument, KnowledgeId, KnowledgeKind, KnowledgeQueryMode, KnowledgeSearch, KnowledgeSearchHit } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import { PAGE_SIZE, type KnowledgeFace } from './controller.ts'
 import { DocumentDetail } from './DocumentDetail.tsx'
+import { HealthDialog } from './HealthDialog.tsx'
 import { KnowledgeGraph } from './KnowledgeGraph.tsx'
 import { OrganizationCenter, OrganizationOverview } from './OrganizationCenter.tsx'
 import { CollectionSettingsDialog, CurationDialog } from './OrganizationDialogs.tsx'
@@ -27,6 +28,7 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
   const [view, setView] = useState<'list' | 'graph' | 'organization'>('list')
   const [selection, setSelection] = useState<readonly KnowledgeDocument[]>([])
   const [uploadOpen, setUploadOpen] = useState(false)
+  const [healthOpen, setHealthOpen] = useState(false)
   const [collectionOpen, setCollectionOpen] = useState(false)
   const [trashOpen, setTrashOpen] = useState(false)
   const [guideId, setGuideId] = useState<CollectionId | null>(null)
@@ -47,6 +49,16 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
     unorganized: 'curationUnorganized', draft: 'curationDraft', pending_review: 'curationPendingReview', reviewed: 'curationReviewed', organized: 'curationOrganized' } as const
   const ingestionLabels = { queued: 'ingestionQueued', running: 'ingestionRunning', completed: 'ingestionCompleted',
     failed: 'ingestionFailed', interrupted: 'ingestionInterrupted', blocked: 'ingestionBlocked' } as const
+
+  function organizationBadge(document: KnowledgeSearchHit): ReactNode {
+    const { ingestion, curationState } = document
+    const curated = curationState === 'reviewed' || curationState === 'organized'
+    const showCuration = curationState !== undefined && !['awaiting_parse', 'unavailable', 'unorganized'].includes(curationState)
+    if (ingestion !== undefined && !curated && (ingestion.phase !== 'completed' || !showCuration)) {
+      return <Tag tone={ingestion.phase === 'completed' ? 'success' : 'warning'}>{t(ingestionLabels[ingestion.phase])}</Tag>
+    }
+    return showCuration ? <Tag tone={curated ? 'success' : 'neutral'}>{t(curationLabels[curationState])}</Tag> : null
+  }
 
   function request(next: KnowledgeSearch): void {
     search(next)
@@ -84,6 +96,8 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
         {catalog !== null && <p className={css.summary}>{t('summary', { documents: String(totalDocuments), ready: String(readyDocuments), pending: String(totalDocuments - readyDocuments) })}</p>}</div>
       <div className={css.actions}>
         <Button onClick={props.refresh} disabled={state.busy}>{t('refresh')}</Button>
+        <Button disabled={catalog === null || state.busy}
+          onClick={() => { setHealthOpen(true) }}>{t('healthCheck')}</Button>
         <Button variant="primary" disabled={catalog === null || collections.length === 0} onClick={() => { setUploadOpen(true) }}>{t('upload')}</Button>
       </div>
     </header>
@@ -184,10 +198,7 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
                 {document.match !== undefined && <span className={css.documentMeta}>{t('sourceLines', { start: String(document.match.line), end: String(document.match.endLine) })}{document.match.heading === undefined ? '' : ` · ${document.match.heading}`}</span>}
               </button>
               <div className={css.badges}><Tag>{t(document.kind)}</Tag><Tag tone={document.status === 'ready' ? 'success' : document.status === 'failed' ? 'danger' : 'warning'}>{t(document.status)}</Tag>
-                {document.ingestion !== undefined && document.ingestion.phase !== 'completed' && !['reviewed', 'organized'].includes(document.curationState ?? '')
-                  ? <Tag tone="warning">{t(ingestionLabels[document.ingestion.phase])}</Tag>
-                  : document.curationState !== undefined && !['awaiting_parse', 'unavailable', 'unorganized'].includes(document.curationState)
-                  && <Tag tone={['reviewed', 'organized'].includes(document.curationState) ? 'success' : 'neutral'}>{t(curationLabels[document.curationState])}</Tag>}
+                {organizationBadge(document)}
               </div>
             </li>)}</ul>
             {(offset > 0 || hasNext) && <div className={css.pagination}>
@@ -214,6 +225,8 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
       catalog={catalog} initialCollection={state.request.collectionId} upload={props.uploadDocument}
       createBatch={props.createUploadBatch} finishBatch={props.finishUploadBatch} batchStarted={() => { props.closeDetail(); setView('organization') }}
       close={() => { setUploadOpen(false) }} failure={state.failure} t={t} />}
+    {healthOpen && <HealthDialog collections={collections} initialCollection={state.request.collectionId}
+      scan={props.scanHealth} repair={props.repairHealth} busy={state.busy} close={() => { setHealthOpen(false) }} t={t} />}
     {collectionOpen && catalog !== null && <CollectionDialog
       catalog={catalog} busy={state.busy} create={props.createCollection} failure={state.failure} t={t}
       close={() => { setCollectionOpen(false) }} created={(id) => { setCollectionOpen(false); setQuery(''); setSelection([]); setView('list'); setGuideId(id) }} />}
