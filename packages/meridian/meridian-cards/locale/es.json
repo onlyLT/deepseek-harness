@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Ejecuciones de tarjetas de Meridian",
+    "description": "Prepara instrucciones para el agente a partir de los formularios de las tarjetas, crea un espacio de trabajo para cada ejecución y guarda el historial."
+  }
+}

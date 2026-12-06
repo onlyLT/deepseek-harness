@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Meridian output validation",
+    "description": "Validates structured card results, requests one correction when needed, and records the final run status."
+  }
+}

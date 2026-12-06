@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Validação de resultados do Meridian",
+    "description": "Valida os resultados estruturados dos cartões, solicita uma única correção quando necessário e registra o status final da execução."
+  }
+}

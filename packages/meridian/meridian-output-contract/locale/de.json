@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Ergebnisprüfung für Meridian-Karten",
+    "description": "Prüft strukturierte Kartenergebnisse, fordert bei Bedarf einmal eine Korrektur an und speichert den endgültigen Status der Ausführung."
+  }
+}

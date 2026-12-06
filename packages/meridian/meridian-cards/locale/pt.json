@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Execução de cartões do Meridian",
+    "description": "Monta instruções para o agente a partir dos formulários dos cartões, cria um espaço de trabalho para cada execução e guarda o histórico."
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Meridian card runs",
+    "description": "Builds agent prompts from card forms, creates a workspace for each run, and records run history."
+  }
+}
