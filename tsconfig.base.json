@@ -29,6 +29,7 @@
     // under its own tsconfig boundary.
     "paths": {
       "@deepseek-ai/dsh-meridian-knowledge/tools": ["./packages/meridian/meridian-knowledge/src/tools.ts"],
+      "@deepseek-ai/dsh-meridian-knowledge/download": ["./packages/meridian/meridian-knowledge/src/download.ts"],
       "@deepseek-ai/dsh-meridian-knowledge/types": ["./packages/meridian/meridian-knowledge/src/types.ts"],
       "@deepseek-ai/dsh-meridian-knowledge/client": ["./packages/meridian/meridian-knowledge/src/client.ts"],
       "@deepseek-ai/dsh-meridian-app": ["./packages/bundle/meridian-app/src"],

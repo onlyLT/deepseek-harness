@@ -392,6 +392,17 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@deepseek-ai/dsh-mcp-manager` | yes | MCP server manager: a settings-driven fleet of mcp-client instances with runtime status, restart, and probe |
 | `@deepseek-ai/dsh-mcp-resources` | no | Scoped MCP resource discovery and reading through shared model tools |
 
+## meridian
+
+| Package | Config | Description |
+|---|---|---|
+| `@deepseek-ai/dsh-meridian-cards` | yes | dsh-meridian card runs: card.json discovery, form-to-prompt assembly, per-run workspaces, run sidecar records, and the meridianCards Remote |
+| `@deepseek-ai/dsh-meridian-client-ui-cards` | no | dsh-meridian browser cards page: the sidebar Cards entry, card forms with uploads, run submission, and the run history list |
+| `@deepseek-ai/dsh-meridian-client-ui-knowledge` | no | Shared fiscal knowledge library with document uploads, search, Wiki pages and a reference graph |
+| `@deepseek-ai/dsh-meridian-knowledge` | yes | Shared fiscal source documents, searchable Wiki pages, and cited Agent knowledge workflows |
+| `@deepseek-ai/dsh-meridian-output-contract` | no | dsh-meridian output contract: validates output/result.json against the card's JSON Schema when a card run's turn stops, steers one corrective retry, and settles the run status |
+| `@deepseek-ai/dsh-meridian-skills` | yes | Bundled dsh-meridian government-affairs skills: budget review, e-government review, drone service review, fund measure drafting, official document writing, and article production |
+
 ## plan
 
 | Package | Config | Description |
