@@ -9,16 +9,35 @@ export interface KnowledgeReference {
   readonly target: string
   readonly line: number
   readonly invalid?: boolean
+  readonly edit?: KnowledgeLinkEdit
+}
+
+/** Source offsets and display text for a reference that can be unlinked in place. */
+export interface KnowledgeLinkEdit {
+  readonly start: number
+  readonly end: number
+  readonly replacement: string
 }
 
 /**
- * Preserve source line numbering while excluding YAML properties from Markdown parsing.
+ * Preserve source line numbers and offsets while excluding YAML properties from Markdown parsing.
  * @param content - original document text.
- * @returns Markdown body with property lines replaced by empty lines.
+ * @returns Markdown body with property text replaced by spaces.
  */
 export function markdownBody(content: string): string {
   return content.replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/u,
-    value => '\n'.repeat(value.split('\n').length - 1))
+    value => value.replaceAll(/[^\r\n]/gu, match => ' '.repeat(match.length)))
+}
+
+function displayText(node: Nodes): string {
+  if ('value' in node && typeof node.value === 'string') return node.value
+  if ('alt' in node) return node.alt ?? ''
+  if (node.type === 'break') return '\n'
+  return 'children' in node ? node.children.map(displayText).join('') : ''
+}
+
+function linkEdit(start: number, end: number, label: string): KnowledgeLinkEdit {
+  return { start, end, replacement: label.replaceAll(/[\\`*_{}\[\]<>#+\-.!|~]/gu, '\\$&') }
 }
 
 /**
@@ -27,27 +46,44 @@ export function markdownBody(content: string): string {
  * @returns written local or external references; resolution and access checks belong to the index.
  */
 export function knowledgeReferences(content: string): readonly KnowledgeReference[] {
+  // CommonMark entities and YAML properties can supply references without a literal opening bracket.
+  if (!/[[<&]/u.test(content) && !/^\uFEFF?---\r?\n/u.test(content)) return []
   const output: KnowledgeReference[] = []
-  const tree = fromMarkdown(markdownBody(content))
+  const body = markdownBody(content)
+  const tree = fromMarkdown(body)
   const definitions = new Map<string, string>()
   for (const node of tree.children) if (node.type === 'definition') definitions.set(node.identifier.toLowerCase(), node.url)
-  function wiki(value: string, line: number): void {
+  function wiki(value: string, line: number, offset?: number): void {
     for (const match of value.matchAll(/!?\[\[([^\]\n]+)\]\]/gu)) {
-      output.push({ target: (match[1] ?? '').split('|', 1)[0] ?? '', line: line + value.slice(0, match.index).split('\n').length - 1 })
+      const [target = '', ...alias] = (match[1] ?? '').split('|')
+      output.push({ target, line: line + value.slice(0, match.index).split('\n').length - 1,
+        ...(offset === undefined ? {} : { edit: linkEdit(offset + match.index, offset + match.index + match[0].length, alias.join('|') || target) }) })
     }
     if (value.includes('[[') && !value.includes(']]')) output.push({ target: value.slice(0, 160), line, invalid: true })
   }
   function visit(node: Nodes): void {
     const line = node.position?.start.line ?? 1
     if (node.type === 'code' || node.type === 'inlineCode' || node.type === 'html' || node.type === 'definition') return
-    if (node.type === 'link' || node.type === 'image') { output.push({ target: node.url, line }); return }
+    const start = node.position?.start.offset
+    const end = node.position?.end.offset
+    const edit = (): KnowledgeLinkEdit | undefined => start === undefined || end === undefined
+      ? undefined : linkEdit(start, end, displayText(node))
+    if (node.type === 'link' || node.type === 'image') {
+      const change = edit()
+      output.push({ target: node.url, line, ...(change === undefined ? {} : { edit: change }) })
+      return
+    }
     if (node.type === 'linkReference' || node.type === 'imageReference') {
       const target = definitions.get(node.identifier.toLowerCase())
-      output.push({ target: target ?? node.identifier, line, ...(target === undefined ? { invalid: true } : {}) })
+      const change = edit()
+      output.push({ target: target ?? node.identifier, line, ...(target === undefined ? { invalid: true } : {}),
+        ...(change === undefined ? {} : { edit: change }) })
       return
     }
     if (node.type === 'text') {
-      wiki(node.value, line)
+      const raw = start === undefined || end === undefined ? undefined : body.slice(start, end)
+      if (raw === node.value) wiki(raw, line, start)
+      else wiki(node.value, line)
       if (/\[[^\n]*\]\(/u.test(node.value)) output.push({ target: node.value.slice(0, 160), line, invalid: true })
     }
     if ('children' in node) for (const child of node.children) visit(child)

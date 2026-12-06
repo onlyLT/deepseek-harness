@@ -3052,6 +3052,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'fresh shared collection counts.',
       },
       {
+        signature: '@Remote healthCheck(request: KnowledgeHealthScope): Promise<KnowledgeHealthReport>',
+        description: 'Inspect current files and local references, or page a retained scan for the supplied revision.',
+        parameters: [{ name: 'request', description: 'optional live collection, observed revision, findings filter and offset.' }],
+        returns: 'full-scope counts, a filtered page and the revision required to approve repairs.',
+      },
+      {
+        signature: '@Remote repairHealth(request: KnowledgeHealthRepair): Promise<KnowledgeHealthRepairResult>',
+        description: 'Apply explicitly selected repairs from a current health report. Previous Wiki revisions and quarantined bytes are retained.',
+        parameters: [{ name: 'request', description: 'scope, observed revision and selected repairable findings.' }],
+        returns: 'committed cleanup counts, any quarantine path, and independent directory and report refresh outcomes.',
+      },
+      {
         signature: '@Remote createCollection(request: KnowledgeCollectionCreate): Promise<KnowledgeCollectionDefinition>',
         description: 'Create a shared, initially empty collection without mounting a server filesystem directory. Names must be nonempty, unique after normalization, and at most 100 characters.',
         parameters: [{ name: 'request', description: 'display name for the new collection.' }],
@@ -3101,7 +3113,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote search(request: KnowledgeSearch): KnowledgeSearchResult',
-        description: 'Search filenames, titles, categories, tags, and admitted full text.',
+        description: 'Search titles and filenames, or include categories, tags, policy numbers and admitted full text.',
         parameters: [{ name: 'request', description: 'query, filters, result order, and bounded pagination.' }],
         returns: 'matching document metadata and total count.',
       },
@@ -3179,7 +3191,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote organize(id: KnowledgeId): Promise<KnowledgeIngestion>',
-        description: 'Start or retry a dedicated Agent that fills the document\'s organization draft.',
+        description: 'Start or retry a dedicated Agent for organization and an indexed Wiki for original sources.',
         parameters: [{ name: 'id', description: 'live document selected explicitly by the user.' }],
         returns: 'durable queue progress; originals remain searchable independently of review.',
       },
@@ -3211,12 +3223,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: '@Remote read(id: KnowledgeId): Promise<KnowledgeRead>',
         description: 'Read extracted text and resolved Wiki references without calling a model.',
         parameters: [{ name: 'id', description: 'indexed document identity.' }],
-        returns: 'text, metadata, outgoing references, and backlinks.',
+        returns: 'text, current policy metadata when available, outgoing references, and backlinks.',
+      },
+      {
+        signature: 'async readForAgent(id: KnowledgeId, sessionId: SessionId | undefined): Promise<KnowledgeRead>',
+        description: 'Read knowledge for an Agent, limiting link results to the question\'s registered source scope.',
+        parameters: [{ name: 'id', description: 'indexed document identity, already permitted by the Agent\'s tool policy.' }, { name: 'sessionId', description: 'live Session identity when the call belongs to an Agent.' }],
+        returns: 'the source body and in-scope reference metadata.',
       },
       {
         signature: '@Remote graph(request: KnowledgeGraphQuery): KnowledgeGraph',
-        description: 'Project actual document references with an explicit truncation flag.',
-        parameters: [{ name: 'request', description: 'graph filters, focus, and node bound.' }],
+        description: 'Project actual document references with a count of nodes omitted by the limit.',
+        parameters: [{ name: 'request', description: 'scope, relations, focus depth and node limit.' }],
         returns: 'a graph whose nodes open the corresponding indexed documents.',
       },
       {
@@ -3239,15 +3257,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote retryBatch(id: KnowledgeBatchId): Promise<number>',
-        description: 'Retry only unfinished readable documents from a visible batch.',
+        description: 'Retry only unfinished supported documents from a visible batch.',
         parameters: [{ name: 'id', description: 'retained upload group.' }],
         returns: 'the number queued or already active; completed results remain unchanged.',
       },
       {
         signature: '@Remote upload(request: KnowledgeUpload): Promise<KnowledgeUploadResult>',
-        description: 'Preserve one original upload and extract its text; extraction failures remain visible records.',
+        description: 'Preserve one original upload, extract available text, and queue organization for supported sources.',
         parameters: [{ name: 'request', description: 'collection, leaf filename, and canonical base64 bytes.' }],
-        returns: 'added metadata or an existing byte-identical document; duplicates create no file or organization task.',
+        returns: 'added metadata with any queue admission error, or the existing document for a byte-identical duplicate.',
       },
       {
         signature: '@Remote parse(id: KnowledgeId): Promise<KnowledgeDocument>',
@@ -3272,6 +3290,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Start an ordinary logged chat that reads selected sources and creates cited Wiki pages through tools.',
         parameters: [{ name: 'request', description: 'selected source identities and optional user directions.' }, { name: 'signal', description: 'caller cancellation before the chat has accepted its first message.' }],
         returns: 'the normal session identity used by the UI to open the chat.',
+      },
+      {
+        signature: '@Remote askKnowledge(request: KnowledgeAsk, signal: AbortSignal): Promise<{ sessionId: SessionId }>',
+        description: 'Start a logged Agent question with read-only knowledge tools scoped to the requested sources.',
+        parameters: [{ name: 'request', description: 'nonempty question and optional library or selected live documents.' }, { name: 'signal', description: 'caller cancellation before the chat has accepted its first message.' }],
+        returns: 'the normal chat identity that owns the answer and tool evidence.',
       },
       {
         signature: '@Remote async ingestionLog(request: { id: KnowledgeId; offset?: number; limit?: number }, signal: AbortSignal): Promise<KnowledgeIngestionLog>',
@@ -9602,6 +9626,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type JsonSchemaType = \'object\' | \'array\' | \'string\' | \'number\' | \'integer\' | \'boolean\' | \'null\';',
   },
   {
+    name: 'KnowledgeAsk',
+    declaration: 'export interface KnowledgeAsk {\n    readonly question: string;\n    readonly collectionId?: CollectionId;\n    readonly documentIds?: readonly KnowledgeId[];\n}',
+  },
+  {
     name: 'KnowledgeBatch',
     declaration: 'export interface KnowledgeBatch {\n    readonly id: KnowledgeBatchId;\n    readonly collectionId: CollectionId;\n    readonly totalFiles: number;\n    readonly parallel: boolean;\n    readonly documentIds: readonly KnowledgeId[];\n    readonly duplicates: readonly {\n        name: string;\n        id: KnowledgeId;\n    }[];\n    readonly sealed: boolean;\n    readonly createdAt: string;\n}',
   },
@@ -9691,7 +9719,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeGraph',
-    declaration: 'export interface KnowledgeGraph {\n    readonly nodes: readonly KnowledgeGraphNode[];\n    readonly edges: readonly KnowledgeGraphEdge[];\n    readonly truncated: boolean;\n}',
+    declaration: 'export interface KnowledgeGraph {\n    readonly nodes: readonly KnowledgeGraphNode[];\n    readonly edges: readonly KnowledgeGraphEdge[];\n    readonly truncated: boolean;\n    readonly omittedNodes?: number;\n}',
   },
   {
     name: 'KnowledgeGraphEdge',
@@ -9703,11 +9731,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeGraphQuery',
-    declaration: 'export interface KnowledgeGraphQuery {\n    readonly collectionId?: CollectionId;\n    readonly query?: string;\n    readonly kind?: KnowledgeKind;\n    readonly category?: string;\n    readonly extension?: string;\n    readonly limit?: number;\n    readonly focus?: KnowledgeId;\n    readonly mode?: KnowledgeQueryMode;\n}',
+    declaration: 'export interface KnowledgeGraphQuery {\n    readonly collectionId?: CollectionId;\n    readonly query?: string;\n    readonly kind?: KnowledgeKind;\n    readonly category?: string;\n    readonly extension?: string;\n    readonly limit?: number;\n    readonly focus?: KnowledgeId;\n    readonly mode?: KnowledgeQueryMode;\n    readonly field?: KnowledgeSearch[\'field\'];\n    readonly depth?: 1 | 2;\n    readonly relation?: KnowledgeGraphEdge[\'kind\'];\n    readonly direction?: \'incoming\' | \'outgoing\';\n    readonly connectedOnly?: boolean;\n}',
   },
   {
     name: 'KnowledgeGrep',
-    declaration: 'export interface KnowledgeGrep extends Omit<KnowledgeSearch, \'query\' | \'offset\' | \'mode\' | \'sort\'> {\n    readonly pattern: string;\n    readonly regex?: boolean;\n    readonly caseSensitive?: boolean;\n    readonly contextLines?: number;\n}',
+    declaration: 'export interface KnowledgeGrep extends Omit<KnowledgeSearch, \'query\' | \'offset\' | \'mode\' | \'field\' | \'sort\'> {\n    readonly pattern: string;\n    readonly regex?: boolean;\n    readonly caseSensitive?: boolean;\n    readonly contextLines?: number;\n}',
   },
   {
     name: 'KnowledgeGrepHit',
@@ -9716,6 +9744,38 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'KnowledgeGrepResult',
     declaration: 'export interface KnowledgeGrepResult {\n    readonly items: readonly KnowledgeGrepHit[];\n    readonly nextCursor: KnowledgeCursor | null;\n    readonly truncated: boolean;\n    readonly coverage: KnowledgeCoverage;\n    readonly scannedLines: number;\n}',
+  },
+  {
+    name: 'KnowledgeHealthFinding',
+    declaration: 'export interface KnowledgeHealthFinding {\n    readonly id: KnowledgeHealthFindingId;\n    readonly kind: \'broken_link\' | \'missing_citation\' | \'missing_file\' | \'unreadable_document\' | \'orphan_file\';\n    readonly collectionId?: CollectionId;\n    readonly documentId?: KnowledgeId;\n    readonly title?: string;\n    readonly path: string;\n    readonly target?: string;\n    readonly line?: number;\n    readonly reason?: NonNullable<KnowledgeRead[\'referenceIssues\']>[number][\'reason\'];\n    readonly status?: KnowledgeStatus;\n    readonly repairable: boolean;\n}',
+  },
+  {
+    name: 'KnowledgeHealthFindingId',
+    declaration: 'export type KnowledgeHealthFindingId = Branded<\'KnowledgeHealthFindingId\'>;',
+  },
+  {
+    name: 'KnowledgeHealthMode',
+    declaration: 'export type KnowledgeHealthMode = \'all\' | \'repairable\' | \'review\';',
+  },
+  {
+    name: 'KnowledgeHealthRepair',
+    declaration: 'export interface KnowledgeHealthRepair {\n    readonly collectionId?: CollectionId;\n    readonly revision: KnowledgeHealthRevision;\n    readonly findingIds: readonly KnowledgeHealthFindingId[];\n}',
+  },
+  {
+    name: 'KnowledgeHealthRepairResult',
+    declaration: 'export interface KnowledgeHealthRepairResult {\n    readonly cleanedLinks: number;\n    readonly quarantinedFiles: number;\n    readonly notCleaned: number;\n    readonly quarantinePath?: string;\n    readonly indexUpdated: boolean;\n    readonly report: KnowledgeHealthReport | null;\n}',
+  },
+  {
+    name: 'KnowledgeHealthReport',
+    declaration: 'export interface KnowledgeHealthReport {\n    readonly collectionId?: CollectionId;\n    readonly revision: KnowledgeHealthRevision;\n    readonly collections: number;\n    readonly documents: number;\n    readonly totalFindings: number;\n    readonly repairableFindings: number;\n    readonly filteredFindings: number;\n    readonly findings: readonly KnowledgeHealthFinding[];\n    readonly nextOffset: number | null;\n}',
+  },
+  {
+    name: 'KnowledgeHealthRevision',
+    declaration: 'export type KnowledgeHealthRevision = Branded<\'KnowledgeHealthRevision\'>;',
+  },
+  {
+    name: 'KnowledgeHealthScope',
+    declaration: 'export interface KnowledgeHealthScope {\n    readonly collectionId?: CollectionId;\n    readonly mode?: KnowledgeHealthMode;\n    readonly revision?: KnowledgeHealthRevision;\n    readonly offset?: number;\n}',
   },
   {
     name: 'KnowledgeId',
@@ -9754,6 +9814,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface KnowledgeOutline {\n    readonly id: KnowledgeId;\n    readonly title: string;\n    readonly characters: number;\n    readonly lines: number;\n    readonly sections: readonly KnowledgeSection[];\n    readonly nextOffset: number | null;\n}',
   },
   {
+    name: 'KnowledgePolicyMetadata',
+    declaration: 'export interface KnowledgePolicyMetadata {\n    readonly documentNumber?: string;\n    readonly issuer?: string;\n    readonly issueDate?: string;\n    readonly validity?: string;\n}',
+  },
+  {
     name: 'KnowledgeProfile',
     declaration: 'export type KnowledgeProfile = \'general\' | \'policy\' | \'project\' | \'standard\' | \'duties\';',
   },
@@ -9779,7 +9843,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeRead',
-    declaration: 'export interface KnowledgeRead {\n    readonly document: KnowledgeDocument;\n    readonly content: string;\n    readonly links: readonly KnowledgeDocument[];\n    readonly backlinks: readonly KnowledgeDocument[];\n    readonly unresolvedLinks?: readonly string[];\n    readonly referenceIssues?: readonly {\n        target: string;\n        reason: \'missing\' | \'outside\' | \'ambiguous\' | \'invalid\';\n        line?: number;\n    }[];\n    readonly ingestion?: KnowledgeIngestion;\n}',
+    declaration: 'export interface KnowledgeRead {\n    readonly document: KnowledgeDocument;\n    readonly policy?: KnowledgePolicyMetadata;\n    readonly content: string;\n    readonly links: readonly KnowledgeDocument[];\n    readonly backlinks: readonly KnowledgeDocument[];\n    readonly unresolvedLinks?: readonly string[];\n    readonly referenceIssues?: readonly {\n        target: string;\n        reason: \'missing\' | \'outside\' | \'ambiguous\' | \'invalid\';\n        line?: number;\n    }[];\n    readonly ingestion?: KnowledgeIngestion;\n}',
   },
   {
     name: 'KnowledgeRule',
@@ -9799,11 +9863,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeSearch',
-    declaration: 'export interface KnowledgeSearch {\n    readonly query: string;\n    readonly collectionId?: CollectionId;\n    readonly kind?: KnowledgeKind;\n    readonly category?: string;\n    readonly extension?: string;\n    readonly limit?: number;\n    readonly offset?: number;\n    readonly mode?: KnowledgeQueryMode;\n    readonly sort?: KnowledgeSort;\n    readonly cursor?: KnowledgeCursor;\n    readonly maxBytes?: number;\n}',
+    declaration: 'export interface KnowledgeSearch {\n    readonly query: string;\n    readonly collectionId?: CollectionId;\n    readonly kind?: KnowledgeKind;\n    readonly category?: string;\n    readonly extension?: string;\n    readonly limit?: number;\n    readonly offset?: number;\n    readonly mode?: KnowledgeQueryMode;\n    readonly field?: \'all\' | \'title\';\n    readonly sort?: KnowledgeSort;\n    readonly cursor?: KnowledgeCursor;\n    readonly maxBytes?: number;\n}',
   },
   {
     name: 'KnowledgeSearchHit',
-    declaration: 'export interface KnowledgeSearchHit extends KnowledgeDocument {\n    readonly match?: KnowledgeLocation;\n    readonly curationState?: KnowledgeCurationState;\n    readonly ingestion?: KnowledgeIngestion;\n}',
+    declaration: 'export interface KnowledgeSearchHit extends KnowledgeDocument {\n    readonly match?: KnowledgeLocation;\n    readonly policy?: KnowledgePolicyMetadata;\n    readonly curationState?: KnowledgeCurationState;\n    readonly ingestion?: KnowledgeIngestion;\n}',
   },
   {
     name: 'KnowledgeSearchResult',
@@ -9831,7 +9895,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeUploadResult',
-    declaration: 'export interface KnowledgeUploadResult extends KnowledgeDocument {\n    readonly disposition: \'added\' | \'duplicate\';\n}',
+    declaration: 'export interface KnowledgeUploadResult extends KnowledgeDocument {\n    readonly disposition: \'added\' | \'duplicate\';\n    readonly organizationError?: string;\n}',
   },
   {
     name: 'KnowledgeWikiRun',

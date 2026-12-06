@@ -3367,7 +3367,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-meridian-knowledge`
 
 - `inject`: `agents` · `agentDefaultModel` · `workspaceRegistry`
-- `source`: [`packages/meridian/meridian-knowledge/src/index.ts:64`](../packages/meridian/meridian-knowledge/src/index.ts)
+- `source`: [`packages/meridian/meridian-knowledge/src/index.ts:70`](../packages/meridian/meridian-knowledge/src/index.ts)
 
 ```ts config-catalog
 /** Server configuration; browser requests never supply filesystem roots. */
@@ -3389,6 +3389,10 @@ export interface Config {
   readonly maxTextCharacters: number
   /** Maximum PDF pages considered during one parse. */
   readonly maxPdfPages: number
+  /** Minimum page area percentage for one raster image to request recognition alongside selectable text. */
+  readonly pdfVisionMinImagePagePercent: number
+  /** Preferred scan rendering resolution before attachment limits are applied. */
+  readonly pdfVisionDpi: number
   /** Maximum combined source and owned document count. */
   readonly maxDocuments: number
   /** Maximum records in one search response. */
@@ -3411,7 +3415,7 @@ export interface Config {
   readonly maxCurationOperands: number
   /** Maximum non-destructive duplicate suggestions. */
   readonly maxDuplicateCandidates: number
-  /** Automatically organize newly uploaded readable originals with a dedicated Agent. */
+  /** Automatically organize newly uploaded supported originals and publish a cited Wiki with a dedicated Agent. */
   readonly autoOrganizeUploads: boolean
   /** Maximum simultaneous document organization Agents. */
   readonly ingestionConcurrency: number

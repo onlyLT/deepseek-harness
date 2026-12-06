@@ -344,7 +344,7 @@
     {"digest":"693f4952fb5565da96c06bace8924b098ac2fbc915fde0ff8019701183abc057","names":[],"sources":["packages/llm/llm/src/types.ts:168"]},
     {"digest":"69d238a6e9b08d67f601b1825962963d8d3523cb69ebf6208c697dc5d058c199","names":[],"sources":[]},
     {"digest":"6ab45ac76839722df912f3ba50f1c6b41f2d614bde11f1aabfae04117ccdc80d","names":[],"sources":[]},
-    {"digest":"6b0a72da33037d6b4822745a71e620a82597a002a35576ded5ce25ab93979cfc","names":[],"sources":["packages/meridian/meridian-knowledge/src/index.ts:57"]},
+    {"digest":"6b0a72da33037d6b4822745a71e620a82597a002a35576ded5ce25ab93979cfc","names":[],"sources":["packages/meridian/meridian-knowledge/src/index.ts:63"]},
     {"digest":"6b23ed9ce1b397e602788dbe033693bf97642a69e23fcab1cc45bf6f13b6d619","names":[],"sources":[]},
     {"digest":"6ba7edb6447b6a3e7947dddf5e4116c1526000c4e62882a6d65edc67ba797c2c","names":[],"sources":[]},
     {"digest":"6bbe793f6a93dc8d50a4d4d3fbb6f8ed15650bcb7e151d28669628f7b7c3fc25","names":["packages/goal/goal/src/types.ts#GoalSnapshot"],"sources":["packages/goal/goal/src/types.ts:60"]},

@@ -26,7 +26,9 @@ Meridian 子系统提供卡片运行和共享财政知识库。卡片成为普�
 
 `KnowledgeTrash` 列出已移除的资料和知识库，`purging` 表示永久删除部分完成、不能恢复的条目。`KnowledgePurgeTarget` 选择已移除的资料或库；`KnowledgePurgePreview` 返回准确的本地文件路径、资料数量、所需名称及不透明的 `KnowledgePurgeToken`。`KnowledgePurgeRequest` 确认该标识、完整名称和不可恢复的本地文件删除。文件或选择范围发生变化会使确认失效。[知识库包](../../packages/meridian/meridian-knowledge/README.zh.md)定义删除范围和重启行为。
 
-`KnowledgeWikiWrite` 在托管 Wiki 内容旁记录明确的来源资料 id。`KnowledgeWikiRun` 为普通 Agent Session 选择资料，并返回该 Session 的 id。上传和正文提取不启动模型请求；Wiki 构建遵循普通 Session 日志和工具管线。[知识库包](../../packages/meridian/meridian-knowledge/README.zh.md)负责存储与解析限制，[用户指南](../user/guide/knowledge.zh.md)负责浏览器工作流。
+`KnowledgeWikiWrite` 在托管 Wiki 内容旁记录明确的来源资料 id。`KnowledgeWikiRun` 为普通 Agent Session 选择资料，并返回该 Session 的 id。上传自动整编使用内部 Session，通过同一知识库存储和索引发布带来源引用的托管 Wiki。[知识库包](../../packages/meridian/meridian-knowledge/README.zh.md)负责存储与解析限制，[用户指南](../user/guide/knowledge.zh.md)负责浏览器工作流。
+
+`KnowledgeHealthScope` 选择检查范围、问题筛选条件和分页偏移量。`KnowledgeHealthReport` 返回整个范围的计数、筛选后的分页结果，以及 `KnowledgeHealthRepair` 使用的报告版本。与资料关联的问题会提供可用的资料 id 和标题。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -97,6 +99,20 @@ Shared knowledge service with serialized metadata changes and confirmed permanen
 @Remote refresh(): Promise<KnowledgeCatalog>
 
 /**
+ * Inspect current files and local references, or page a retained scan for the supplied revision.
+ * @param request - optional live collection, observed revision, findings filter and offset.
+ * @returns full-scope counts, a filtered page and the revision required to approve repairs.
+ */
+@Remote healthCheck(request: KnowledgeHealthScope): Promise<KnowledgeHealthReport>
+
+/**
+ * Apply explicitly selected repairs from a current health report. Previous Wiki revisions and quarantined bytes are retained.
+ * @param request - scope, observed revision and selected repairable findings.
+ * @returns committed cleanup counts, any quarantine path, and independent directory and report refresh outcomes.
+ */
+@Remote repairHealth(request: KnowledgeHealthRepair): Promise<KnowledgeHealthRepairResult>
+
+/**
  * Create a shared, initially empty collection without mounting a server filesystem directory.
  * Names must be nonempty, unique after normalization, and at most 100 characters.
  * @param request - display name for the new collection.
@@ -157,7 +173,7 @@ Shared knowledge service with serialized metadata changes and confirmed permanen
 @Remote restoreCollection(id: CollectionId): Promise<void>
 
 /**
- * Search filenames, titles, categories, tags, and admitted full text.
+ * Search titles and filenames, or include categories, tags, policy numbers and admitted full text.
  * @param request - query, filters, result order, and bounded pagination.
  * @returns matching document metadata and total count.
  */
@@ -250,7 +266,7 @@ Shared knowledge service with serialized metadata changes and confirmed permanen
 @Remote organizationTasks(request: KnowledgeOrganizationQuery): KnowledgeOrganizationPage
 
 /**
- * Start or retry a dedicated Agent that fills the document's organization draft.
+ * Start or retry a dedicated Agent for organization and an indexed Wiki for original sources.
  * @param id - live document selected explicitly by the user.
  * @returns durable queue progress; originals remain searchable independently of review.
  */
@@ -287,13 +303,21 @@ Shared knowledge service with serialized metadata changes and confirmed permanen
 /**
  * Read extracted text and resolved Wiki references without calling a model.
  * @param id - indexed document identity.
- * @returns text, metadata, outgoing references, and backlinks.
+ * @returns text, current policy metadata when available, outgoing references, and backlinks.
  */
 @Remote read(id: KnowledgeId): Promise<KnowledgeRead>
 
 /**
- * Project actual document references with an explicit truncation flag.
- * @param request - graph filters, focus, and node bound.
+ * Read knowledge for an Agent, limiting link results to the question's registered source scope.
+ * @param id - indexed document identity, already permitted by the Agent's tool policy.
+ * @param sessionId - live Session identity when the call belongs to an Agent.
+ * @returns the source body and in-scope reference metadata.
+ */
+async readForAgent(id: KnowledgeId, sessionId: SessionId | undefined): Promise<KnowledgeRead>
+
+/**
+ * Project actual document references with a count of nodes omitted by the limit.
+ * @param request - scope, relations, focus depth and node limit.
  * @returns a graph whose nodes open the corresponding indexed documents.
  */
 @Remote graph(request: KnowledgeGraphQuery): KnowledgeGraph
@@ -320,16 +344,16 @@ Shared knowledge service with serialized metadata changes and confirmed permanen
 @Remote batches(request: { collectionId?: CollectionId; offset?: number }): { items: readonly KnowledgeBatchProgress[] nextOffset: number | null }
 
 /**
- * Retry only unfinished readable documents from a visible batch.
+ * Retry only unfinished supported documents from a visible batch.
  * @param id - retained upload group.
  * @returns the number queued or already active; completed results remain unchanged.
  */
 @Remote retryBatch(id: KnowledgeBatchId): Promise<number>
 
 /**
- * Preserve one original upload and extract its text; extraction failures remain visible records.
+ * Preserve one original upload, extract available text, and queue organization for supported sources.
  * @param request - collection, leaf filename, and canonical base64 bytes.
- * @returns added metadata or an existing byte-identical document; duplicates create no file or organization task.
+ * @returns added metadata with any queue admission error, or the existing document for a byte-identical duplicate.
  */
 @Remote upload(request: KnowledgeUpload): Promise<KnowledgeUploadResult>
 
@@ -364,6 +388,14 @@ Shared knowledge service with serialized metadata changes and confirmed permanen
 @Remote runWiki(request: KnowledgeWikiRun, signal: AbortSignal): Promise<KnowledgeWikiRunResult>
 
 /**
+ * Start a logged Agent question with read-only knowledge tools scoped to the requested sources.
+ * @param request - nonempty question and optional library or selected live documents.
+ * @param signal - caller cancellation before the chat has accepted its first message.
+ * @returns the normal chat identity that owns the answer and tool evidence.
+ */
+@Remote askKnowledge(request: KnowledgeAsk, signal: AbortSignal): Promise<{ sessionId: SessionId }>
+
+/**
  * Read bounded task-log excerpts for a live library document without opening a chat.
  * @param request - document identity and event-offset pagination; arbitrary Session ids are not accepted.
  * @param signal - cancellation for the persisted log read.
@@ -378,6 +410,8 @@ Shared knowledge service with serialized metadata changes and confirmed permanen
  */
 async sourceFile(id: KnowledgeId): Promise<{ path: string; name: string; bytes: number }>
 ```
+
+Types: [SessionId](core.zh.md)
 
 Source: [`packages/meridian/meridian-knowledge/src/index.ts`](../../packages/meridian/meridian-knowledge/src/index.ts)
 

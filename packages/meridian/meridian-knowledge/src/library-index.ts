@@ -5,7 +5,7 @@ import { lstat, open, readdir, realpath } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { RE2JS } from 're2js'
-import { knowledgeLocation, knowledgeReferences, knowledgeSections } from './markdown.ts'
+import { knowledgeLocation, knowledgeReferences, knowledgeSections, type KnowledgeLinkEdit } from './markdown.ts'
 import type {
   CollectionId, KnowledgeDocument, KnowledgeGraph, KnowledgeGraphEdge, KnowledgeGraphQuery,
   KnowledgeCoverage, KnowledgeCursor, KnowledgeGrep, KnowledgeGrepResult, KnowledgeId, KnowledgeOutline,
@@ -18,6 +18,11 @@ export interface IndexedKnowledge {
   readonly path: string
   readonly content: string
   readonly sourceIds: readonly KnowledgeId[]
+}
+
+/** One unresolved link, with an optional edit covering its exact Markdown source span. */
+export type KnowledgeReferenceIssue = NonNullable<KnowledgeRead['referenceIssues']>[number] & {
+  readonly edit?: KnowledgeLinkEdit
 }
 
 /** Trusted deployment root, never accepted as an arbitrary browser path. */
@@ -198,18 +203,62 @@ function localReference(raw: string): boolean {
   return !/^[a-z][\w+.-]*:/iu.test(value) && !value.startsWith('//')
 }
 
+type GraphAdjacency = ReadonlyMap<KnowledgeId, ReadonlyMap<KnowledgeId, KnowledgeGraphEdge>>
+
+interface ReferenceIndex {
+  readonly outgoing: GraphAdjacency
+  readonly incoming: GraphAdjacency
+  readonly unresolved: ReadonlyMap<KnowledgeId, readonly string[]>
+  readonly issues: ReadonlyMap<KnowledgeId, readonly KnowledgeReferenceIssue[]>
+}
+
+interface GraphSelection {
+  readonly distances: ReadonlyMap<KnowledgeId, number>
+  readonly total: number
+}
+
+function* graphNeighbors(references: ReferenceIndex, id: KnowledgeId, relation: KnowledgeGraphQuery['relation'],
+  direction?: KnowledgeGraphQuery['direction']): IterableIterator<KnowledgeId> {
+  if (direction !== 'incoming') {
+    for (const [neighbor, edge] of references.outgoing.get(id) ?? []) {
+      if (relation === undefined || edge.kind === relation) yield neighbor
+    }
+  }
+  if (direction !== 'outgoing') {
+    for (const [neighbor, edge] of references.incoming.get(id) ?? []) {
+      if (relation === undefined || edge.kind === relation) yield neighbor
+    }
+  }
+}
+
+function projectGraphEdges(outgoing: GraphAdjacency, distances: ReadonlyMap<KnowledgeId, number>,
+  relation: KnowledgeGraphQuery['relation'], direction: KnowledgeGraphQuery['direction']): KnowledgeGraphEdge[] {
+  const edges: KnowledgeGraphEdge[] = []
+  for (const [source, distance] of distances) {
+    const adjacent = outgoing.get(source)
+    if (adjacent === undefined) continue
+    // A high-degree document need not enumerate edges to nodes outside the projection.
+    const targets = adjacent.size <= distances.size ? adjacent.keys() : distances.keys()
+    for (const target of targets) {
+      const edge = adjacent.get(target)
+      const targetDistance = distances.get(target)
+      if (edge === undefined || targetDistance === undefined || (relation !== undefined && edge.kind !== relation)) continue
+      if (direction === 'incoming' && distance <= targetDistance) continue
+      if (direction === 'outgoing' && distance >= targetDistance) continue
+      edges.push(edge)
+    }
+  }
+  return edges
+}
+
 /** Mutable index published only after its caller commits a source or metadata update. */
 export class KnowledgeIndex {
   private readonly generation = randomUUID()
   private revision = 0
   private readonly collectionNames = new Map<string, CollectionId>()
   private readonly documents = new Map<KnowledgeId, IndexedKnowledge>()
-  private readonly searchable = new Map<KnowledgeId, { title: string; metadata: string; content: string }>()
-  private references: {
-    readonly edges: readonly KnowledgeGraphEdge[]
-    readonly unresolved: ReadonlyMap<KnowledgeId, readonly string[]>
-    readonly issues: ReadonlyMap<KnowledgeId, NonNullable<KnowledgeRead['referenceIssues']>>
-  } | undefined
+  private readonly searchable = new Map<KnowledgeId, { title: string; name: string; metadata: string; content: string }>()
+  private references: ReferenceIndex | undefined
 
   /**
    * @param maxSearchResults - maximum records returned by one search page.
@@ -234,7 +283,7 @@ export class KnowledgeIndex {
     this.revision += 1
     const { document } = record
     this.documents.set(document.id, record)
-    this.searchable.set(document.id, { title: normalized(document.title),
+    this.searchable.set(document.id, { title: normalized(document.title), name: normalized(document.name),
       metadata: normalized([document.name, document.relativePath, document.category, ...document.tags].join('\n')),
       content: normalized(record.content) })
     this.references = undefined
@@ -250,6 +299,14 @@ export class KnowledgeIndex {
    * @returns records in insertion order.
    */
   records(): readonly IndexedKnowledge[] { return [...this.documents.values()] }
+
+  /**
+   * Resolve local links against all visible collections before selecting a health-check scope.
+   * @returns diagnostics and exact source edits by originating document.
+   */
+  referenceDiagnostics(): ReadonlyMap<KnowledgeId, readonly KnowledgeReferenceIssue[]> {
+    return this.referenceIndex().issues
+  }
 
   /**
    * Set explicit logical collection names used to resolve cross-library relative links.
@@ -278,30 +335,36 @@ export class KnowledgeIndex {
       failed: records.filter(record => record.document.status === 'failed').length }
   }
 
-  /** Search title, classification, filename, and complete admitted text using all query terms.
+  /** Search titles and filenames, or all indexed fields and admitted text.
    * @param request - optional collection/kind filters and bounded page.
    * @param maxBytes - complete UTF-8 response budget, when configured.
    * @param project - additional document metadata included before the byte budget is applied.
+   * @param policyMatches - current documents whose policy number equals the complete query.
    * @returns ranked matching metadata and the total before pagination.
    */
   search(
     request: KnowledgeSearch, maxBytes?: number, project?: (document: KnowledgeDocument) => KnowledgeSearchHit,
+    policyMatches?: ReadonlySet<KnowledgeId>,
   ): KnowledgeSearchResult {
     const limit = pageLimit(request.limit, this.maxSearchResults)
-    const signature = this.signature('search', request)
+    const signature = this.signature('search', request, policyMatches)
     const offset = request.cursor === undefined ? request.offset ?? 0 : this.cursorOffset(request.cursor, signature)
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('offset must be a non-negative integer.')
     if (request.cursor !== undefined && request.offset !== undefined) throw new Error('Use cursor or offset, not both.')
-    const found = this.matches(request)
-    const terms = this.terms(request)
-    const items = found.slice(offset, offset + limit).map((record) => {
+    const found = this.matches(request, policyMatches)
+    const patterns = request.field === 'title' ? [] : this.terms(request)
+      .map(term => RE2JS.compile(RE2JS.quote(term), RE2JS.CASE_INSENSITIVE))
+    const items = found.slice(offset, offset + limit).map<KnowledgeSearchHit>((record) => {
       const document = project === undefined ? record.document : project(record.document)
-      const positions = terms.map((term) => {
-        const match = RE2JS.compile(RE2JS.quote(term), RE2JS.CASE_INSENSITIVE).matcher(record.content)
-        return match.find() ? match.start() : -1
-      }).filter(position => position >= 0)
-      return positions.length === 0 ? document : { ...document,
-        match: knowledgeLocation(record.content, Math.min(...positions), terms[0]?.length ?? 1) }
+      let location: { offset: number; length: number } | undefined
+      for (const pattern of patterns) {
+        const match = pattern.matcher(record.content)
+        if (match.find() && (location === undefined || match.start() < location.offset)) {
+          location = { offset: match.start(), length: match.end() - match.start() }
+        }
+      }
+      return location === undefined ? document : { ...document,
+        match: knowledgeLocation(record.content, location.offset, location.length) }
     })
     const coverage = this.coverage(request)
     const page = (): KnowledgeSearchResult => {
@@ -309,9 +372,15 @@ export class KnowledgeIndex {
       return { items, total: found.length, nextOffset,
         nextCursor: nextOffset < found.length ? this.cursor(signature, nextOffset) : null,
         truncated: nextOffset < found.length, coverage,
-        outcome: found.length > 0 ? 'matches' : coverage.unparsed + coverage.unsupported + coverage.failed + coverage.warned > 0 ? 'incomplete' : 'no_match' }
+        outcome: found.length > 0 ? 'matches'
+          : request.field !== 'title' && coverage.unparsed + coverage.unsupported + coverage.failed + coverage.warned > 0 ? 'incomplete'
+            : 'no_match' }
     }
     while (maxBytes !== undefined && Buffer.byteLength(JSON.stringify(page())) > maxBytes && items.length > 1) items.pop()
+    if (maxBytes !== undefined && Buffer.byteLength(JSON.stringify(page())) > maxBytes && items[0]?.policy !== undefined) {
+      const { policy: _policy, ...document } = items[0]
+      items[0] = document
+    }
     if (maxBytes !== undefined && Buffer.byteLength(JSON.stringify(page())) > maxBytes) throw new Error('One search result exceeds the response budget; increase maxResponseBytes.')
     return page()
   }
@@ -400,9 +469,10 @@ export class KnowledgeIndex {
     return page()
   }
 
-  private signature(kind: string, request: KnowledgeSearch | KnowledgeGrep): string {
+  private signature(kind: string, request: KnowledgeSearch | KnowledgeGrep, policyMatches?: ReadonlySet<KnowledgeId>): string {
     const { cursor: _cursor, offset: _offset, limit: _limit, maxBytes: _bytes, ...fields } = request as KnowledgeSearch
-    return createHash('sha256').update(JSON.stringify([kind, Object.entries(fields).sort(([a], [b]) => a.localeCompare(b))])).digest('hex')
+    return createHash('sha256').update(JSON.stringify([kind, Object.entries(fields).sort(([a], [b]) => a.localeCompare(b)),
+      policyMatches === undefined ? [] : [...policyMatches].sort()])).digest('hex')
   }
 
   private cursor(signature: string, offset: number): KnowledgeCursor {
@@ -419,12 +489,13 @@ export class KnowledgeIndex {
     return Number(entry.offset)
   }
 
-  private filtered(request: KnowledgeSearch): IndexedKnowledge[] {
-    return [...this.documents.values()].filter(({ document }) =>
+  private filtered(request: KnowledgeSearch, candidates: Iterable<IndexedKnowledge> = this.documents.values()): IndexedKnowledge[] {
+    const extension = request.extension?.replace(/^\./u, '').toLowerCase()
+    return [...candidates].filter(({ document }) =>
       (request.collectionId === undefined || document.collectionId === request.collectionId)
       && (request.kind === undefined || document.kind === request.kind)
-        && (request.category === undefined || document.category === request.category)
-      && (request.extension === undefined || document.extension === request.extension.replace(/^\./u, '').toLowerCase()))
+      && (request.category === undefined || document.category === request.category)
+      && (extension === undefined || document.extension === extension))
   }
 
   private terms(request: KnowledgeSearch): string[] {
@@ -439,74 +510,131 @@ export class KnowledgeIndex {
   read(id: KnowledgeId): KnowledgeRead {
     const record = this.documents.get(id)
     if (record === undefined) throw new Error(`Unknown knowledge document: ${id}`)
-    const edges = this.edges()
-    const related = (ids: readonly KnowledgeId[]): KnowledgeDocument[] => [...new Set(ids)]
+    const references = this.referenceIndex()
+    const related = (ids: Iterable<KnowledgeId>): KnowledgeDocument[] => [...ids]
       .map(key => this.documents.get(key)?.document).filter((value): value is KnowledgeDocument => value !== undefined)
     return { document: record.document, content: record.content,
-      links: related(edges.filter(edge => edge.source === id).map(edge => edge.target)),
-      backlinks: related(edges.filter(edge => edge.target === id).map(edge => edge.source)),
-      unresolvedLinks: this.references?.unresolved.get(id) ?? [], referenceIssues: this.references?.issues.get(id) ?? [] }
+      links: related(references.outgoing.get(id)?.keys() ?? []),
+      backlinks: related(references.incoming.get(id)?.keys() ?? []),
+      unresolvedLinks: references.unresolved.get(id) ?? [],
+      referenceIssues: (references.issues.get(id) ?? []).map(({ edit: _edit, ...issue }) => issue) }
   }
 
-  /** Project a bounded graph of actual references; a focused page is always included before its filtered neighbors.
-   * @param request - optional focus identity, collection and text filters, and node bound.
+  /** Project bounded connections or the neighborhood of one document using the resolved-reference index.
+   * @param request - focus, collection and text scope, relations and node limit.
+   * @param policyMatches - current documents whose policy number equals the complete query.
    * @returns actual links and a truncation flag when matching documents were omitted.
    */
-  graph(request: KnowledgeGraphQuery): KnowledgeGraph {
+  graph(request: KnowledgeGraphQuery, policyMatches?: ReadonlySet<KnowledgeId>): KnowledgeGraph {
     const limit = pageLimit(request.limit, this.maxGraphNodes)
-    const edges = this.edges()
-    const degree = new Map<KnowledgeId, number>()
-    for (const edge of edges) {
-      degree.set(edge.source, (degree.get(edge.source) ?? 0) + 1)
-      degree.set(edge.target, (degree.get(edge.target) ?? 0) + 1)
-    }
-    let found = this.matches({ query: request.query ?? '',
-      ...(request.mode === undefined ? {} : { mode: request.mode }),
-      ...(request.collectionId === undefined ? {} : { collectionId: request.collectionId }),
-      ...(request.kind === undefined ? {} : { kind: request.kind }),
-      ...(request.category === undefined ? {} : { category: request.category }),
-      ...(request.extension === undefined ? {} : { extension: request.extension }) })
-    if (request.query === undefined || request.query.trim() === '') {
-      found.sort((left, right) => (degree.get(right.document.id) ?? 0) - (degree.get(left.document.id) ?? 0)
+    const references = this.referenceIndex()
+    const { field, ...scope } = request
+    const search = { ...scope, query: request.query ?? '', ...(field === undefined ? {} : { field }) }
+    const rank = (candidates?: Iterable<IndexedKnowledge>): IndexedKnowledge[] => {
+      const found = this.matches(search, policyMatches, candidates)
+      if (search.query.trim() !== '') return found
+      const degree = (id: KnowledgeId): number =>
+        (references.outgoing.get(id)?.size ?? 0) + (references.incoming.get(id)?.size ?? 0)
+      return found.sort((left, right) => degree(right.document.id) - degree(left.document.id)
         || Number(right.document.kind === 'wiki') - Number(left.document.kind === 'wiki'))
     }
-    if (request.focus !== undefined) {
-      const focused = this.documents.get(request.focus)
-      if (focused === undefined) throw new Error(`Unknown knowledge document: ${request.focus}`)
-      const neighbors = new Set<KnowledgeId>()
-      for (const edge of edges) {
-        if (edge.source === request.focus) neighbors.add(edge.target)
-        if (edge.target === request.focus) neighbors.add(edge.source)
-      }
-      found = [focused, ...found.filter(record => record.document.id !== request.focus && neighbors.has(record.document.id))]
-    }
-    const selected = found.slice(0, limit)
-    const ids = new Set(selected.map(record => record.document.id))
+    const { distances, total } = request.focus === undefined
+      ? this.graphOverview(rank().map(({ document }) => document.id), request, references, limit)
+      : this.graphNeighborhood(request.focus, request, references, limit, rank)
+    const omittedNodes = total - distances.size
+    const direction = request.focus === undefined ? undefined : request.direction
     return {
-      nodes: selected.map(({ document }) => ({ id: document.id, title: document.title,
-        collectionId: document.collectionId, kind: document.kind, category: document.category })),
-      edges: edges.filter(edge => ids.has(edge.source) && ids.has(edge.target)),
-      truncated: found.length > limit,
+      nodes: [...distances.keys()].map((id) => {
+        const document = this.documents.get(id)?.document
+        if (document === undefined) throw new Error(`Unknown knowledge document: ${id}`)
+        return { id, title: document.title, collectionId: document.collectionId, kind: document.kind, category: document.category }
+      }),
+      edges: projectGraphEdges(references.outgoing, distances, request.relation, direction),
+      truncated: omittedNodes > 0,
+      ...(omittedNodes > 0 ? { omittedNodes } : {}),
     }
   }
 
-  private matches(request: KnowledgeSearch): IndexedKnowledge[] {
+  private graphOverview(ranked: readonly KnowledgeId[], request: KnowledgeGraphQuery, references: ReferenceIndex,
+    limit: number): GraphSelection {
+    const matching = new Set(ranked)
+    const distances = new Map<KnowledgeId, number>()
+    const isolated: KnowledgeId[] = []
+    let connected = 0
+    for (const id of ranked) {
+      if (request.connectedOnly !== true && distances.size === limit) break
+      let partner: KnowledgeId | undefined
+      for (const neighbor of graphNeighbors(references, id, request.relation)) {
+        if (!matching.has(neighbor)) continue
+        partner = neighbor
+        if (distances.size !== limit - 1 || limit === 1 || distances.has(neighbor)) break
+      }
+      if (partner === undefined) {
+        if (isolated.length < limit) isolated.push(id)
+        continue
+      }
+      connected += 1
+      if (distances.has(id) || distances.size === limit) continue
+      if (limit > 1 && distances.size === limit - 1 && !distances.has(partner)) continue
+      distances.set(id, 0)
+      if (distances.size < limit) distances.set(partner, 0)
+    }
+    if (request.connectedOnly !== true) {
+      for (const id of isolated) {
+        if (distances.size === limit) break
+        distances.set(id, 0)
+      }
+    }
+    return { distances, total: request.connectedOnly === true ? connected : ranked.length }
+  }
+
+  private graphNeighborhood(focus: KnowledgeId, request: KnowledgeGraphQuery, references: ReferenceIndex, limit: number,
+    rank: (candidates: Iterable<IndexedKnowledge>) => IndexedKnowledge[]): GraphSelection {
+    if (!this.documents.has(focus)) throw new Error(`Unknown knowledge document: ${focus}`)
+    const depth = request.depth ?? 1
+    if (depth !== 1 && depth !== 2) throw new Error('Knowledge graph depth must be one or two.')
+    const distances = new Map([[focus, 0]])
+    const visited = new Set([focus])
+    let frontier = [focus]
+    let total = 1
+    for (let distance = 1; distance <= depth && frontier.length > 0; distance += 1) {
+      const candidates: IndexedKnowledge[] = []
+      for (const id of frontier) {
+        for (const neighbor of graphNeighbors(references, id, request.relation, request.direction)) {
+          if (visited.has(neighbor)) continue
+          visited.add(neighbor)
+          const record = this.documents.get(neighbor)
+          if (record !== undefined) candidates.push(record)
+        }
+      }
+      frontier = rank(candidates).map(({ document }) => document.id)
+      total += frontier.length
+      for (const id of frontier.slice(0, limit - distances.size)) distances.set(id, distance)
+    }
+    return { distances, total }
+  }
+
+  private matches(request: KnowledgeSearch, policyMatches?: ReadonlySet<KnowledgeId>,
+    candidates?: Iterable<IndexedKnowledge>): IndexedKnowledge[] {
+    if (request.field !== undefined && request.field !== 'all' && request.field !== 'title') throw new Error('Unknown knowledge search field.')
+    const titleOnly = request.field === 'title'
     const terms = this.terms(request)
     const found: { record: IndexedKnowledge; score: number }[] = []
-    for (const record of this.documents.values()) {
+    for (const record of this.filtered(request, candidates)) {
       const { document } = record
-      if (request.collectionId !== undefined && document.collectionId !== request.collectionId) continue
-      if (request.kind !== undefined && document.kind !== request.kind) continue
-      if (request.category !== undefined && document.category !== request.category) continue
-      if (request.extension !== undefined && document.extension !== request.extension.replace(/^\./u, '').toLowerCase()) continue
-      const text = this.searchable.get(document.id) as { title: string; metadata: string; content: string }
+      if (!titleOnly && policyMatches?.has(document.id)) {
+        found.push({ record, score: 5 * terms.length })
+        continue
+      }
+      const text = this.searchable.get(document.id)
+      if (text === undefined) throw new Error(`Search fields are missing for knowledge document: ${document.id}`)
       let score = 0
       let matches = true
       let matched = 0
       for (const term of terms) {
         if (text.title.includes(term)) { score += 4; matched += 1 }
-        else if (text.metadata.includes(term)) { score += 2; matched += 1 }
-        else if (text.content.includes(term)) { score += 1; matched += 1 }
+        else if ((titleOnly ? text.name : text.metadata).includes(term)) { score += 2; matched += 1 }
+        else if (!titleOnly && text.content.includes(term)) { score += 1; matched += 1 }
         else if (request.mode !== 'any') { matches = false; break }
       }
       if (matches && (request.mode !== 'any' || terms.length === 0 || matched > 0)) found.push({ record, score })
@@ -530,8 +658,8 @@ export class KnowledgeIndex {
       || left.record.document.id.localeCompare(right.record.document.id, 'en')).map(({ record }) => record)
   }
 
-  private edges(): readonly KnowledgeGraphEdge[] {
-    if (this.references !== undefined) return this.references.edges
+  private referenceIndex(): ReferenceIndex {
+    if (this.references !== undefined) return this.references
     const paths = new Map<string, KnowledgeId[]>()
     const names = new Map<string, KnowledgeId[]>()
     const globalNames = new Map<string, KnowledgeId[]>()
@@ -555,7 +683,7 @@ export class KnowledgeIndex {
     }
     const edges = new Map<string, KnowledgeGraphEdge>()
     const unresolved = new Map<KnowledgeId, readonly string[]>()
-    const issues = new Map<KnowledgeId, NonNullable<KnowledgeRead['referenceIssues']>>()
+    const issues = new Map<KnowledgeId, readonly KnowledgeReferenceIssue[]>()
     const addEdge = (source: KnowledgeId, target: KnowledgeId, kind: KnowledgeGraphEdge['kind']): void => {
       if (source === target) return
       const key = JSON.stringify([source, target])
@@ -564,7 +692,7 @@ export class KnowledgeIndex {
     for (const record of this.documents.values()) {
       const document = record.document
       const missing = new Set<string>()
-      const diagnostics: NonNullable<KnowledgeRead['referenceIssues']>[number][] = []
+      const diagnostics: KnowledgeReferenceIssue[] = []
       for (const target of record.sourceIds) {
         if (this.documents.has(target)) addEdge(document.id, target, 'source')
         else missing.add(target)
@@ -607,13 +735,26 @@ export class KnowledgeIndex {
         if (resolved !== undefined) addEdge(document.id, resolved, this.documents.get(resolved)?.document.kind === 'source' ? 'source' : 'link')
         else {
           missing.add(raw)
-          diagnostics.push({ target: raw, reason: ambiguous ? 'ambiguous' : rootRelative.startsWith('../') && collection === undefined ? 'outside' : 'missing', line: reference.line })
+          const reason = ambiguous ? 'ambiguous' : rootRelative.startsWith('../') && collection === undefined ? 'outside' : 'missing'
+          diagnostics.push({ target: raw, reason, line: reference.line,
+            ...(reference.edit === undefined ? {} : { edit: reference.edit }) })
         }
       }
       if (missing.size > 0) unresolved.set(document.id, [...missing])
       if (diagnostics.length > 0) issues.set(document.id, diagnostics)
     }
-    this.references = { edges: [...edges.values()], unresolved, issues }
-    return this.references.edges
+    const outgoing = new Map<KnowledgeId, Map<KnowledgeId, KnowledgeGraphEdge>>()
+    const incoming = new Map<KnowledgeId, Map<KnowledgeId, KnowledgeGraphEdge>>()
+    const addNeighbor = (adjacency: typeof outgoing, id: KnowledgeId, neighbor: KnowledgeId, edge: KnowledgeGraphEdge): void => {
+      const current = adjacency.get(id)
+      if (current === undefined) adjacency.set(id, new Map([[neighbor, edge]]))
+      else current.set(neighbor, edge)
+    }
+    for (const edge of edges.values()) {
+      addNeighbor(outgoing, edge.source, edge.target, edge)
+      addNeighbor(incoming, edge.target, edge.source, edge)
+    }
+    this.references = { outgoing, incoming, unresolved, issues }
+    return this.references
   }
 }

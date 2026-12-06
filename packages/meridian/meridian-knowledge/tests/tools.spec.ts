@@ -3,8 +3,11 @@
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as knowledgeTools from '../src/tools.ts'
 import type {
@@ -21,15 +24,17 @@ const DOCUMENT: KnowledgeDocument = {
 }
 
 function stubLibrary() {
+  const read = vi.fn(async (_id: KnowledgeId): Promise<KnowledgeRead> => ({
+    document: DOCUMENT, content: '第一条财政支出。第二条适用条件。', links: [], backlinks: [], unresolvedLinks: [],
+  }))
   return {
     catalog: vi.fn(() => ({
       collections: [{ id: COLLECTION, name: '政策库', documents: 1, sources: 0, wikiPages: 1, ready: 1 }],
       uploadBytes: 1024, documentTextCharacters: 1000,
     })),
     search: vi.fn((_query: KnowledgeSearch) => ({ items: [DOCUMENT], total: 1 })),
-    read: vi.fn(async (_id: KnowledgeId): Promise<KnowledgeRead> => ({
-      document: DOCUMENT, content: '第一条财政支出。第二条适用条件。', links: [], backlinks: [], unresolvedLinks: [],
-    })),
+    read,
+    readForAgent: (id: KnowledgeId) => read(id),
     parse: vi.fn(async (_id: KnowledgeId) => DOCUMENT),
     classify: vi.fn(async (request: KnowledgeClassification) => ({
       ...DOCUMENT, category: request.category, tags: request.tags,
@@ -43,14 +48,16 @@ function stubLibrary() {
 async function fixture(config: knowledgeTools.Config = {}) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  ctx.tools.setRoot(new NativeToolRegistry())
   const library = stubLibrary()
   ctx.provide('meridianKnowledge', library)
   const fiber = ctx.plugin(knowledgeTools, config)
   await fiber
   let sequence = 0
-  const call = (name: string, args: unknown, signal = new AbortController().signal) => ctx.tools.execute({
+  const call = (name: string, args: unknown, signal = new AbortController().signal) => executeModelToolFixture(ctx, {
     name, arguments: args, signal, callId: ToolCallId(`knowledge-test-${String(++sequence)}`),
   })
   return { ctx, fiber, library, call }
@@ -77,14 +84,14 @@ describe('shared knowledge tools', () => {
 
   it('publishes model descriptions and removes every tool with its plugin fiber', async () => {
     const { ctx, fiber } = await fixture()
-    const schemas = ctx.tools.schemas()
+    const { tools: schemas } = await ctx.systemPrompt.assemble()
     expect(schemas.map(schema => schema.name)).toEqual([
-      'knowledge_list', 'knowledge_search', 'knowledge_read', 'knowledge_parse', 'knowledge_classify', 'knowledge_write_wiki',
-      'knowledge_index', 'knowledge_rules_draft', 'knowledge_open', 'knowledge_grep', 'knowledge_outline', 'knowledge_curate',
+      'knowledge_classify', 'knowledge_curate', 'knowledge_grep', 'knowledge_index', 'knowledge_list', 'knowledge_open',
+      'knowledge_outline', 'knowledge_parse', 'knowledge_read', 'knowledge_rules_draft', 'knowledge_search', 'knowledge_write_wiki',
     ])
     await expect(`${JSON.stringify(schemas, null, 2)}\n`).toMatchFileSnapshot('./expected/knowledge-tools.json')
     await fiber.dispose()
-    expect(ctx.tools.schemas()).toEqual([])
+    expect((await ctx.systemPrompt.assemble()).tools).toEqual([])
   })
 
   it('returns collection counts and search citations without server absolute paths', async () => {

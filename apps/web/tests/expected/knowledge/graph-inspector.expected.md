@@ -1,0 +1,41 @@
+- region "知识图谱":
+  - heading "当前聚焦：项目甲" [level=3]
+  - text: 3 个节点 · 2 条关联
+  - button "查看整个范围"
+  - text: 关系类型
+  - combobox "关系类型":
+    - option "全部关系" [selected]
+    - option "Wiki 链接"
+    - option "来源引用"
+  - text: 关系方向
+  - combobox "关系方向":
+    - option "双向"
+    - option "引用此资料"
+    - option "此资料引用" [selected]
+  - text: 关联深度
+  - combobox "关联深度":
+    - option "1 跳"
+    - option "2 跳" [selected]
+  - region "可缩放和拖动的知识图谱"
+  - button "缩小"
+  - button "放大"
+  - button "适应画布"
+  - list "图谱图例":
+    - listitem: 原文
+    - listitem: Wiki
+    - listitem: Wiki 链接
+    - listitem: 来源引用
+  - paragraph: 单击节点查看关系，双击打开资料。拖动画布移动，或聚焦画布后用方向键移动、用 + 和 - 缩放。
+  - complementary "图谱资料浏览":
+    - navigation "图谱资料浏览":
+      - button "图谱中的资料"
+      - button "关系详情" [pressed]
+    - region "关系详情":
+      - text: Wiki
+      - heading "项目甲" [level=4]
+      - paragraph: 项目预算
+      - button "打开资料"
+      - heading "图中关联 · 1 条" [level=4]
+      - list:
+        - listitem:
+          - button "政策乙 此资料引用 · Wiki 链接"

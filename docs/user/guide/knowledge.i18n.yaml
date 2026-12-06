@@ -3,32 +3,38 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/knowledge.md
 /use-the-shared-knowledge-library:
-  en: 82a9075558248fa7
-  zh: 195adce8c18e30fb
+  en: 3bc448b51f3bd201
+  zh: f27e9dc69b605894
 /use-the-shared-knowledge-library/find-and-read-documents:
-  en: c02f77107b3227f1
-  zh: 47711afa966b115f
+  en: 10b5e28053570118
+  zh: 1531e3badf2f20c7
+/use-the-shared-knowledge-library/ask-the-knowledge-library:
+  en: 40e2acdf910b68e0
+  zh: f49226a2ff4226d0
 /use-the-shared-knowledge-library/configure-collection-guidance:
   en: ec6f33b7dc21c53d
   zh: 39a18931f38c09ef
 /use-the-shared-knowledge-library/agent-managed-organization:
-  en: 9bf53146e12acc5c
-  zh: f3e541c2a45f52ea
+  en: c4cc84aaf912c906
+  zh: f549620f1c7360b0
 /use-the-shared-knowledge-library/add-original-files:
-  en: bff8d358859d0292
-  zh: 396b3d188dfaee2f
+  en: 68bbfc785b7c0591
+  zh: b76c20d8f0abbaf4
+/use-the-shared-knowledge-library/check-library-health:
+  en: a6f4b9b0c32d47ee
+  zh: 9a9c3720f5ef9379
 /use-the-shared-knowledge-library/delete-and-restore-documents:
-  en: 260aa07a64964b3e
-  zh: 75f94c42a154a93b
+  en: 1674ab368f22c449
+  zh: 7bd2a17d1b0eda7f
 /use-the-shared-knowledge-library/explore-the-graph:
-  en: 2c1e14fa1b0a50af
-  zh: b92699c92ba8fb3e
+  en: 04dafc0d83baaee7
+  zh: b500627a24ed00d6
 /use-the-shared-knowledge-library/build-a-wiki-with-an-agent:
   en: d9ee29bcd41904d5
   zh: b3db56f617304c90
 /use-the-shared-knowledge-library/mount-existing-libraries:
-  en: b1ba5c28d6421827
-  zh: 6490b20c4fdd18df
+  en: 1b1b71ee3ed09390
+  zh: 0a50538505d33c54
 /use-the-shared-knowledge-library/continue:
   en: a721f42efc7beb40
   zh: 912ddc3c9696a805

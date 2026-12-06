@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto'
 import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
-import type { TextItem } from 'pdfjs-dist/types/src/display/api.js'
+import type { PDFDocumentProxy, PDFPageProxy, TextItem } from 'pdfjs-dist/types/src/display/api.js'
+import type { ImageAttachmentLimits, ImageMediaType, SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { OfficeSourceKey, OfficeKitRequest, OfficeKitResult } from '@deepseek-ai/dsh-office-kit/types'
 
@@ -14,6 +15,7 @@ export interface ExtractRequest {
   readonly maxBytes: number
   readonly maxChars: number
   readonly maxPages: number
+  readonly minImagePagePercent: number
   readonly signal: AbortSignal
   readonly officeKit?: {
     /**
@@ -25,7 +27,7 @@ export interface ExtractRequest {
   }
 }
 
-/** Selectable text and explicit limitations; OCR is never inferred from a successful file read. */
+/** Selectable text and formats that require visual recognition. */
 export interface ExtractResult {
   readonly text: string
   readonly status: 'ready' | 'needs-ocr' | 'unsupported'
@@ -35,6 +37,14 @@ export interface ExtractResult {
 
 const textExtensions = new Set(['.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.jsonl', '.xml', '.yaml', '.yml', '.log'])
 const imageExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.tif', '.tiff', '.bmp', '.heic'])
+const visualMediaTypes = new Map<string, ImageMediaType>([
+  ['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'],
+  ['gif', 'image/gif'], ['webp', 'image/webp'],
+])
+const officeExtensions = new Set(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'])
+const scanWarning = 'Pages without selectable text'
+const imagePageWarning = 'Pages with substantial raster images'
+const emptyPdfWarning = 'No selectable PDF text was found'
 const hiddenElements = new Set(['script', 'style', 'noscript', 'template', 'iframe', 'object', 'embed', 'head'])
 const blockElements = new Set(['address', 'article', 'aside', 'blockquote', 'br', 'dd', 'div', 'dl', 'dt', 'figcaption', 'figure', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'tr', 'ul'])
 
@@ -70,9 +80,9 @@ function htmlText(html: string, maxChars: number): { text: string; truncated: bo
   return { text: result.text, truncated: result.truncated || stack.length > 0 || text.length > maxChars }
 }
 
-async function pdfText(bytes: Uint8Array, request: ExtractRequest): Promise<ExtractResult> {
+async function withPdf<T>(bytes: Uint8Array, signal: AbortSignal, use: (pdf: PDFDocumentProxy) => Promise<T>): Promise<T> {
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-  request.signal.throwIfAborted()
+  signal.throwIfAborted()
   const resources = import.meta.resolve('pdfjs-dist/package.json')
   // PDF.js's Node reader requires filesystem paths with a trailing slash, including on Windows.
   const cMapUrl = `${fileURLToPath(new URL('cmaps', resources))}/`
@@ -85,43 +95,134 @@ async function pdfText(bytes: Uint8Array, request: ExtractRequest): Promise<Extr
     // The operation awaits this same cleanup promise; the event dispatcher cannot await it.
     void Promise.allSettled([destroy()])
   }
-  request.signal.addEventListener('abort', onAbort, { once: true })
+  signal.addEventListener('abort', onAbort, { once: true })
   try {
     const pdf = await task.promise
-    request.signal.throwIfAborted()
+    signal.throwIfAborted()
+    return await use(pdf)
+  } catch (error) {
+    signal.throwIfAborted()
+    throw error
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+    await destroy()
+  }
+}
+
+type PdfBox = [left: number, bottom: number, right: number, top: number]
+type PdfMatrix = [a: number, b: number, c: number, d: number, e: number, f: number]
+
+function boxArea([left, bottom, right, top]: PdfBox): number {
+  return (right - left) * (top - bottom)
+}
+
+async function hasSubstantialRaster(page: PDFPageProxy, minImagePagePercent: number, signal: AbortSignal): Promise<boolean> {
+  const { AnnotationMode, OPS, Util } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  signal.throwIfAborted()
+  const { fnArray, argsArray } = await page.getOperatorList({ annotationMode: AnnotationMode.DISABLE })
+  signal.throwIfAborted()
+  const pageBox = page.view as PdfBox
+  const minArea = boxArea(pageBox) * (minImagePagePercent / 100)
+  let matrix: PdfMatrix = [1, 0, 0, 1, 0, 0]
+  const saved: PdfMatrix[] = []
+  // PDF image operators paint a unit square in the current transformation.
+  function coversPage(imageMatrix: PdfMatrix): boolean {
+    const [a, b, c, d] = imageMatrix
+    if (Math.abs(a * d - b * c) < minArea) return false
+    const bounds = [Infinity, Infinity, -Infinity, -Infinity]
+    Util.axialAlignedBoundingBox([0, 0, 1, 1], imageMatrix, bounds)
+    const clipped = Util.intersect(pageBox, bounds) as PdfBox | null
+    return clipped !== null && boxArea(clipped) >= minArea
+  }
+  for (const [index, operation] of fnArray.entries()) {
+    const args = argsArray[index]
+    switch (operation) {
+      case OPS.save:
+      case OPS.paintFormXObjectBegin:
+        saved.push(matrix)
+        if (operation === OPS.paintFormXObjectBegin && args[0]) matrix = Util.transform(matrix, args[0]) as PdfMatrix
+        break
+      case OPS.restore:
+      case OPS.paintFormXObjectEnd:
+        matrix = saved.pop() ?? matrix
+        break
+      case OPS.transform:
+        matrix = Util.transform(matrix, args) as PdfMatrix
+        break
+      case OPS.paintImageXObject:
+      case OPS.paintInlineImageXObject:
+      case OPS.paintImageMaskXObject:
+        if (coversPage(matrix)) return true
+        break
+    }
+  }
+  return false
+}
+
+async function pdfPageEvidence(
+  pdf: PDFDocumentProxy, pageNumber: number, { signal, minImagePagePercent }: ExtractRequest, maxChars: number,
+): Promise<{ text: string; visual?: 'missing-text' | 'image' }> {
+  signal.throwIfAborted()
+  const page = await pdf.getPage(pageNumber)
+  try {
+    const content = await page.getTextContent({ includeMarkedContent: false })
+    signal.throwIfAborted()
+    let body = ''
+    // PDF.js returns only text items when marked content is disabled.
+    for (const item of content.items as TextItem[]) {
+      const value = body === '' ? item.str.trimStart() : item.str
+      if (value === '' && body === '') continue
+      body += (value + (item.hasEOL ? '\n' : ' ')).slice(0, maxChars + 1 - body.length)
+      if (body.length > maxChars) break
+    }
+    const text = body.trim()
+    if (text === '') return { text, visual: 'missing-text' }
+    return await hasSubstantialRaster(page, minImagePagePercent, signal) ? { text, visual: 'image' } : { text }
+  } finally { page.cleanup() }
+}
+
+function pdfText(bytes: Uint8Array, request: ExtractRequest): Promise<ExtractResult> {
+  return withPdf(bytes, request.signal, async (pdf) => {
     let text = ''
     let truncated = pdf.numPages > request.maxPages
     const blankPages: number[] = []
+    const imagePages: number[] = []
+    let hasText = false
     for (let n = 1; n <= Math.min(pdf.numPages, request.maxPages); n += 1) {
-      request.signal.throwIfAborted()
-      const page = await pdf.getPage(n)
-      try {
-        const content = await page.getTextContent({ includeMarkedContent: false })
-        request.signal.throwIfAborted()
-        let body = ''
-        // PDF.js returns only text items when marked content is disabled.
-        for (const item of content.items as TextItem[]) {
-          body += (item.str + (item.hasEOL ? '\n' : ' ')).slice(0, request.maxChars + 1 - body.length)
-          if (body.length > request.maxChars) break
-        }
-        if (body.trim().length === 0) { blankPages.push(n); continue }
-        const next = bounded(`${text}${text ? '\n\n' : ''}## Page ${n}\n\n${body.trim()}`, request.maxChars)
-        text = next.text
-        if (next.truncated) { truncated = true; break }
-      } finally { page.cleanup() }
+      const { text: body, visual } = await pdfPageEvidence(pdf, n, request, request.maxChars)
+      if (visual === 'missing-text') { blankPages.push(n); continue }
+      if (visual === 'image') imagePages.push(n)
+      hasText = true
+      if (text.length >= request.maxChars) { truncated = true; continue }
+      const next = bounded(`${text}${text ? '\n\n' : ''}## Page ${n}\n\n${body}`, request.maxChars)
+      text = next.text
+      truncated ||= next.truncated || body.length > request.maxChars
     }
-    if (text.length === 0) return { text, status: 'needs-ocr', truncated,
-      error: 'No selectable PDF text was found within the extraction limits. OCR is required to read scanned pages.' }
-    return { text, status: 'ready', truncated, ...(blankPages.length === 0 ? {} : {
-      error: `Pages without selectable text require OCR if they contain scanned content: ${blankPages.join(', ')}.`,
-    }) }
-  } catch (error) {
-    request.signal.throwIfAborted()
-    throw error
-  } finally {
-    request.signal.removeEventListener('abort', onAbort)
-    await destroy()
-  }
+    if (!hasText) return { text, status: 'needs-ocr', truncated,
+      error: `${emptyPdfWarning} within the extraction limits. Scanned pages require visual recognition.` }
+    const warnings: string[] = []
+    if (blankPages.length > 0) warnings.push(`${scanWarning} require visual recognition when scanned: ${blankPages.join(', ')}.`)
+    if (imagePages.length > 0) warnings.push(`${imagePageWarning} require visual recognition alongside selectable text: ${imagePages.join(', ')}.`)
+    return { text, status: 'ready', truncated, ...warnings.length === 0 ? {} : { error: warnings.join(' ') } }
+  })
+}
+
+function convertOffice(request: ExtractRequest, extension: OfficeKitRequest['extension'],
+  officeKit: NonNullable<ExtractRequest['officeKit']>): Promise<OfficeKitResult> {
+  const version = createHash('sha256').update(request.bytes).digest('hex')
+  return officeKit.convert({
+    extension, priority: 'foreground',
+    source: { key: brandString<OfficeSourceKey>(JSON.stringify(['knowledge', request.path])), version,
+      bytes: request.bytes.byteLength,
+      read(signal, maxBytes) {
+        return Promise.resolve().then(() => {
+          signal.throwIfAborted()
+          if (request.bytes.byteLength > maxBytes) throw new Error('Document exceeds the Office conversion byte reservation.')
+          return { bytes: Uint8Array.from(request.bytes), version }
+        })
+      },
+    },
+  }, request.signal)
 }
 
 /**
@@ -142,29 +243,111 @@ export async function extractDocument(request: ExtractRequest): Promise<ExtractR
     return { ...result, status: 'ready' }
   }
   if (extension === '.pdf') return pdfText(request.bytes, request)
-  if (extension === '.doc' || extension === '.docx' || extension === '.xls'
-    || extension === '.xlsx' || extension === '.ppt' || extension === '.pptx') {
-    if (!request.officeKit) return { text: '', status: 'unsupported', truncated: false,
+  if (officeExtensions.has(extension.slice(1))) {
+    if (request.officeKit === undefined) return { text: '', status: 'unsupported', truncated: false,
       error: 'Office extraction requires the configured Office-to-PDF provider.' }
-    const version = createHash('sha256').update(request.bytes).digest('hex')
-    const converted = await request.officeKit.convert({
-      extension: extension.slice(1) as OfficeKitRequest['extension'], priority: 'foreground',
-      source: { key: brandString<OfficeSourceKey>(JSON.stringify(['knowledge', request.path])), version,
-        bytes: request.bytes.byteLength,
-        read(signal, maxBytes) {
-          return Promise.resolve().then(() => {
-            signal.throwIfAborted()
-            if (request.bytes.byteLength > maxBytes) throw new Error('Document exceeds the Office conversion byte reservation.')
-            return { bytes: Uint8Array.from(request.bytes), version }
-          })
-        },
-      },
-    }, request.signal)
+    const converted = await convertOffice(request, extension.slice(1) as OfficeKitRequest['extension'], request.officeKit)
     request.signal.throwIfAborted()
     return pdfText(converted.pdf, request)
   }
   if (imageExtensions.has(extension)) return { text: '', status: 'needs-ocr', truncated: false,
-    error: 'Image originals are preserved. OCR is required to extract their text.' }
+    error: 'Image originals are preserved. Visual recognition is required to read supported raster images.' }
   return { text: '', status: 'unsupported', truncated: false,
     error: 'This file format is preserved but has no configured text extractor.' }
+}
+
+/**
+ * Check whether an indexed source needs visual input alongside any extracted text.
+ * @param document - indexed source metadata, with its latest extraction diagnostic when available.
+ * @returns whether automatic organization can open the image or render scanned pages.
+ */
+export function needsVisualSource(document: { extension: string; error?: string }): boolean {
+  return visualMediaTypes.has(document.extension) || (
+    (document.extension === 'pdf' || officeExtensions.has(document.extension)) &&
+    (document.error?.startsWith(scanWarning) === true || document.error?.startsWith(emptyPdfWarning) === true
+      || document.error?.startsWith(imagePageWarning) === true))
+}
+
+/** Visual pages opened for the lifetime of a single organization task. */
+export interface VisualSource {
+  /** One-based pages that require recognition. A standalone image counts as page one. */
+  readonly pages: readonly number[]
+  /**
+   * @param page - one of the available page numbers.
+   * @param signal - cancellation for rendering.
+   * @returns encoded raster for attachment admission.
+   */
+  image(page: number, signal: AbortSignal): Promise<SaveImageAttachment>
+}
+
+interface PdfSurface {
+  canvas: HTMLCanvasElement & { toBuffer(format: 'image/png'): Buffer }
+}
+
+async function renderPage(
+  pdf: PDFDocumentProxy, number: number, name: string, limits: ImageAttachmentLimits, dpi: number, signal: AbortSignal,
+): Promise<SaveImageAttachment> {
+  signal.throwIfAborted()
+  const page = await pdf.getPage(number)
+  // PDF.js exposes the Node factory through the same proxy as the browser factory.
+  const factory = pdf.canvasFactory as { create(width: number, height: number): PdfSurface; destroy(surface: PdfSurface): void }
+  let surface: PdfSurface | undefined
+  try {
+    signal.throwIfAborted()
+    const { width, height } = page.getViewport({ scale: 1 })
+    const scale = Math.min(dpi / 72, limits.maxImageDimension / Math.max(width, height),
+      Math.sqrt(limits.maxImagePixels / (width * height)))
+    const viewport = page.getViewport({ scale })
+    surface = factory.create(Math.max(1, Math.floor(viewport.width)), Math.max(1, Math.floor(viewport.height)))
+    const render = page.render({ canvas: surface.canvas, viewport })
+    const abort = () => { render.cancel() }
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      await render.promise
+      signal.throwIfAborted()
+      return { mediaType: 'image/png', data: surface.canvas.toBuffer('image/png'), name: `${name} · ${number}.png` }
+    } catch (error) {
+      signal.throwIfAborted()
+      throw error
+    } finally { signal.removeEventListener('abort', abort) }
+  } finally {
+    if (surface !== undefined) factory.destroy(surface)
+    page.cleanup()
+  }
+}
+
+/**
+ * Open a bounded source for on-demand rendering with the same local PDF path as text extraction.
+ * @param request - authorized bytes, conversion provider and job cancellation.
+ * @param displayName - original name used only in attachment labels.
+ * @param limits - existing attachment pixel and dimension limits.
+ * @param dpi - preferred PDF raster resolution.
+ * @param use - owner of the visual source, which closes when the callback settles.
+ * @returns callback result.
+ */
+export async function withVisualSource<T>(
+  request: ExtractRequest, displayName: string, limits: ImageAttachmentLimits, dpi: number, use: (source: VisualSource) => Promise<T>,
+): Promise<T> {
+  request.signal.throwIfAborted()
+  if (request.bytes.byteLength > request.maxBytes) throw new Error('Document exceeds the configured extraction byte limit.')
+  const extension = extname(request.path).slice(1).toLowerCase()
+  const mediaType = visualMediaTypes.get(extension)
+  if (mediaType !== undefined) return use({ pages: [1], image: (_page, signal) => {
+    signal.throwIfAborted()
+    return Promise.resolve({ mediaType, data: request.bytes, name: displayName })
+  } })
+  let bytes = request.bytes
+  if (extension !== 'pdf') {
+    const officeKit = request.officeKit
+    if (!officeExtensions.has(extension) || officeKit === undefined) throw new Error('No visual reader is available for this file format.')
+    bytes = (await convertOffice(request, extension as OfficeKitRequest['extension'], officeKit)).pdf
+  }
+  return withPdf(bytes, request.signal, async (pdf) => {
+    const pages: number[] = []
+    if (pdf.numPages > request.maxPages) throw new Error('Scanned PDF exceeds maxPdfPages; increase the configured limit before retrying.')
+    for (let n = 1; n <= pdf.numPages; n += 1) {
+      if ((await pdfPageEvidence(pdf, n, request, 1)).visual !== undefined) pages.push(n)
+    }
+    return use({ pages, image: (page, signal) => renderPage(pdf, page, displayName, limits, dpi, signal) })
+  })
 }

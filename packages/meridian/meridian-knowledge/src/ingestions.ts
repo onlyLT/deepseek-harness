@@ -3,10 +3,13 @@ import type { KnowledgeStore } from './store.ts'
 import type { KnowledgeBatchId, KnowledgeId, KnowledgeIngestion } from './types.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 
+/** A successful interval can defer structured curation until library rules are approved. */
+export type IngestionOutcome = 'awaiting-rules' | void
+
 /** Callbacks owned by the library's ordinary Agent and mutation services. */
 export interface IngestionRunner {
   /** Run one dedicated Agent interval, persisting its Session before waking it. */
-  run(id: KnowledgeId, signal: AbortSignal, started: (sessionId: SessionId) => Promise<void>): Promise<void>
+  run(id: KnowledgeId, signal: AbortSignal, started: (sessionId: SessionId) => Promise<void>): Promise<IngestionOutcome>
   /** Report a queue persistence or disposal error. */
   report(error: unknown): void
   /** Return a serial upload-group identity, or undefined for parallel admission. */
@@ -20,6 +23,7 @@ export class KnowledgeIngestions {
   private writes: Promise<void> = Promise.resolve()
   private closed = false
   private readonly canceled = new Set<KnowledgeId>()
+  private readonly approvedDuringRun = new Set<KnowledgeId>()
 
   /**
    * @param store - atomic progress registry.
@@ -52,11 +56,13 @@ export class KnowledgeIngestions {
    * Queue a document once; repeated requests during its active interval are idempotent.
    * @param id - live document identity checked by the library.
    * @param batchId - retained upload group, when the document belongs to a batch.
+   * @param afterRuleApproval - request another interval if the active run deferred curation while awaiting approval.
    * @returns progress after the queue entry is durable.
    */
-  async schedule(id: KnowledgeId, batchId?: KnowledgeBatchId): Promise<KnowledgeIngestion> {
+  async schedule(id: KnowledgeId, batchId?: KnowledgeBatchId, afterRuleApproval = false): Promise<KnowledgeIngestion> {
     if (this.closed) throw new Error('Knowledge organization queue was unloaded.')
     const current = this.jobs.get(id)
+    if (current?.phase === 'running' && afterRuleApproval) this.approvedDuringRun.add(id)
     if (current?.phase === 'queued' || current?.phase === 'running') return current
     await this.update({ id, phase: 'queued', updatedAt: new Date().toISOString(),
       ...(batchId === undefined ? {} : { batchId }) })
@@ -110,15 +116,25 @@ export class KnowledgeIngestions {
     try {
       await this.update({ ...this.current(id), phase: 'running', updatedAt: new Date().toISOString() })
       controller.signal.throwIfAborted()
-      await this.runner.run(id, controller.signal, async (sessionId) => {
+      const outcome = await this.runner.run(id, controller.signal, async (sessionId) => {
         await this.update({ ...this.current(id), sessionId })
       })
       controller.signal.throwIfAborted()
-      await this.update({ ...this.current(id), phase: 'completed' })
+      const followUp = (): boolean => outcome === 'awaiting-rules' && this.approvedDuringRun.has(id) && !controller.signal.aborted
+      if (!followUp()) await this.update({ ...this.current(id), phase: 'completed' })
+      // Approval can arrive while the completed record is being saved.
+      if (followUp() && this.current(id).phase !== 'queued') {
+        const { batchId } = this.current(id)
+        await this.update({ id, phase: 'queued', ...batchId === undefined ? {} : { batchId } })
+        controller.signal.throwIfAborted()
+      }
     } catch (error) {
       await this.update({ ...this.current(id), phase: controller.signal.aborted ? 'interrupted' : 'failed',
         error: error instanceof Error ? error.message : String(error) })
-    } finally { clearTimeout(timeout) }
+    } finally {
+      this.approvedDuringRun.delete(id)
+      clearTimeout(timeout)
+    }
   }
 
   private update(job: Omit<KnowledgeIngestion, 'updatedAt'> & { updatedAt?: string }): Promise<void> {

@@ -5,18 +5,42 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-meridian-knowledge/remote'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {
-  CollectionId, KnowledgeCatalog, KnowledgeClassification, KnowledgeCollectionCreate, KnowledgeGraph, KnowledgeId, KnowledgeRead,
-  KnowledgeSearch, KnowledgeSearchResult, KnowledgeTrash, KnowledgeUpload, KnowledgeWikiRun,
+  CollectionId, KnowledgeCatalog, KnowledgeClassification, KnowledgeCollectionCreate,
+  KnowledgeGraph, KnowledgeGraphQuery, KnowledgeId, KnowledgeRead,
+  KnowledgeLocation, KnowledgeSearch, KnowledgeSearchResult, KnowledgeTrash, KnowledgeUpload, KnowledgeWikiRun,
   KnowledgeCollectionGuide, KnowledgeCollectionSettings, KnowledgeCuration, KnowledgeCurationDraft, KnowledgeCurationReview,
   KnowledgeIngestion,
   KnowledgeRuleDraft, KnowledgeRuleDraftWrite, KnowledgeCollectionIndex,
   KnowledgeIngestionLog,
   KnowledgeBatch, KnowledgeBatchId, KnowledgeBatchProgress, KnowledgeUploadResult, KnowledgeOrganizationQuery, KnowledgeOrganizationPage,
   KnowledgePurgeTarget, KnowledgePurgePreview, KnowledgePurgeRequest,
+  KnowledgeAsk,
+  KnowledgeHealthScope, KnowledgeHealthRepair, KnowledgeHealthRepairResult, KnowledgeHealthReport,
 } from '@deepseek-ai/dsh-meridian-knowledge/types'
 
 /** Number of documents presented on one list page. */
 export const PAGE_SIZE = 40
+
+const emptyResult: KnowledgeSearchResult = { items: [], total: 0 }
+
+function isSameGraphSearch(left: KnowledgeSearch, right: KnowledgeSearch): boolean {
+  return left.query === right.query && left.collectionId === right.collectionId && left.kind === right.kind
+    && left.category === right.category && left.extension === right.extension && left.field === right.field && left.mode === right.mode
+}
+
+function isSameSearch(left: KnowledgeSearch, right: KnowledgeSearch): boolean {
+  return isSameGraphSearch(left, right) && left.sort === right.sort && left.cursor === right.cursor && left.maxBytes === right.maxBytes
+    && (left.offset ?? 0) === (right.offset ?? 0)
+}
+
+/** Coordinates within the complete extracted text; a health finding may identify a single line. */
+export type KnowledgeDetailLocation = Pick<KnowledgeLocation, 'line'> & Partial<Pick<KnowledgeLocation, 'endLine' | 'heading' | 'page' | 'column' | 'excerpt'>>
+
+/** Relationship traversal controls shared by the canvas and its Host query. */
+export type KnowledgeGraphOptions = Pick<KnowledgeGraphQuery, 'depth' | 'relation' | 'direction' | 'connectedOnly'>
+
+/** Knowledge page views that can issue collection queries. */
+export type KnowledgeView = 'list' | 'graph' | 'organization'
 
 /** Host snapshots and the page's in-flight operation state. */
 export interface KnowledgeState {
@@ -25,12 +49,16 @@ export interface KnowledgeState {
   readonly request: KnowledgeSearch
   readonly result: KnowledgeSearchResult
   readonly searching: boolean
+  readonly searchFailure: string | null
   readonly selectedId: KnowledgeId | null
+  readonly location: KnowledgeDetailLocation | null
   readonly detail: KnowledgeRead | null
   readonly reading: boolean
   readonly graph: KnowledgeGraph | null
   readonly graphLoading: boolean
   readonly graphFocus: KnowledgeId | null
+  readonly graphOptions: KnowledgeGraphOptions
+  readonly graphFailure: string | null
   readonly busy: boolean
   readonly failure: string | null
   readonly trash: KnowledgeTrash | null
@@ -44,9 +72,12 @@ export interface KnowledgeFace {
   readonly ensure: () => void
   readonly refresh: () => void
   readonly search: (request: KnowledgeSearch) => void
-  readonly select: (id: KnowledgeId) => void
+  readonly select: (id: KnowledgeId, location?: KnowledgeDetailLocation) => void
   readonly closeDetail: () => void
-  readonly loadGraph: (focus?: KnowledgeId) => void
+  readonly setView: (view: KnowledgeView | null, focus?: KnowledgeId) => void
+  readonly setGraphFocus: (focus: KnowledgeId | null) => void
+  readonly setGraphOptions: (options: KnowledgeGraphOptions) => void
+  readonly retryGraph: () => void
   readonly createCollection: (request: KnowledgeCollectionCreate) => Promise<CollectionId | null>
   readonly deleteDocuments: (ids: readonly KnowledgeId[]) => Promise<boolean>
   readonly deleteCollection: (id: CollectionId) => Promise<boolean>
@@ -55,10 +86,13 @@ export interface KnowledgeFace {
   readonly restoreCollection: (id: CollectionId) => Promise<boolean>
   readonly previewPurge: (target: KnowledgePurgeTarget) => Promise<KnowledgePurgePreview>
   readonly purgeTrash: (request: KnowledgePurgeRequest) => Promise<boolean>
+  readonly scanHealth: (request: KnowledgeHealthScope) => Promise<KnowledgeHealthReport>
+  readonly repairHealth: (request: KnowledgeHealthRepair) => Promise<KnowledgeHealthRepairResult>
   readonly uploadDocument: (request: KnowledgeUpload) => Promise<KnowledgeUploadResult | null>
   readonly parse: (id: KnowledgeId) => void
   readonly classify: (request: KnowledgeClassification) => Promise<boolean>
   readonly buildWiki: (request: KnowledgeWikiRun) => Promise<boolean>
+  readonly askKnowledge: (request: KnowledgeAsk) => Promise<void>
   readonly openCollection: (id: CollectionId) => Promise<KnowledgeCollectionGuide>
   readonly saveCollectionSettings: (request: KnowledgeCollectionSettings) => Promise<KnowledgeCollectionSettings>
   readonly saveCollectionRuleDraft: (request: KnowledgeRuleDraftWrite) => Promise<KnowledgeRuleDraft>
@@ -101,23 +135,29 @@ function valueOf<T>(answer: Answer<T>): T {
 export class KnowledgeController {
   private readonly store = createSnapshotStore<KnowledgeState>({
     status: 'idle', catalog: null, request: { query: '', offset: 0, limit: PAGE_SIZE },
-    result: { items: [], total: 0 }, searching: false, selectedId: null, detail: null,
+    result: emptyResult, searching: false, searchFailure: null, selectedId: null, location: null, detail: null,
     reading: false,
-    graph: null, graphLoading: false, graphFocus: null, busy: false, failure: null, trash: null, trashLoading: false, pageOffsets: [],
+    graph: null, graphLoading: false, graphFocus: null, graphOptions: {}, graphFailure: null,
+    busy: false, failure: null, trash: null, trashLoading: false, pageOffsets: [],
   })
   private disposed = false
   private progressTimer: ReturnType<typeof setTimeout> | undefined
   private catalogGeneration = 0
   private searchGeneration = 0
   private readGeneration = 0
-  private graphGeneration = 0
+  private graphRevision = 0
+  private graphLoadedKey: string | null = null
+  private graphPendingKey: string | null = null
+  private readonly graphInFlight = new Set<string>()
+  private view: KnowledgeView | null = null
+  private listStale = false
   private trashGeneration = 0
 
   /** @param ctx - plugin context carrying the knowledge Remote and session navigation. */
   constructor(private readonly ctx: Context) {}
 
   /** Prevent every pending response from publishing after plugin disposal. */
-  dispose(): void { this.disposed = true; clearTimeout(this.progressTimer) }
+  dispose(): void { this.disposed = true; clearTimeout(this.progressTimer); this.graphInFlight.clear() }
 
   /**
    * Build the callbacks and observable consumed by the Slots renderer.
@@ -129,18 +169,24 @@ export class KnowledgeController {
       ensure: () => { if (this.store.getSnapshot().status === 'idle') this.refresh() },
       refresh: () => { void this.refreshSources() },
       search: (request) => { void this.search(request) },
-      select: (id) => { void this.read(id) },
-      closeDetail: () => { this.readGeneration += 1; this.patch({ selectedId: null, detail: null, reading: false }) },
-      loadGraph: (focus) => { void this.loadGraph(focus) },
+      select: (id, location) => { void this.read(id, location ?? null) },
+      closeDetail: () => { this.clearDetail() },
+      setView: (view, focus) => { this.setView(view, focus) },
+      setGraphFocus: (graphFocus) => {
+        this.patch({ graphFocus })
+        void this.loadGraph()
+      },
+      setGraphOptions: (graphOptions) => {
+        this.patch({ graphOptions })
+        void this.loadGraph()
+      },
+      retryGraph: () => { void this.loadGraph() },
       createCollection: async (request) => {
         let created: CollectionId | null = null
         const success = await this.mutate(async () => {
           const collection = valueOf(await this.ctx.remote.meridianKnowledge.createCollection(request))
           created = collection.id
-          this.readGeneration += 1
-          this.graphGeneration += 1
-          this.patch({ request: { query: '', collectionId: collection.id, offset: 0, limit: PAGE_SIZE },
-            selectedId: null, detail: null, reading: false, graph: null, graphLoading: false, graphFocus: null })
+          this.resetScope({ query: '', collectionId: collection.id, offset: 0, limit: PAGE_SIZE })
         })
         return success ? created : null
       },
@@ -149,20 +195,29 @@ export class KnowledgeController {
         const state = this.store.getSnapshot()
         if (state.selectedId !== null && ids.includes(state.selectedId)) this.clearDetail()
         if (state.graphFocus !== null && ids.includes(state.graphFocus)) this.patch({ graphFocus: null })
-        this.patch({ request: { ...this.store.getSnapshot().request, offset: 0 } })
+        const { cursor: _cursor, ...request } = state.request
+        this.searchGeneration += 1
+        clearTimeout(this.progressTimer)
+        this.progressTimer = undefined
+        this.patch({ request: { ...request, offset: 0 }, result: emptyResult, searching: this.view !== 'graph', pageOffsets: [] })
       }),
       deleteCollection: id => this.mutate(async () => {
         valueOf(await this.ctx.remote.meridianKnowledge.deleteCollection(id))
-        if (this.store.getSnapshot().request.collectionId === id) this.patch({ request: { query: '', offset: 0, limit: PAGE_SIZE } })
-        this.clearDetail()
-        this.graphGeneration += 1
-        this.patch({ graph: null, graphLoading: false, graphFocus: null })
+        const { request } = this.store.getSnapshot()
+        this.resetScope(request.collectionId === id ? { query: '', offset: 0, limit: PAGE_SIZE } : { ...request, offset: 0 })
       }),
       loadTrash: () => { void this.loadTrash() },
       previewPurge: async target => valueOf(await this.ctx.remote.meridianKnowledge.previewPurge(target)),
       purgeTrash: request => this.mutate(async () => {
         valueOf(await this.ctx.remote.meridianKnowledge.purgeTrash(request))
         await this.loadTrash()
+      }),
+      scanHealth: async request => valueOf(await this.ctx.remote.meridianKnowledge.healthCheck(request)),
+      repairHealth: request => this.writeOrganization(async () => {
+        const receipt = valueOf(await this.ctx.remote.meridianKnowledge.repairHealth(request))
+        const { selectedId } = this.store.getSnapshot()
+        if (selectedId !== null) await this.read(selectedId)
+        return receipt
       }),
       restoreDocuments: ids => this.mutate(async () => {
         valueOf(await this.ctx.remote.meridianKnowledge.restoreDocuments(ids))
@@ -189,6 +244,11 @@ export class KnowledgeController {
         const run = valueOf(await this.ctx.remote.meridianKnowledge.runWiki(request))
         if (!this.disposed) this.ctx.uiWorkspace.openSession(run.sessionId)
       }),
+      askKnowledge: async (request) => {
+        if (this.disposed) return
+        const run = valueOf(await this.ctx.remote.meridianKnowledge.askKnowledge(request))
+        if (!this.disposed) this.ctx.uiWorkspace.openSession(run.sessionId)
+      },
       openCollection: async id => valueOf(await this.ctx.remote.meridianKnowledge.openCollection(id)),
       saveCollectionSettings: request => this.writeOrganization(async () =>
         valueOf(await this.ctx.remote.meridianKnowledge.saveCollectionSettings(request))),
@@ -233,7 +293,7 @@ export class KnowledgeController {
 
   private clearDetail(): void {
     this.readGeneration += 1
-    this.patch({ selectedId: null, detail: null, reading: false })
+    this.patch({ selectedId: null, location: null, detail: null, reading: false })
   }
 
   private async loadTrash(): Promise<void> {
@@ -253,11 +313,11 @@ export class KnowledgeController {
     this.patch({ busy: true, failure: null })
     try {
       const catalog = valueOf(await this.ctx.remote.meridianKnowledge.refresh())
-      if (generation === this.catalogGeneration) this.acceptCatalog(catalog)
-      void this.search(this.store.getSnapshot().request)
-      const state = this.store.getSnapshot()
-      if (state.graph !== null) void this.loadGraph(state.graphFocus ?? undefined)
-      if (state.selectedId !== null) void this.read(state.selectedId)
+      if (this.disposed || generation !== this.catalogGeneration) return
+      this.acceptCatalog(catalog)
+      this.reloadResults()
+      const { selectedId } = this.store.getSnapshot()
+      if (selectedId !== null) void this.read(selectedId)
     } catch (error) { this.fail(error) }
     finally { this.patch({ busy: false }) }
   }
@@ -265,9 +325,6 @@ export class KnowledgeController {
   private refresh(): void {
     if (this.disposed) return
     void this.catalog()
-    void this.search(this.store.getSnapshot().request)
-    const state = this.store.getSnapshot()
-    if (state.graph !== null) void this.loadGraph(state.graphFocus ?? undefined)
   }
 
   private async catalog(): Promise<void> {
@@ -276,87 +333,182 @@ export class KnowledgeController {
     this.patch({ status: this.store.getSnapshot().catalog === null ? 'loading' : 'ready' })
     try {
       const catalog = valueOf(await this.ctx.remote.meridianKnowledge.catalog())
-      if (generation === this.catalogGeneration && this.acceptCatalog(catalog)) {
-        void this.search(this.store.getSnapshot().request)
-        if (this.store.getSnapshot().graph !== null) void this.loadGraph()
-      }
+      if (this.disposed || generation !== this.catalogGeneration) return
+      this.acceptCatalog(catalog)
+      this.reloadResults()
     } catch (error) {
       if (generation === this.catalogGeneration) { this.patch({ status: 'error' }); this.fail(error) }
     }
   }
 
-  private async search(request: KnowledgeSearch): Promise<void> {
+  private async search(request: KnowledgeSearch, polling = false): Promise<void> {
     if (this.disposed) return
     const generation = ++this.searchGeneration
+    clearTimeout(this.progressTimer)
+    this.progressTimer = undefined
     const normalized = { ...request, limit: PAGE_SIZE, offset: request.offset ?? 0 }
     const current = this.store.getSnapshot()
+    const searchChanged = !isSameSearch(normalized, current.request)
+    const collectionChanged = normalized.collectionId !== current.request.collectionId
+    const focusChanged = collectionChanged || normalized.query !== current.request.query
+    if (collectionChanged) this.clearDetail()
+    if (this.view === 'graph') {
+      this.listStale ||= searchChanged
+      this.patch({
+        request: normalized, searching: false,
+        ...(searchChanged ? { result: emptyResult, searchFailure: null, pageOffsets: [] } : {}),
+        ...(focusChanged ? { graphFocus: null } : {}),
+        ...(collectionChanged ? { graph: null } : {}),
+      })
+      void this.loadGraph()
+      return
+    }
+    this.listStale = false
     let pageOffsets = [...current.pageOffsets]
     if (normalized.offset === 0) pageOffsets = []
     else if (normalized.offset === pageOffsets.at(-1)) pageOffsets.pop()
     else if (normalized.offset !== (current.request.offset ?? 0)) pageOffsets.push(current.request.offset ?? 0)
-    this.patch({ request: normalized, searching: true, failure: null, pageOffsets })
+    this.patch({
+      request: normalized, searching: !polling, searchFailure: null, pageOffsets,
+      ...(searchChanged ? { result: emptyResult } : {}),
+      ...(focusChanged ? { graphFocus: null } : {}),
+      ...(collectionChanged ? { graph: null, graphFailure: null } : {}),
+    })
     try {
       const result = valueOf(await this.ctx.remote.meridianKnowledge.search(normalized))
-      if (generation === this.searchGeneration) {
+      if (!this.disposed && generation === this.searchGeneration) {
         this.patch({ result, searching: false })
-        clearTimeout(this.progressTimer)
         const pollMs = this.store.getSnapshot().catalog?.ingestionPollMs
         if (pollMs !== undefined && result.items.some(item => item.ingestion?.phase === 'queued' || item.ingestion?.phase === 'running')) {
           this.progressTimer = setTimeout(() => {
-            void this.search(this.store.getSnapshot().request)
-            const selected = this.store.getSnapshot().selectedId
+            if (generation !== this.searchGeneration) return
+            const { request: pendingRequest, selectedId: selected } = this.store.getSnapshot()
+            void this.search(pendingRequest, true)
             if (selected !== null) void this.read(selected)
           }, pollMs)
         }
       }
     } catch (error) {
-      if (generation === this.searchGeneration) { this.patch({ searching: false }); this.fail(error) }
+      if (generation === this.searchGeneration) {
+        this.patch({ result: emptyResult, searching: false, searchFailure: error instanceof Error ? error.message : String(error) })
+      }
     }
   }
 
-  private acceptCatalog(catalog: KnowledgeCatalog): boolean {
+  private resetScope(request: KnowledgeSearch, catalog?: KnowledgeCatalog): void {
+    this.searchGeneration += 1
+    clearTimeout(this.progressTimer)
+    this.progressTimer = undefined
+    this.clearDetail()
+    this.graphPendingKey = null
+    this.listStale = true
+    this.patch({ request, result: emptyResult, searching: this.view !== 'graph', searchFailure: null, pageOffsets: [],
+      graph: null, graphLoading: false, graphFocus: null, graphFailure: null,
+      ...(catalog === undefined ? {} : { catalog, status: 'ready' }) })
+  }
+
+  private acceptCatalog(catalog: KnowledgeCatalog): void {
     const request = this.store.getSnapshot().request
     if (request.collectionId !== undefined && !catalog.collections.some(collection => collection.id === request.collectionId)) {
-      const { collectionId: _removed, ...next } = request
-      this.clearDetail()
-      this.graphGeneration += 1
-      const graph = this.store.getSnapshot().graph === null ? null : { nodes: [], edges: [], truncated: false }
-      this.patch({ catalog, status: 'ready', request: { ...next, offset: 0 }, graph, graphLoading: false, graphFocus: null })
-      return true
+      const { collectionId: _removed, cursor: _cursor, ...next } = request
+      this.resetScope({ ...next, offset: 0 }, catalog)
+      return
     }
     this.patch({ catalog, status: 'ready' })
-    return false
   }
 
-  private async read(id: KnowledgeId): Promise<void> {
+  private reloadResults(): void {
+    this.graphRevision += 1
+    if (this.view === 'graph') {
+      this.listStale = true
+      void this.loadGraph()
+    } else void this.search(this.store.getSnapshot().request)
+  }
+
+  private setView(view: KnowledgeView | null, focus?: KnowledgeId): void {
+    if (this.disposed) return
+    const previous = this.view
+    this.view = view
+    if (view === 'graph') {
+      if (previous !== 'graph') {
+        const { searching } = this.store.getSnapshot()
+        this.listStale ||= searching || this.progressTimer !== undefined
+        this.searchGeneration += 1
+        clearTimeout(this.progressTimer)
+        this.progressTimer = undefined
+        this.patch({ searching: false })
+      }
+      if (focus !== undefined) this.patch({ graphFocus: focus })
+      void this.loadGraph()
+      return
+    }
+    if (previous === 'graph') {
+      this.graphPendingKey = null
+      this.patch({ graphLoading: false })
+    }
+    if (view === 'list' && this.listStale) void this.search(this.store.getSnapshot().request)
+  }
+
+  private async read(id: KnowledgeId, location?: KnowledgeDetailLocation | null): Promise<void> {
     if (this.disposed) return
     const generation = ++this.readGeneration
-    this.patch({ selectedId: id, detail: null, reading: true, failure: null })
+    const current = this.store.getSnapshot()
+    const previous = location === undefined && current.selectedId === id ? current.detail : null
+    const target = location === undefined && current.selectedId === id ? current.location : location ?? null
+    this.patch({ selectedId: id, location: target, detail: previous, reading: previous === null, failure: null })
     try {
       const detail = valueOf(await this.ctx.remote.meridianKnowledge.read(id))
-      if (generation === this.readGeneration) this.patch({ detail, reading: false })
+      if (generation === this.readGeneration) {
+        this.patch({ detail, location: previous !== null && previous.content !== detail.content ? null : target, reading: false })
+      }
     } catch (error) {
       if (generation === this.readGeneration) { this.patch({ reading: false }); this.fail(error) }
     }
   }
 
-  private async loadGraph(focus?: KnowledgeId): Promise<void> {
-    if (this.disposed) return
-    const generation = ++this.graphGeneration
-    const { collectionId, query, kind, category, extension, mode } = this.store.getSnapshot().request
-    this.patch({ graphLoading: true, graphFocus: focus ?? null, failure: null })
+  private async loadGraph(): Promise<void> {
+    if (this.disposed || this.view !== 'graph') return
+    const { graph, request, graphFocus, graphOptions, graphLoading, graphFailure } = this.store.getSnapshot()
+    const { collectionId, query, kind, category, extension, field, mode } = request
+    const { depth, relation, direction, connectedOnly } = graphOptions
+    const queryGraph: KnowledgeGraphQuery = {
+      ...(collectionId === undefined ? {} : { collectionId }),
+      ...(kind === undefined ? {} : { kind }),
+      ...(category === undefined ? {} : { category }),
+      ...(extension === undefined ? {} : { extension }),
+      ...(relation === undefined ? {} : { relation }),
+      ...(graphFocus === null ? {
+        query, ...(field === undefined ? {} : { field }), ...(mode === undefined ? {} : { mode }),
+        ...(connectedOnly === true ? { connectedOnly } : {}),
+      } : {
+        focus: graphFocus,
+        ...(depth === 2 ? { depth } : {}),
+        ...(direction === undefined ? {} : { direction }),
+      }),
+    }
+    const key = JSON.stringify([this.graphRevision, queryGraph])
+    if (key === this.graphPendingKey) return
+    if (key === this.graphLoadedKey && graph !== null) {
+      this.graphPendingKey = null
+      if (graphLoading || graphFailure !== null) this.patch({ graphLoading: false, graphFailure: null })
+      return
+    }
+    this.graphPendingKey = key
+    this.patch({ graphLoading: true, graphFailure: null })
+    if (this.graphInFlight.has(key)) return
+    this.graphInFlight.add(key)
     try {
-      const graph = valueOf(await this.ctx.remote.meridianKnowledge.graph({
-        ...(collectionId === undefined ? {} : { collectionId }), query,
-        ...(kind === undefined ? {} : { kind }),
-        ...(category === undefined ? {} : { category }),
-        ...(extension === undefined ? {} : { extension }),
-        ...(mode === undefined ? {} : { mode }),
-        ...(focus === undefined ? {} : { focus }),
-      }))
-      if (generation === this.graphGeneration) this.patch({ graph, graphLoading: false })
+      const result = valueOf(await this.ctx.remote.meridianKnowledge.graph(queryGraph))
+      if (this.disposed || this.graphPendingKey !== key) return
+      this.graphLoadedKey = key
+      this.patch({ graph: result, graphLoading: false })
     } catch (error) {
-      if (generation === this.graphGeneration) { this.patch({ graphLoading: false }); this.fail(error) }
+      if (this.graphPendingKey === key) {
+        this.patch({ graphLoading: false, graphFailure: error instanceof Error ? error.message : String(error) })
+      }
+    } finally {
+      if (this.graphPendingKey === key) this.graphPendingKey = null
+      this.graphInFlight.delete(key)
     }
   }
 

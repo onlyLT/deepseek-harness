@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
-import type { CollectionId, KnowledgeRead, KnowledgeSearchResult, KnowledgePurgePreview } from '@deepseek-ai/dsh-meridian-knowledge/types'
+import type { CollectionId, KnowledgeGraph, KnowledgeGraphQuery, KnowledgeRead, KnowledgeSearchResult, KnowledgePurgePreview } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import { KnowledgeController, PAGE_SIZE } from '../src/client/controller.ts'
 import { catalog, collectionId, detail, document, documentId, otherId, wiki } from './fixtures.client.ts'
 
@@ -19,11 +19,12 @@ function bench() {
     refresh: vi.fn(async () => success(catalog)),
     search: vi.fn(async () => success<KnowledgeSearchResult>({ items: [document, wiki], total: 2 })),
     read: vi.fn(async () => success(detail)),
-    graph: vi.fn(async () => success({ nodes: [], edges: [], truncated: false })),
+    graph: vi.fn(async (_query: KnowledgeGraphQuery) => success<KnowledgeGraph>({ nodes: [], edges: [], truncated: false })),
     upload: vi.fn(async () => success({ ...document, disposition: 'added' as const })),
     parse: vi.fn(async () => success(document)),
     classify: vi.fn(async () => success(document)),
     runWiki: vi.fn(async () => success({ sessionId: 'knowledge-session' })),
+    askKnowledge: vi.fn(async () => success({ sessionId: 'question-session' })),
   }
   const openSession = vi.fn()
   const controller = new KnowledgeController({ remote: { meridianKnowledge: api }, uiWorkspace: { openSession } } as unknown as Context)
@@ -115,13 +116,52 @@ describe('knowledge controller', () => {
     expect(b.state().result.total).toBe(2)
     const olderRead = Promise.withResolvers<ReturnType<typeof success<KnowledgeRead>>>()
     b.api.read.mockReturnValueOnce(olderRead.promise)
-    b.face.select(documentId)
-    b.face.select(otherId)
+    b.face.select(documentId, { line: 2 })
+    b.face.select(otherId, { line: 7 })
     await vi.waitFor(() => { expect(b.state().reading).toBe(false) })
     olderRead.resolve(success({ ...detail, content: 'obsolete' }))
     await olderRead.promise
     expect(b.state().selectedId).toBe(otherId)
     expect(b.state().detail?.content).toBe('')
+    expect(b.state().location).toEqual({ line: 7 })
+    b.controller.dispose()
+  })
+
+  it('keeps evidence during a background read and clears its coordinates when text changes', async () => {
+    const b = bench()
+    const location = { line: 1 }
+    b.face.select(documentId, location)
+    await vi.waitFor(() => { expect(b.state().reading).toBe(false) })
+    const refresh = Promise.withResolvers<ReturnType<typeof success<KnowledgeRead>>>()
+    b.api.read.mockReturnValueOnce(refresh.promise)
+    b.face.refresh()
+    await vi.waitFor(() => { expect(b.api.read).toHaveBeenCalledTimes(2) })
+    expect(b.state()).toMatchObject({ detail, location, reading: false })
+    refresh.resolve(success({ ...detail, content: '更新后的正文' }))
+    await vi.waitFor(() => { expect(b.state().detail?.content).toBe('更新后的正文') })
+    expect(b.state().location).toBeNull()
+    b.controller.dispose()
+  })
+
+  it('clears results and detail when a new collection search fails', async () => {
+    const b = bench()
+    b.face.search({ query: '' })
+    b.face.select(documentId)
+    await vi.waitFor(() => { expect(b.state().result.items).toEqual([document, wiki]) })
+    b.api.search.mockRejectedValueOnce(new Error('search unavailable'))
+    b.face.search({ query: '', collectionId })
+    expect(b.state()).toMatchObject({ request: { collectionId }, result: { items: [], total: 0 }, detail: null })
+    await vi.waitFor(() => { expect(b.state().searchFailure).toBe('search unavailable') })
+    expect(b.state().result.items).toEqual([])
+    b.controller.dispose()
+  })
+
+  it('opens the ordinary chat returned by an explicitly scoped question', async () => {
+    const b = bench()
+    const request = { question: '申报需要哪些材料？', collectionId, documentIds: [documentId] }
+    await b.face.askKnowledge(request)
+    expect(b.api.askKnowledge).toHaveBeenCalledWith(request)
+    expect(b.openSession).toHaveBeenCalledWith('question-session')
     b.controller.dispose()
   })
 
@@ -132,11 +172,70 @@ describe('knowledge controller', () => {
     expect(await b.face.classify({ id: documentId, category: '专项资金', tags: ['申报'] })).toBe(true)
     expect(b.api.classify).toHaveBeenCalledWith({ id: documentId, category: '专项资金', tags: ['申报'] })
     expect(b.api.read).toHaveBeenCalledTimes(2)
-    b.face.loadGraph(documentId)
+    b.face.setView('graph', documentId)
     await vi.waitFor(() => { expect(b.state().graphLoading).toBe(false) })
-    expect(b.api.graph).toHaveBeenCalledWith({ query: '', focus: documentId })
+    expect(b.api.graph).toHaveBeenCalledWith({ focus: documentId })
     expect(await b.face.buildWiki({ documentIds: [documentId], instruction: '按流程整理' })).toBe(true)
     expect(b.openSession).toHaveBeenCalledWith('knowledge-session')
+    b.controller.dispose()
+  })
+
+  it('uses the active graph query and retains collection filters when exploring a search hit', async () => {
+    const b = bench()
+    b.face.ensure()
+    await vi.waitFor(() => { expect(b.state().searching).toBe(false); expect(b.state().status).toBe('ready') })
+    b.face.setView('graph')
+    b.face.setView('graph')
+    const request = { collectionId, query: '项目', extension: 'md' }
+    b.face.search(request)
+    b.face.setGraphFocus(otherId)
+    expect(b.api.search).toHaveBeenCalledOnce()
+    expect(b.api.graph.mock.calls).toEqual([[{ query: '' }], [request], [{ collectionId, extension: 'md', focus: otherId }]])
+    b.face.setGraphOptions({ relation: 'link', depth: 2, direction: 'outgoing' })
+    expect(b.api.graph).toHaveBeenLastCalledWith({ collectionId, extension: 'md', focus: otherId, relation: 'link', depth: 2, direction: 'outgoing' })
+    b.face.search({ ...request, category: '专项政策' })
+    expect(b.state().graphFocus).toBe(otherId)
+    b.face.setView('list')
+    expect(b.api.search).toHaveBeenLastCalledWith({ ...request, category: '专项政策', offset: 0, limit: PAGE_SIZE })
+    const graphReads = b.api.graph.mock.calls.length
+    b.face.refresh()
+    await vi.waitFor(() => { expect(b.state().busy).toBe(false) })
+    expect(b.api.graph).toHaveBeenCalledTimes(graphReads)
+    b.controller.dispose()
+  })
+
+  it('shares pending graph requests and discards the obsolete focus result', async () => {
+    const b = bench()
+    const overview = Promise.withResolvers<ReturnType<typeof success<KnowledgeGraph>>>()
+    const local = Promise.withResolvers<ReturnType<typeof success<KnowledgeGraph>>>()
+    b.api.graph.mockReturnValueOnce(overview.promise).mockReturnValueOnce(local.promise)
+    b.face.setView('graph')
+    b.face.setGraphFocus(otherId)
+    b.face.setGraphFocus(null)
+    expect(b.api.graph).toHaveBeenCalledTimes(2)
+    const expected = { nodes: [document, wiki], edges: [], truncated: false } as const
+    overview.resolve(success(expected))
+    await vi.waitFor(() => { expect(b.state().graph).toBe(expected) })
+    local.resolve(success({ nodes: [wiki], edges: [], truncated: false }))
+    await local.promise
+    expect(b.state().graph).toBe(expected)
+    b.face.setView('graph')
+    expect(b.api.graph).toHaveBeenCalledTimes(2)
+    b.controller.dispose()
+  })
+
+  it('retries a failed graph query and clears focus when switching collections', async () => {
+    const b = bench()
+    b.api.graph.mockRejectedValueOnce(new Error('graph unavailable'))
+    b.face.setView('graph', otherId)
+    await vi.waitFor(() => { expect(b.state().graphFailure).toBe('graph unavailable') })
+    expect(b.state().failure).toBeNull()
+    b.face.retryGraph()
+    await vi.waitFor(() => { expect(b.state().graph).not.toBeNull() })
+    b.face.search({ query: '预算', collectionId })
+    expect(b.state().graph).toBeNull()
+    expect(b.state().graphFocus).toBeNull()
+    expect(b.api.graph).toHaveBeenLastCalledWith({ query: '预算', collectionId })
     b.controller.dispose()
   })
 

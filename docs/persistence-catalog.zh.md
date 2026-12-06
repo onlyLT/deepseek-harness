@@ -7615,7 +7615,7 @@ SHA-256: `8c1c4f72755a78ea163523a46565316e36e9b644382eb48e6635c71a6f412dd2`
 
 SHA-256: `6b0a72da33037d6b4822745a71e620a82597a002a35576ded5ce25ab93979cfc`
 
-来源：[`packages/meridian/meridian-knowledge/src/index.ts:57`](../packages/meridian/meridian-knowledge/src/index.ts)
+来源：[`packages/meridian/meridian-knowledge/src/index.ts:63`](../packages/meridian/meridian-knowledge/src/index.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|

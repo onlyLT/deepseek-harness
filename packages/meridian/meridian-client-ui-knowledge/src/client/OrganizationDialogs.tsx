@@ -10,25 +10,15 @@ import type {
 import type { KnowledgeFace } from './controller.ts'
 import css from './KnowledgePage.module.css'
 import { LibrarySettings } from './LibrarySettings.tsx'
+import { fieldKeys } from './locales.ts'
 
 type Localized = PropsLocale<'meridianKnowledge'>
 /** Actions shared by collection settings and document review. */
 export type OrganizationActions = Pick<KnowledgeFace, 'openCollection' | 'saveCollectionSettings' | 'loadCuration' | 'saveCuration'
   | 'submitCuration' | 'completeCuration' | 'reviewCuration' | 'curationHistory' | 'searchSources' | 'readSource' | 'organize' | 'openTask' | 'readTaskLog'
   | 'saveCollectionRuleDraft' | 'prepareCollectionRules' | 'approveCollectionRules' | 'generateCollectionRules' | 'readCollectionIndex' | 'select'>
-const fieldLabels = {
-  documentNumber: 'fieldDocumentNumber', issuer: 'fieldIssuer', issueDate: 'fieldIssueDate', validity: 'fieldValidity',
-  documentType: 'fieldDocumentType', budgetClauses: 'fieldBudgetClauses', sourceLocation: 'fieldSourceLocation',
-  projectCode: 'fieldProjectCode', authorityAmount: 'fieldAuthorityAmount', overview: 'fieldOverview',
-  performanceTargets: 'fieldPerformanceTargets', performanceIndicators: 'fieldPerformanceIndicators', policyBasis: 'fieldPolicyBasis',
-  standardCode: 'fieldStandardCode', value: 'fieldValue', unit: 'fieldUnit', conditions: 'fieldConditions', exclusions: 'fieldExclusions',
-  reviewUse: 'fieldReviewUse', unitName: 'fieldUnitName', responsibilities: 'fieldResponsibilities', sourceLevel: 'fieldSourceLevel',
-  summary: 'fieldSummary', scope: 'fieldScope',
-  evidence: 'fieldEvidence', calculations: 'fieldCalculations', profile: 'fieldTemplate', document: 'fieldDocument', tags: 'controlledTags',
-} as const
-
 function fieldLabel(key: string, t: Localized['t']): string {
-  return key in fieldLabels ? t(fieldLabels[key as keyof typeof fieldLabels]) : key
+  return key in fieldKeys ? t(fieldKeys[key as keyof typeof fieldKeys]) : key
 }
 
 /**

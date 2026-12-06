@@ -12,6 +12,10 @@ export type CollectionId = Branded<'KnowledgeCollectionId'>
 export type KnowledgeCursor = Branded<'KnowledgeCursor'>
 /** One server-issued permanent-deletion preview. */
 export type KnowledgePurgeToken = Branded<'KnowledgePurgeToken'>
+/** Opaque identity for a finding in one knowledge health report. */
+export type KnowledgeHealthFindingId = Branded<'KnowledgeHealthFindingId'>
+/** Opaque version of the findings and files behind a knowledge health report. */
+export type KnowledgeHealthRevision = Branded<'KnowledgeHealthRevision'>
 /** Explicit keyword matching semantics. */
 export type KnowledgeQueryMode = 'all' | 'any' | 'phrase'
 /** Global result order applied before pagination; ties use title and document identity. */
@@ -102,9 +106,11 @@ export interface KnowledgeDocument {
   readonly importedStatus?: string
 }
 
-/** Upload outcome; a duplicate returns the existing document without changing or organizing it. */
+/** Upload outcome. A duplicate returns the existing document without changing or organizing it. */
 export interface KnowledgeUploadResult extends KnowledgeDocument {
   readonly disposition: 'added' | 'duplicate'
+  /** Diagnostic when an admitted original needs an explicit retry of automatic organization. */
+  readonly organizationError?: string
 }
 
 /** Organization states used by the cross-library work list. */
@@ -238,6 +244,8 @@ export interface KnowledgeSearch {
   readonly limit?: number
   readonly offset?: number
   readonly mode?: KnowledgeQueryMode
+  /** Search all indexed fields by default, or restrict matches to titles and filenames. */
+  readonly field?: 'all' | 'title'
   /** Defaults to relevance, with title order when the query is empty. */
   readonly sort?: KnowledgeSort
   readonly cursor?: KnowledgeCursor
@@ -254,9 +262,18 @@ export interface KnowledgeLocation {
   readonly excerpt: string
 }
 
+/** Values recorded during current policy organization, without an independent validity determination. */
+export interface KnowledgePolicyMetadata {
+  readonly documentNumber?: string
+  readonly issuer?: string
+  readonly issueDate?: string
+  readonly validity?: string
+}
+
 /** Document metadata plus its first located keyword match. */
 export interface KnowledgeSearchHit extends KnowledgeDocument {
   readonly match?: KnowledgeLocation
+  readonly policy?: KnowledgePolicyMetadata
   readonly curationState?: KnowledgeCurationState
   readonly ingestion?: KnowledgeIngestion
 }
@@ -283,7 +300,7 @@ export interface KnowledgeSearchResult {
 }
 
 /** Controlled text search over live indexed documents; removed documents are never candidates. */
-export interface KnowledgeGrep extends Omit<KnowledgeSearch, 'query' | 'offset' | 'mode' | 'sort'> {
+export interface KnowledgeGrep extends Omit<KnowledgeSearch, 'query' | 'offset' | 'mode' | 'field' | 'sort'> {
   readonly pattern: string
   readonly regex?: boolean
   readonly caseSensitive?: boolean
@@ -453,12 +470,76 @@ export interface KnowledgeCurationReview {
 /** Text and resolved outgoing/incoming references for one document. */
 export interface KnowledgeRead {
   readonly document: KnowledgeDocument
+  readonly policy?: KnowledgePolicyMetadata
   readonly content: string
   readonly links: readonly KnowledgeDocument[]
   readonly backlinks: readonly KnowledgeDocument[]
   readonly unresolvedLinks?: readonly string[]
   readonly referenceIssues?: readonly { target: string; reason: 'missing' | 'outside' | 'ambiguous' | 'invalid'; line?: number }[]
   readonly ingestion?: KnowledgeIngestion
+}
+
+/** Select all findings, those eligible for cleanup, or those requiring manual review. */
+export type KnowledgeHealthMode = 'all' | 'repairable' | 'review'
+
+/** Scan a live collection or the complete shared library and page its filtered findings. */
+export interface KnowledgeHealthScope {
+  readonly collectionId?: CollectionId
+  readonly mode?: KnowledgeHealthMode
+  /** Reuse this observed scan when available. Omit to inspect the filesystem again. */
+  readonly revision?: KnowledgeHealthRevision
+  /** Zero-based offset within the filtered findings. */
+  readonly offset?: number
+}
+
+/** One broken reference, unavailable document, or unclaimed managed file. */
+export interface KnowledgeHealthFinding {
+  readonly id: KnowledgeHealthFindingId
+  readonly kind: 'broken_link' | 'missing_citation' | 'missing_file' | 'unreadable_document' | 'orphan_file'
+  readonly collectionId?: CollectionId
+  readonly documentId?: KnowledgeId
+  /** Display title when a document record identifies the finding. */
+  readonly title?: string
+  readonly path: string
+  readonly target?: string
+  readonly line?: number
+  readonly reason?: NonNullable<KnowledgeRead['referenceIssues']>[number]['reason']
+  readonly status?: KnowledgeStatus
+  readonly repairable: boolean
+}
+
+/** Full-scope counts and a bounded page of findings for the requested filter. */
+export interface KnowledgeHealthReport {
+  readonly collectionId?: CollectionId
+  readonly revision: KnowledgeHealthRevision
+  readonly collections: number
+  readonly documents: number
+  readonly totalFindings: number
+  /** Number of findings eligible for cleanup across the full scanned scope. */
+  readonly repairableFindings: number
+  /** Number of findings matching the filter before pagination. */
+  readonly filteredFindings: number
+  readonly findings: readonly KnowledgeHealthFinding[]
+  readonly nextOffset: number | null
+}
+
+/** Explicitly selected repairable findings from a current report for the same scope. */
+export interface KnowledgeHealthRepair {
+  readonly collectionId?: CollectionId
+  readonly revision: KnowledgeHealthRevision
+  readonly findingIds: readonly KnowledgeHealthFindingId[]
+}
+
+/** Committed changes and the independent outcomes of refreshing the directory and report. */
+export interface KnowledgeHealthRepairResult {
+  readonly cleanedLinks: number
+  readonly quarantinedFiles: number
+  readonly notCleaned: number
+  /** Recovery directory relative to the server's knowledge data directory. */
+  readonly quarantinePath?: string
+  readonly indexUpdated: boolean
+  /** Fresh first page, or null when the post-cleanup scan could not be returned. */
+  readonly report: KnowledgeHealthReport | null
 }
 
 /** Scope for a bounded visualization of actual document references. */
@@ -471,6 +552,15 @@ export interface KnowledgeGraphQuery {
   readonly limit?: number
   readonly focus?: KnowledgeId
   readonly mode?: KnowledgeQueryMode
+  readonly field?: KnowledgeSearch['field']
+  /** Maximum number of links followed from the focused document. Defaults to one. */
+  readonly depth?: 1 | 2
+  /** Restrict the result to one relation kind. */
+  readonly relation?: KnowledgeGraphEdge['kind']
+  /** Follow incoming or outgoing links from the focus. Omit to follow both. */
+  readonly direction?: 'incoming' | 'outgoing'
+  /** Exclude documents without a matching neighbor in the overview. */
+  readonly connectedOnly?: boolean
 }
 
 /** Visual node retaining the document identity used by read(). */
@@ -494,6 +584,8 @@ export interface KnowledgeGraph {
   readonly nodes: readonly KnowledgeGraphNode[]
   readonly edges: readonly KnowledgeGraphEdge[]
   readonly truncated: boolean
+  /** Matching documents omitted by the node limit, when the result is truncated. */
+  readonly omittedNodes?: number
 }
 
 /** Original upload; data is canonical base64 and name is a leaf filename. */
@@ -526,6 +618,13 @@ export interface KnowledgeWikiWrite {
 export interface KnowledgeWikiRun {
   readonly documentIds: readonly KnowledgeId[]
   readonly instruction?: string
+}
+
+/** A source-grounded question scoped to selected documents, a collection, or all collections. */
+export interface KnowledgeAsk {
+  readonly question: string
+  readonly collectionId?: CollectionId
+  readonly documentIds?: readonly KnowledgeId[]
 }
 
 /** The normal chat that owns the model work and its logged tool calls. */

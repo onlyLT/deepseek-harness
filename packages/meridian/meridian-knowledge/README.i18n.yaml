@@ -9,8 +9,8 @@
   en: b8f94b236f644517
   zh: ea7ac843c8fc9937
 /deepseek-ai-dsh-meridian-knowledge/summary:
-  en: 67493ef9fa250ea7
-  zh: 5e1310b62dc8fcf9
+  en: 6500b2a1f3155537
+  zh: 6ca9f2cbea907ca7
 /deepseek-ai-dsh-meridian-knowledge/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -18,14 +18,14 @@
   en: 49c9b0fb9c95871f
   zh: 4aa05d0866f01945
 /deepseek-ai-dsh-meridian-knowledge/use-this-package/configure-collections:
-  en: 1fe572b14436ab18
-  zh: a4519cb46475ee23
+  en: bdbffa9f27ec4d73
+  zh: 7098fc5878e615f0
 /deepseek-ai-dsh-meridian-knowledge/use-this-package/collection-guidance-and-fiscal-organization:
-  en: 8a91cdbd9eb3aa64
-  zh: 48c34e2bc70be133
+  en: 90f7b5b86f0ac20c
+  zh: ef356f452332a368
 /deepseek-ai-dsh-meridian-knowledge/use-this-package/extraction-and-references:
-  en: 35d905dc69b46edb
-  zh: 3aedfdbcdb8c3c27
+  en: 0445732883b0d325
+  zh: a018d3a852143def
 /deepseek-ai-dsh-meridian-knowledge/understand-the-implementation:
   en: 365a6a4d7085a280
   zh: 31e383461e98b448
@@ -63,8 +63,8 @@
   en: df4aec281ce99156
   zh: e39e0e59436416eb
 /deepseek-ai-dsh-meridian-knowledge/model-experience/automatic-organization/what-the-model-sees:
-  en: 9bb00ac184709eba
-  zh: d25fc72e756a5be7
+  en: 66e9494ff4334ca7
+  zh: 667173ba33b026b9
 /deepseek-ai-dsh-meridian-knowledge/model-experience/automatic-organization/what-the-model-sees/automatic-organization-instruction-text:
   en: 489df58103316ce8
   zh: d6d474b8cfb122e8
@@ -89,6 +89,18 @@
 /deepseek-ai-dsh-meridian-knowledge/model-experience/library-rule-proposals/kv-cache-effect:
   en: 1cbe18fcd86ea46e
   zh: 53dfa19a276c4d5a
+/deepseek-ai-dsh-meridian-knowledge/model-experience/scoped-questions:
+  en: 3c9322eb85a51b02
+  zh: 84e42c406541d4d6
+/deepseek-ai-dsh-meridian-knowledge/model-experience/scoped-questions/what-the-model-sees:
+  en: 7e619d2ecf6fdad5
+  zh: af71b98ad3111b42
+/deepseek-ai-dsh-meridian-knowledge/model-experience/scoped-questions/token-effect:
+  en: 36dc46b08637f228
+  zh: 38023a37226e997b
+/deepseek-ai-dsh-meridian-knowledge/model-experience/scoped-questions/kv-cache-effect:
+  en: 8c5048e90417ccfb
+  zh: 8f8a8f1a467fed19
 /deepseek-ai-dsh-meridian-knowledge/model-experience/wiki-requests:
   en: f3ecf131803c9526
   zh: 57cc5919d3947e6d
@@ -105,8 +117,8 @@
   en: d4ee2cf54f9173e5
   zh: 36a76354242a750c
 /deepseek-ai-dsh-meridian-knowledge/known-limitations-and-deferred-work:
-  en: 745544f471f2bd2f
-  zh: df314eb4ea734fb1
+  en: f02dba64df32a14a
+  zh: 285b9139d7b89d5a
 /deepseek-ai-dsh-meridian-knowledge/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 8ec3e73528ddb1a6

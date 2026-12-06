@@ -8,6 +8,7 @@
     "src"
   ],
   "references": [
+    { "path": "../../attachment/attachment" },
     { "path": "../../session/session-persistence" },
     { "path": "../../subagent/subagent" },
     { "path": "../../core/system-prompt" },
