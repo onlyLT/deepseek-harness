@@ -24,17 +24,13 @@
   - button "项目库 1 0 份原文 · 1 篇 Wiki":
     - strong: 项目库
     - text: 1 0 份原文 · 1 篇 Wiki
-  - button "设置知识库「项目库」":
-    - img
-  - button "删除知识库「项目库」":
-    - img
+  - button "设置知识库「项目库」"
+  - button "删除知识库「项目库」"
   - button "政策库 1 0 份原文 · 1 篇 Wiki" [pressed]:
     - strong: 政策库
     - text: 1 0 份原文 · 1 篇 Wiki
-  - button "设置知识库「政策库」":
-    - img
-  - button "删除知识库「政策库」":
-    - img
+  - button "设置知识库「政策库」"
+  - button "删除知识库「政策库」"
 - main:
   - region "资料检索":
     - heading "政策库" [level=2]
@@ -49,7 +45,6 @@
     - combobox "检索范围":
       - option "全文与文号" [selected]
       - option "标题或文件名"
-    - img
     - searchbox "搜索标题、正文或标签": 特殊依据词
     - button "清空搜索"
     - button "搜索"
