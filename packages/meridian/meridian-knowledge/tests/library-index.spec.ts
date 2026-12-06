@@ -317,4 +317,62 @@ describe('shared knowledge source index', () => {
     expect(index.graph({ focus: 'z' as KnowledgeId, query: 'absent' }).nodes.map(item => item.id)).toEqual(['z'])
     expect(() => index.graph({ focus: 'missing' as KnowledgeId })).toThrow('Unknown knowledge document')
   })
+
+  it('keeps linked sources in a bounded overview and excludes isolated documents when requested', () => {
+    const index = new KnowledgeIndex(10, 10)
+    index.replace([
+      record('a', 'A.md', '[source](a.pdf)'), record('c', 'C.md', '[source](c.pdf)'),
+      record('raw-a', 'a.pdf', ''), record('raw-c', 'c.pdf', ''), record('isolated', 'Solo.md', ''),
+    ])
+    const overview = index.graph({ limit: 2 })
+    expect(overview.nodes.map(({ id }) => id)).toEqual(['a', 'raw-a'])
+    expect(overview.edges).toEqual([{ source: 'a', target: 'raw-a', kind: 'source' }])
+    expect(overview).toMatchObject({ truncated: true, omittedNodes: 3 })
+    expect(index.graph({ relation: 'source', connectedOnly: true, limit: 3 })).toMatchObject({
+      nodes: [{ id: 'a' }, { id: 'raw-a' }], truncated: true, omittedNodes: 2,
+    })
+    expect(index.graph({ relation: 'link', connectedOnly: true })).toEqual({ nodes: [], edges: [], truncated: false })
+    expect(index.graph({ kind: 'wiki', relation: 'source', connectedOnly: true })).toEqual({ nodes: [], edges: [], truncated: false })
+  })
+
+  it('follows the selected citation direction and keeps paths inside the active filters', () => {
+    const index = new KnowledgeIndex(10, 10)
+    const focus = 'focus' as KnowledgeId
+    index.replace([
+      record(focus, 'Focus.md', '[[First]] [[Blocked]] [[Cross]] [source](raw.pdf)'),
+      record('first', 'First.md', '[[Focus]] [[Second]] example'), record('second', 'Second.md', 'example'),
+      record('incoming', 'Incoming.md', '[[Focus]] example'), record('blocked', 'Blocked.md', '[[Hidden]]'),
+      record('hidden', 'Hidden.md', 'example'), record('cross', 'Cross.md', 'example', 'other' as CollectionId),
+      record('raw', 'raw.pdf', 'example'),
+    ])
+    const scope = { focus, query: 'example', collectionId: collection, relation: 'link' } as const
+    const outgoing = { ...scope, direction: 'outgoing', depth: 2 } as const
+    expect(index.graph(outgoing)).toEqual({
+      nodes: [expect.objectContaining({ id: focus }), expect.objectContaining({ id: 'first' }), expect.objectContaining({ id: 'second' })],
+      edges: [{ source: focus, target: 'first', kind: 'link' }, { source: 'first', target: 'second', kind: 'link' }],
+      truncated: false,
+    })
+    expect(index.graph({ ...outgoing, limit: 2 })).toMatchObject({
+      nodes: [{ id: focus }, { id: 'first' }], edges: [{ source: focus, target: 'first' }], truncated: true, omittedNodes: 1,
+    })
+    expect(index.graph({ ...scope, direction: 'incoming' }).nodes.map(({ id }) => id)).toEqual([focus, 'first', 'incoming'])
+    expect(index.graph({ ...scope, relation: 'source', direction: 'outgoing' }).edges).toEqual([
+      { source: focus, target: 'raw', kind: 'source' },
+    ])
+    index.upsert(record('first', 'First.md', '[[Focus]] example'))
+    expect(index.graph(outgoing).nodes.map(({ id }) => id)).toEqual([focus, 'first'])
+  })
+
+  it('keeps references encoded as CommonMark entities, autolinks or plain YAML values', () => {
+    const index = new KnowledgeIndex(10, 10)
+    index.replace([
+      record('encoded', 'Encoded.md', '&#91;&#91;Target&#93;&#93;'),
+      record('yaml', 'Policy.md', '---\r\n来源: raw.pdf\r\n---\r\n正文'),
+      record('target', 'Target.md', 'ordinary text'),
+      record('raw', 'raw.pdf', '<file:///E:/outside.pdf>'),
+    ])
+    expect(index.read('encoded' as KnowledgeId).links.map(({ id }) => id)).toEqual(['target'])
+    expect(index.read('yaml' as KnowledgeId).links.map(({ id }) => id)).toEqual(['raw'])
+    expect(index.read('raw' as KnowledgeId).referenceIssues).toContainEqual({ target: 'file:///E:/outside.pdf', reason: 'outside', line: 1 })
+  })
 })

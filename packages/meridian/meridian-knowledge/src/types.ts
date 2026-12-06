@@ -553,6 +553,14 @@ export interface KnowledgeGraphQuery {
   readonly focus?: KnowledgeId
   readonly mode?: KnowledgeQueryMode
   readonly field?: KnowledgeSearch['field']
+  /** Maximum number of links followed from the focused document. Defaults to one. */
+  readonly depth?: 1 | 2
+  /** Restrict the result to one relation kind. */
+  readonly relation?: KnowledgeGraphEdge['kind']
+  /** Follow incoming or outgoing links from the focus. Omit to follow both. */
+  readonly direction?: 'incoming' | 'outgoing'
+  /** Exclude documents without a matching neighbor in the overview. */
+  readonly connectedOnly?: boolean
 }
 
 /** Visual node retaining the document identity used by read(). */
@@ -576,6 +584,8 @@ export interface KnowledgeGraph {
   readonly nodes: readonly KnowledgeGraphNode[]
   readonly edges: readonly KnowledgeGraphEdge[]
   readonly truncated: boolean
+  /** Matching documents omitted by the node limit, when the result is truncated. */
+  readonly omittedNodes?: number
 }
 
 /** Original upload; data is canonical base64 and name is a leaf filename. */

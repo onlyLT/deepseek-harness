@@ -60,7 +60,7 @@ Document details and the selected-row toolbar offer deletion with a filename lis
 
 Opening a full-text search hit or a health finding with a line number focuses the passage in the document drawer. **Copy citation** includes the title, document number when recorded, file path, PDF page when available, and the exact lines of extracted text. If the browser denies clipboard access, select the citation in the field shown below the passage. Policies with a current completed organization record display the available document number, issuing authority, issue date and recorded validity. Check the issuing authority's current publications before applying a policy.
 
-The graph's edges are resolved Wiki links or explicit source citations. Drag nodes or the canvas, scroll to zoom, use the zoom and fit controls, or select a document from the keyboard-accessible list beneath the canvas. Large graphs reveal titles on hover, selection or zoom; focused graphs show titles immediately. The selected document can open a focused graph containing its direct references and backlinks. A visible notice identifies a graph that omitted nodes because of the Host's limit.
+Select a graph node to see its incoming and outgoing references. The inspector opens the document or focuses the graph on its one-step or two-step relationships. Filters select Wiki links or source citations and restrict direction in the focused view. The keyboard-accessible document list searches the visible nodes and renders them in pages. The graph reports the number of omitted documents when the Host limits the view. The [user guide](../../../docs/user/guide/knowledge.md#explore-the-graph) covers navigation.
 
 -----
 

@@ -62,11 +62,12 @@ In **Knowledge**, select **Health check** to check the current collection. Choos
 
 To remove documents, open a document and choose **Delete documents**, or select several rows and use the batch action. Check the filenames and acknowledge that the removal affects all shared users. The trash button beside a collection removes the entire collection after you type its full name and confirm. These actions move entries to **Recycle bin**: original files are retained, and removed entries stay out of searches, downloads and graphs after refresh or restart. Restore a collection before restoring any individually removed documents inside it. To also delete local files, choose **Delete permanently** on a recycle-bin document or collection. Check every local path, enter the exact displayed filename or full collection name, and acknowledge that no shared user can restore the deletion. The preview includes originals, Wiki revisions and organization files; collection deletion also includes independently trashed children. Source directories, unindexed files, referenced documents and chat logs are retained. The server rejects changed files and shared or linked paths. An incomplete deletion cannot be restored; reload its preview and confirm again to retry. Refresh and restart never restore permanently deleted entries.
 
+<a id="explore-the-graph"></a>
 ## Explore the graph
 
-Switch to **Knowledge graph** to inspect resolved Wiki links and source citations. Drag the canvas to pan, scroll to zoom, and select a node to open its document. A document's **View this document's graph** action focuses on its references and backlinks.
+Switch to **Knowledge graph**, choose a collection, and search to narrow the documents on the canvas. Select a node to inspect what it cites and which documents cite it. Use **Open document** to read it, or use the focus action to explore its immediate connections. You can also start from **View this document's graph** in an open document.
 
-Large graphs display a bounded selection and an explicit notice when documents are omitted. Choose a collection, search, or focus a document to narrow the view. A line means a stored reference; it does not assert that two policies agree or that one remains legally effective.
+In the focused view, choose one or two steps and filter by relationship type or direction. The graph distinguishes Wiki links and explicit source citations. For dense graphs, use the list to find a visible document by title and select it from the keyboard. The canvas provides zoom and fit controls. When the view omits documents, it reports the count. A line records a reference and provides a starting point for checking the original.
 
 ## Build a Wiki with an agent
 

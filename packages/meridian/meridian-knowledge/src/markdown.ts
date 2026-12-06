@@ -46,6 +46,8 @@ function linkEdit(start: number, end: number, label: string): KnowledgeLinkEdit 
  * @returns written local or external references; resolution and access checks belong to the index.
  */
 export function knowledgeReferences(content: string): readonly KnowledgeReference[] {
+  // CommonMark entities and YAML properties can supply references without a literal opening bracket.
+  if (!/[[<&]/u.test(content) && !/^\uFEFF?---\r?\n/u.test(content)) return []
   const output: KnowledgeReference[] = []
   const body = markdownBody(content)
   const tree = fromMarkdown(body)

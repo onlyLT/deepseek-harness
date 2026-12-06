@@ -27,11 +27,12 @@ function bench(overrides: Partial<KnowledgeState> = {}) {
   const state = createSnapshotStore<KnowledgeState>({
     status: 'ready', catalog, request: { query: '', offset: 0, limit: 40 },
     result: { items: [document, wiki], total: 2 }, searching: false, searchFailure: null, selectedId: null, location: null, detail: null,
-    reading: false, graph: null, graphLoading: false, graphFocus: null, busy: false, failure: null,
+    reading: false, graph: null, graphLoading: false, graphFocus: null, graphOptions: {}, graphFailure: null, busy: false, failure: null,
     trash: null, trashLoading: false, pageOffsets: [], ...overrides,
   })
   const callbacks = {
-    ensure: vi.fn(), refresh: vi.fn(), search: vi.fn(), select: vi.fn(), closeDetail: vi.fn(), loadGraph: vi.fn(),
+    ensure: vi.fn(), refresh: vi.fn(), search: vi.fn(), select: vi.fn(), closeDetail: vi.fn(),
+    setView: vi.fn(), setGraphFocus: vi.fn(), setGraphOptions: vi.fn(), retryGraph: vi.fn(),
     scanHealth: vi.fn(async (_scope: KnowledgeHealthScope) => healthy),
     repairHealth: vi.fn(async (_request: KnowledgeHealthRepair): Promise<KnowledgeHealthRepairResult> => ({
       cleanedLinks: 1, quarantinedFiles: 0, notCleaned: 0, indexUpdated: true, report: healthy,
@@ -448,7 +449,7 @@ describe('knowledge page', () => {
     expect(screen.getByText('PDF extraction failed')).toBeTruthy()
     expect(screen.getByRole('link', { name: '下载原文件' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '查看此资料的关联图谱' }))
-    expect(b.callbacks.loadGraph).toHaveBeenCalledWith(documentId)
+    expect(b.callbacks.setView).toHaveBeenCalledWith('graph', documentId)
   })
 
   it('shows the recognized-content Wiki for a visually organized source', () => {

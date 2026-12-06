@@ -88,15 +88,9 @@
 .textButton { border: 0; padding: 0; background: none; text-align: left; font: inherit; font-size: 13px; color: var(--dsw-alias-brand-primary); cursor: pointer; overflow-wrap: anywhere; }
 .notice { padding: 12px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2); font-size: 13px; line-height: 1.6; color: var(--dsw-alias-label-secondary); }
 .error { margin: 12px 0; color: var(--dsw-alias-state-error-primary); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
-.graphPanel { min-width: 0; }
-.graphCanvas { width: 100%; height: clamp(300px, 48vh, 600px); margin-top: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; color: var(--dsw-alias-label-secondary); --knowledge-source: var(--dsw-alias-label-secondary); --knowledge-wiki: var(--dsw-alias-state-business-primary); --knowledge-edge: var(--dsw-alias-label-tertiary); --knowledge-background: var(--dsw-alias-bg-base); }
 .documentProperties { margin-bottom: 16px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .documentProperties summary { cursor: pointer; }
 .documentProperties pre { max-height: 240px; overflow: auto; }
-.graphList { margin-top: 16px; font-size: 13px; }
-.graphList summary { cursor: pointer; color: var(--dsw-alias-label-secondary); }
-.graphList ul { max-height: 240px; overflow: auto; }
-.graphList li { margin: 8px 0; }
 .modal { width: min(560px, 100%); max-height: calc(100dvh - 48px); }
 .largeModal { width: min(840px, 100%); max-height: calc(100dvh - 48px); }
 .rulePreview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; margin: 8px 0; padding: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font: inherit; font-size: 12px; line-height: 1.7; }

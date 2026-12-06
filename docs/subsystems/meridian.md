@@ -316,8 +316,8 @@ Shared knowledge service with serialized metadata changes and confirmed permanen
 async readForAgent(id: KnowledgeId, sessionId: SessionId | undefined): Promise<KnowledgeRead>
 
 /**
- * Project actual document references with an explicit truncation flag.
- * @param request - graph filters, focus, and node bound.
+ * Project actual document references with a count of nodes omitted by the limit.
+ * @param request - scope, relations, focus depth and node limit.
  * @returns a graph whose nodes open the corresponding indexed documents.
  */
 @Remote graph(request: KnowledgeGraphQuery): KnowledgeGraph

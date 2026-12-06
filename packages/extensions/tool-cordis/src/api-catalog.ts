@@ -1618,8 +1618,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote graph(request: KnowledgeGraphQuery): KnowledgeGraph',
-        description: 'Project actual document references with an explicit truncation flag.',
-        parameters: [{ name: 'request', description: 'graph filters, focus, and node bound.' }],
+        description: 'Project actual document references with a count of nodes omitted by the limit.',
+        parameters: [{ name: 'request', description: 'scope, relations, focus depth and node limit.' }],
         returns: 'a graph whose nodes open the corresponding indexed documents.',
       },
       {
@@ -5467,7 +5467,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeGraph',
-    declaration: 'export interface KnowledgeGraph {\n    readonly nodes: readonly KnowledgeGraphNode[];\n    readonly edges: readonly KnowledgeGraphEdge[];\n    readonly truncated: boolean;\n}',
+    declaration: 'export interface KnowledgeGraph {\n    readonly nodes: readonly KnowledgeGraphNode[];\n    readonly edges: readonly KnowledgeGraphEdge[];\n    readonly truncated: boolean;\n    readonly omittedNodes?: number;\n}',
   },
   {
     name: 'KnowledgeGraphEdge',
@@ -5479,7 +5479,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeGraphQuery',
-    declaration: 'export interface KnowledgeGraphQuery {\n    readonly collectionId?: CollectionId;\n    readonly query?: string;\n    readonly kind?: KnowledgeKind;\n    readonly category?: string;\n    readonly extension?: string;\n    readonly limit?: number;\n    readonly focus?: KnowledgeId;\n    readonly mode?: KnowledgeQueryMode;\n    readonly field?: KnowledgeSearch[\'field\'];\n}',
+    declaration: 'export interface KnowledgeGraphQuery {\n    readonly collectionId?: CollectionId;\n    readonly query?: string;\n    readonly kind?: KnowledgeKind;\n    readonly category?: string;\n    readonly extension?: string;\n    readonly limit?: number;\n    readonly focus?: KnowledgeId;\n    readonly mode?: KnowledgeQueryMode;\n    readonly field?: KnowledgeSearch[\'field\'];\n    readonly depth?: 1 | 2;\n    readonly relation?: KnowledgeGraphEdge[\'kind\'];\n    readonly direction?: \'incoming\' | \'outgoing\';\n    readonly connectedOnly?: boolean;\n}',
   },
   {
     name: 'KnowledgeGrep',

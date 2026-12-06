@@ -891,8 +891,8 @@ export class MeridianKnowledge extends TypertRemoteService {
   }
 
   /**
-   * Project actual document references with an explicit truncation flag.
-   * @param request - graph filters, focus, and node bound.
+   * Project actual document references with a count of nodes omitted by the limit.
+   * @param request - scope, relations, focus depth and node limit.
    * @returns a graph whose nodes open the corresponding indexed documents.
    */
   @Remote
