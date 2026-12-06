@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import type { TextItem } from 'pdfjs-dist/types/src/display/api.js'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { OfficeSourceKey, OfficeToPdfRequest, OfficeToPdfResult } from '@deepseek-ai/dsh-office-to-pdf/types'
+import type { OfficeSourceKey, OfficeKitRequest, OfficeKitResult } from '@deepseek-ai/dsh-office-kit/types'
 
 /** Authorized bytes and deployment limits for one extraction operation. */
 export interface ExtractRequest {
@@ -15,13 +15,13 @@ export interface ExtractRequest {
   readonly maxChars: number
   readonly maxPages: number
   readonly signal: AbortSignal
-  readonly officeToPdf?: {
+  readonly officeKit?: {
     /**
      * @param request - source identity and deferred byte read.
      * @param signal - extraction cancellation.
      * @returns caller-owned converted PDF bytes.
      */
-    convert(request: OfficeToPdfRequest, signal?: AbortSignal): Promise<OfficeToPdfResult>
+    convert(request: OfficeKitRequest, signal?: AbortSignal): Promise<OfficeKitResult>
   }
 }
 
@@ -144,11 +144,11 @@ export async function extractDocument(request: ExtractRequest): Promise<ExtractR
   if (extension === '.pdf') return pdfText(request.bytes, request)
   if (extension === '.doc' || extension === '.docx' || extension === '.xls'
     || extension === '.xlsx' || extension === '.ppt' || extension === '.pptx') {
-    if (!request.officeToPdf) return { text: '', status: 'unsupported', truncated: false,
+    if (!request.officeKit) return { text: '', status: 'unsupported', truncated: false,
       error: 'Office extraction requires the configured Office-to-PDF provider.' }
     const version = createHash('sha256').update(request.bytes).digest('hex')
-    const converted = await request.officeToPdf.convert({
-      extension: extension.slice(1) as OfficeToPdfRequest['extension'], priority: 'foreground',
+    const converted = await request.officeKit.convert({
+      extension: extension.slice(1) as OfficeKitRequest['extension'], priority: 'foreground',
       source: { key: brandString<OfficeSourceKey>(JSON.stringify(['knowledge', request.path])), version,
         bytes: request.bytes.byteLength,
         read(signal, maxBytes) {

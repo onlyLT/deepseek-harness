@@ -5,15 +5,15 @@ import { join } from 'node:path'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import { WorkspaceFiles } from '@deepseek-ai/dsh-api-workspace-files'
 import { Context } from '@deepseek-ai/cordis'
-import { HostConnectionService } from '@deepseek-ai/dsh-client-connection'
-import type { BrowserAuth } from '@deepseek-ai/dsh-client-connection/src/browser-auth.ts'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { ConnectionAuthentication, HostConnectionService } from '@deepseek-ai/dsh-client-connection'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import type { SessionEventReadRequest } from '@deepseek-ai/dsh-session-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { registerPresentOpen } from '../src/present-open.ts'
-import { presentedDownloadUrl, presentedFileUrl, PRESENT_DOWNLOAD_PATH, PRESENT_OPEN_PATH } from '../src/presented.ts'
+import { presentedFileUrl, PRESENT_OPEN_PATH } from '../src/presented.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -33,10 +33,20 @@ async function fixture() {
   cleanups.push(() => ctx.fiber.dispose())
   const session: { cwd?: string } = { cwd }
   await ctx.plugin(LocalFileSystem, { cwd })
-  ctx.provide('sandboxPolicy', { workspaceRoot: cwd } as never)
+  // The workspace scope asks the policy for a live Session's root; this one applies the header directory, then the deployment root.
+  const resolvePolicy = ({ session: live }: { session: { header: { cwd?: string } } }) => ({ mode: 'read-only', workspaceRoot: live.header.cwd ?? cwd })
+  ctx.provide('sandboxPolicy', { workspaceRoot: cwd, resolve: resolvePolicy } as never)
   await ctx.plugin({
     inject: ['fs', 'sandboxPolicy'],
-    apply: (scope) => { new WorkspaceFiles(scope, { maxBytes: 1024, maxFileBytes: 1024, maxLines: 100, maxEntries: 100 }) },
+    apply: (scope) => {
+      new WorkspaceFiles(scope, {
+        maxBytes: 1024,
+        maxFileBytes: 1024,
+        maxLines: 100,
+        maxEntries: 100,
+        search: { maxResults: 100, maxEntries: 1000, graceMs: 3000, timeoutMs: 30000, stderrMaxBytes: 65536 },
+      })
+    },
   })
   const resolveAgent = vi.fn<Context['sessionController']['resolveAgent']>(() => { throw new Error('Agent activation is unavailable') })
   const readEvent = vi.fn(async (request: SessionEventReadRequest) => {
@@ -45,27 +55,33 @@ async function fixture() {
     return { session, target: { type: 'deliverables/presented', data: { turn: 1, callId: 'present-call', files: [file] } } as SessionEvent }
   })
   ctx.provide('sessionQuery', { readEvent } as never)
+  // Every viewed Session is live with that header, so the workspace scope reads its original project without an Agent.
+  const live = vi.fn((id: SessionId) => ({ id, header: session }))
+  ctx.provide('sessions', { get: live } as never)
   const opener = vi.fn(async (_request: { path: string; action?: 'reveal' }, _signal: AbortSignal) => ({ opened: true as const }))
-  ctx.provide('sessionController', { resolveAgent, openWorkspacePath: opener, workspaceDesktop: () => ({ name: 'desktop', available: true, fileManager: 'finder' }) } as never)
-  const connection = new HostConnectionService(ctx, [], {} as BrowserAuth)
+  const applications = vi.fn(async () => [{ id: 'player', name: 'Player', default: true, icon: null }])
+  ctx.provide('sessionController', { workspacePathApplications: applications, resolveAgent, openWorkspacePath: opener, workspaceDesktop: () => ({ name: 'desktop', available: true, fileManager: 'finder' }) } as never)
+  new ConnectionAuthentication(ctx)
+  const connection = new HostConnectionService(ctx, [])
   const fiber = ctx.plugin({ inject: ['connection', 'sessionQuery', 'sessionController', 'workspaceFiles', 'fs', 'sandboxPolicy'], apply: registerPresentOpen })
   await fiber
   const handler = connection.createSharedFetchHandler('/api')
   const open = (query = '?sessionId=owner&seq=7&index=0', signal?: AbortSignal) => handler.fetch(new Request(
     `http://localhost${PRESENT_OPEN_PATH}${query}`, { method: 'POST', signal: signal ?? null },
-  ))
-  const download = (query = '?sessionId=owner&seq=7&index=0', signal?: AbortSignal) => handler.fetch(new Request(
-    `http://localhost${PRESENT_DOWNLOAD_PATH}${query}`, { signal: signal ?? null },
-  ))
-  return { root, cwd, ctx, fiber, file, session, readEvent, open, download, opener, handler, resolveAgent }
+  ), connection.browserPeer)
+  return {
+    browserPeer: connection.browserPeer, applications, root, cwd, ctx, fiber, file, session, readEvent, open, opener, handler,
+    resolveAgent, live,
+  }
 }
 
 describe('Presented workspace file native open route', () => {
   it('opens the source itself with current bytes and leaves it intact at disposal', async () => {
-    const { cwd, open, file, fiber, opener, handler, ctx } = await fixture()
+    const { browserPeer, cwd, open, file, fiber, opener, handler, ctx } = await fixture()
     const source = await realpath(join(cwd, file.path))
-    expect(presentedFileUrl(SessionId('owner'), 7, 0)).toBe(`${PRESENT_OPEN_PATH}?sessionId=owner&seq=7&index=0`)
-    expect((await handler.fetch(new Request(`http://localhost${PRESENT_OPEN_PATH}`))).status).toBe(404)
+    expect(presentedFileUrl(brandString<SessionId>('owner'), 7, 0)).toBe('api/present.open?sessionId=owner&seq=7&index=0')
+    expect((await handler.fetch(new Request(`http://localhost${PRESENT_OPEN_PATH}`), browserPeer)).status).toBe(400)
+    expect((await handler.fetch(new Request('http://localhost/api/present.download?sessionId=owner&seq=7&index=0'), browserPeer)).status).toBe(404)
     for (const contents of ['current source', 'edited source']) {
       await writeFile(source, contents)
       const response = await open()
@@ -130,29 +146,20 @@ describe('Presented workspace file native open route', () => {
     expect(opener).not.toHaveBeenCalled()
   })
 
-  it('opens and downloads external regular files through absolute and relative paths', async () => {
-    const { root, file, open, download, opener } = await fixture()
-    const outside = join(root, 'outside.txt')
-    await writeFile(outside, 'outside')
-    for (const path of ['../outside.txt', outside]) {
-      file.path = path
-      expect((await open()).status).toBe(204)
-      expect(opener.mock.lastCall?.[0].path).toBe(await realpath(outside))
-      expect(await (await download()).text()).toBe('outside')
-    }
-  })
-
-  // File symlinks on Windows require Developer Mode or an elevated token.
-  it.skipIf(process.platform === 'win32')('refuses final symlinks for native actions and downloads', async () => {
-    const { root, cwd, file, open, download, opener } = await fixture()
+  it('opens external regular files through absolute and relative paths but refuses final symlinks', async () => {
+    const { root, cwd, file, open, opener } = await fixture()
     const outside = join(root, 'outside.txt')
     await writeFile(outside, 'outside')
     const source = join(cwd, file.path)
     await unlink(source)
     await symlink(outside, source)
     expect((await open()).status).toBe(404)
-    expect((await download()).status).toBe(404)
     expect(opener).not.toHaveBeenCalled()
+    for (const path of ['../outside.txt', outside]) {
+      file.path = path
+      expect((await open()).status).toBe(204)
+      expect(opener.mock.lastCall?.[0].path).toBe(await realpath(outside))
+    }
   })
 
   it('reports query and launcher failures without leaking Host paths and allows retry', async () => {
@@ -199,8 +206,8 @@ describe('Presented workspace file native open route', () => {
 
 
 it('reports the serving desktop and reveals only an authorized declared source', async () => {
-  const { cwd, file, open, opener, handler } = await fixture()
-  const info = await handler.fetch(new Request('http://localhost/api/present.host'))
+  const { browserPeer, cwd, file, open, opener, handler } = await fixture()
+  const info = await handler.fetch(new Request('http://localhost/api/present.host'), browserPeer)
   expect(await info.json()).toEqual({ name: 'desktop', available: true, fileManager: 'finder' })
   expect((await open('?sessionId=owner&seq=7&index=0&action=reveal')).status).toBe(204)
   expect(opener).toHaveBeenCalledWith({ path: await realpath(join(cwd, file.path)), action: 'reveal' }, expect.any(AbortSignal))
@@ -211,9 +218,9 @@ it('reports the serving desktop and reveals only an authorized declared source',
 })
 
 it('refuses native actions when the configured Host desktop is unavailable', async () => {
-  const { ctx, open, opener, handler } = await fixture()
+  const { browserPeer, ctx, open, opener, handler } = await fixture()
   vi.spyOn(ctx.sessionController, 'workspaceDesktop').mockReturnValue({ name: 'desktop', available: false, fileManager: 'finder' })
-  expect(await (await handler.fetch(new Request('http://localhost/api/present.host'))).json()).toMatchObject({ available: false })
+  expect(await (await handler.fetch(new Request('http://localhost/api/present.host'), browserPeer)).json()).toMatchObject({ available: false })
   for (const action of ['open', 'reveal']) {
     expect((await open(`?sessionId=owner&seq=7&index=0&action=${action}`)).status).toBe(409)
   }
@@ -238,6 +245,14 @@ it('opens a viewed child Session without activating an Agent', async () => {
   expect(resolveAgent).not.toHaveBeenCalled()
 })
 
+it('refuses a presented file whose Session is neither live nor stored once its event was read', async () => {
+  const { session, readEvent, live, open, opener } = await fixture()
+  readEvent.mockResolvedValueOnce({ session, target: { type: 'deliverables/presented', data: { turn: 1, callId: 'gone', files: [{ path: '日记模板.docx' }] } } as SessionEvent })
+  live.mockReturnValueOnce(undefined as never)
+  expect((await open('?sessionId=gone&seq=7&index=0')).status).toBe(404)
+  expect(opener).not.toHaveBeenCalled()
+})
+
 it('uses the deployment workspace root when the viewed Session has no cwd', async () => {
   const { session, open, cwd, file, opener } = await fixture()
   delete session.cwd
@@ -245,110 +260,18 @@ it('uses the deployment workspace root when the viewed Session has no cwd', asyn
   expect(opener.mock.lastCall?.[0].path).toBe(await realpath(join(cwd, file.path)))
 })
 
-describe('Presented file browser download route', () => {
-  it('downloads exact current binary bytes and a Unicode filename without a desktop or Host mapping', async () => {
-    const { ctx, cwd, file, download, opener, resolveAgent, fiber } = await fixture()
-    vi.spyOn(ctx.sessionController, 'workspaceDesktop').mockReturnValue({ name: 'server', available: false, fileManager: null })
-    vi.spyOn(ctx.fs, 'processPathFromHostPath').mockReturnValue(undefined)
-    expect(presentedDownloadUrl(SessionId('owner'), 7, 0)).toBe('/api/present.download?sessionId=owner&seq=7&index=0')
-    for (const bytes of [Uint8Array.of(80, 75, 0, 255), Uint8Array.of(0, 128, 254), new Uint8Array()]) {
-      await writeFile(join(cwd, file.path), bytes)
-      const response = await download()
-      expect(response.status).toBe(200)
-      expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes)
-      expect(response.headers.get('content-disposition')).toBe(`attachment; filename*=UTF-8''${encodeURIComponent(file.path)}`)
-      expect(response.headers.get('content-type')).toBe('application/octet-stream')
-      expect(response.headers.get('content-length')).toBe(String(bytes.length))
-      expect(response.headers.get('cache-control')).toBe('no-store')
-      expect(response.headers.get('x-content-type-options')).toBe('nosniff')
-    }
-    expect(opener).not.toHaveBeenCalled()
-    expect(resolveAgent).not.toHaveBeenCalled()
-    expect(ctx.get('attachments')).toBeUndefined()
-    await fiber.dispose()
-    expect((await download()).status).toBe(404)
-  })
 
-  it('uses the viewed fork workspace and the deployment fallback', async () => {
-    const { root, cwd, session, readEvent, file, download } = await fixture()
-    const fork = join(root, 'fork')
-    await mkdir(fork)
-    await writeFile(join(fork, file.path), 'fork bytes')
-    session.cwd = fork
-    readEvent.mockResolvedValueOnce({ session, target: { type: 'deliverables/presented', data: { turn: 1, callId: 'inherited', files: [file] } } as SessionEvent })
-    expect(await (await download('?sessionId=fork&seq=7&index=0')).text()).toBe('fork bytes')
-    delete session.cwd
-    await writeFile(join(cwd, file.path), 'fallback bytes')
-    expect(await (await download()).text()).toBe('fallback bytes')
-  })
-
-  it('encodes Unicode and punctuation in attachment filenames', async () => {
-    const { cwd, file, download } = await fixture()
-    file.path = "日记 (final)'.docx"
-    await writeFile(join(cwd, file.path), 'document')
-    const response = await download()
-    expect(response.headers.get('content-disposition')).toBe(`attachment; filename*=UTF-8''${encodeURIComponent('日记')}%20%28final%29%27.docx`)
-  })
-
-  it.each(['', '?seq=7&index=0', '?sessionId=owner&seq=7', '?sessionId=owner&seq=-1&index=0'])('rejects invalid coordinates: %s', async (query) => {
-    const { download, readEvent } = await fixture()
-    expect((await download(query)).status).toBe(400)
-    expect(readEvent).not.toHaveBeenCalled()
-  })
-
-  it('refuses missing Sessions, events, declarations, directories, and removed files', async () => {
-    const { download, readEvent, session, file, cwd } = await fixture()
-    for (const query of ['?sessionId=other&seq=7&index=0', '?sessionId=owner&seq=8&index=0', '?sessionId=owner&seq=7&index=1']) {
-      expect((await download(query)).status).toBe(404)
-    }
-    readEvent.mockResolvedValueOnce({ session, target: { type: 'turn/start' } as SessionEvent })
-    expect((await download()).status).toBe(404)
-    await unlink(join(cwd, file.path))
-    expect((await download()).status).toBe(404)
-    file.path = '.'
-    expect((await download()).status).toBe(404)
-  })
-
-  it('applies the complete-file cap without returning truncated content', async () => {
-    const { download, cwd, file } = await fixture()
-    await writeFile(join(cwd, file.path), new Uint8Array(1024))
-    expect((await (await download()).arrayBuffer()).byteLength).toBe(1024)
-    await writeFile(join(cwd, file.path), new Uint8Array(1025))
-    const response = await download()
-    expect(response.status).toBe(413)
-    expect(response.headers.get('content-disposition')).toBeNull()
-    expect(await response.text()).toBe('Presented file unavailable.')
-  })
-
-  it('reports read failures without leaking paths and permits a later retry', async () => {
-    const { ctx, download } = await fixture()
-    vi.spyOn(ctx.workspaceFiles, 'readAll').mockRejectedValueOnce(new Error('/private/host/path'))
-    const response = await download()
-    expect(response.status).toBe(500)
-    expect(await response.text()).not.toContain('/private/host/path')
-    expect((await download()).status).toBe(200)
-  })
-
-  it('aborts and awaits an in-flight read on disposal', async () => {
-    const { ctx, fiber, download } = await fixture()
-    const entered = Promise.withResolvers<undefined>()
-    const aborted = Promise.withResolvers<undefined>()
-    const release = Promise.withResolvers<undefined>()
-    vi.spyOn(ctx.workspaceFiles, 'readAll').mockImplementation(async (_scope, _path, signal) => {
-      signal.addEventListener('abort', () => { aborted.resolve(undefined) }, { once: true })
-      entered.resolve(undefined)
-      await release.promise
-      signal.throwIfAborted()
-      throw new Error('read unexpectedly continued')
-    })
-    const request = download().catch((error: unknown) => error)
-    await entered.promise
-    let disposed = false
-    const disposal = fiber.dispose().then(() => { disposed = true })
-    await aborted.promise
-    expect(disposed).toBe(false)
-    release.resolve(undefined)
-    await Promise.all([request, disposal])
-    expect(disposed).toBe(true)
-  })
+it('queries handlers only after file authorization and forwards explicit application choices', async () => {
+  const { browserPeer, handler, applications, opener, open, ctx } = await fixture()
+  const url = 'http://localhost/api/present.open?sessionId=owner&seq=7&index=0'
+  const response = await handler.fetch(new Request(url), browserPeer)
+  expect(response.status).toBe(200)
+  expect(await response.json()).toEqual([{ id: 'player', name: 'Player', default: true, icon: null }])
+  expect(opener).not.toHaveBeenCalled()
+  expect((await open('?sessionId=owner&seq=7&index=0&application=player')).status).toBe(204)
+  expect(opener.mock.lastCall?.[0]).toMatchObject({ application: 'player' })
+  expect((await handler.fetch(new Request(url.replace('index=0', 'index=999')), browserPeer)).status).toBe(404)
+  vi.spyOn(ctx.fs, 'processPathFromHostPath').mockReturnValue(undefined)
+  expect((await handler.fetch(new Request(url), browserPeer)).status).toBe(422)
+  expect(applications).toHaveBeenCalledOnce()
 })

@@ -1,6 +1,19 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with:
+# Bilingual-pair consistency record for 2026-11-12-shared-knowledge-sources-and-wiki.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-12-shared-knowledge-sources-and-wiki.md
-2026-11-12-shared-knowledge-sources-and-wiki.md: 9a164bb4cb3a6f869ec357c057ef1ddd761131e9
-2026-11-12-shared-knowledge-sources-and-wiki.zh.md: e7b3610b4dbca39a2119ab93c6ad2100a4c5d5c2
+/agent-note-shared-knowledge-sources-and-wiki-authoring:
+  en: fe15d3dcb3d340bc
+  zh: 77964d0b9f2c6f04
+/agent-note-shared-knowledge-sources-and-wiki-authoring/problem:
+  en: cdafe9ce2efc2202
+  zh: 708471886a3a6a5b
+/agent-note-shared-knowledge-sources-and-wiki-authoring/decision:
+  en: 8d9855969600eb8f
+  zh: 1a4a6f077389723e
+/agent-note-shared-knowledge-sources-and-wiki-authoring/alternatives-considered:
+  en: 9ba51403104ac86c
+  zh: cfd03a5459e4d3ff
+/agent-note-shared-knowledge-sources-and-wiki-authoring/consequences:
+  en: a4afb6fcd8bbdfa1
+  zh: 14f31b91019ffa30

@@ -15,7 +15,8 @@ it('paginates task operations and excerpts large results without exposing reason
     const events = [
       session.append('tool/call', { turn: 0, step: 0, callId, name: 'knowledge_read', arguments: '{"id":"original"}' }),
       session.append('tool/result', { turn: 0, step: 0, message: createToolResultMessage({ callId,
-        content: [{ type: 'text', text: 'large result '.repeat(2000) }], isError: true }) }, { surfaceOp: 'append' }),
+        content: [{ type: 'text', text: 'Failed to read.' }, { type: 'text', text: 'large result '.repeat(2000) }],
+        isError: true }) }, { surfaceOp: 'append' }),
       session.append('assistant/message', { turn: 0, step: 1, stream: [], message: createAssistantMessage({
         content: [{ type: 'reasoning', text: 'private reasoning' }, { type: 'text', text: 'Saved organization result.' }],
         source: { provider: 'test', model: 'test' },
@@ -26,7 +27,7 @@ it('paginates task operations and excerpts large results without exposing reason
     expect(first.entries[0]).toMatchObject({ kind: 'tool', name: 'knowledge_read' })
     expect(first.nextOffset).toBe(1)
     const next = ingestionLog(progress, events.slice(1), 1, 3, 4096)
-    expect(next.entries[0]).toMatchObject({ kind: 'error', truncated: true })
+    expect(next.entries[0]).toMatchObject({ kind: 'error', text: expect.stringMatching(/^Failed to read\.\nlarge result/u), truncated: true })
     expect(next.entries[1]).toMatchObject({ kind: 'message', text: 'Saved organization result.' })
     expect(next.nextOffset).toBeNull()
     expect(JSON.stringify(next)).not.toContain('private reasoning')

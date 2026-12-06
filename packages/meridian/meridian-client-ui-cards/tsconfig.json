@@ -9,14 +9,14 @@
     { "path": "../../../vendor/cordis" },
     { "path": "../meridian-cards" },
     { "path": "../../api/remotes/tsconfig.client.json" },
-    { "path": "../../client/locale" },
+    { "path": "../../client/locale/tsconfig.client.json" },
     { "path": "../../client/store" },
     { "path": "../../client/ui-layout" },
     { "path": "../../client/ui-primitives" },
     { "path": "../../client/ui-renderer" },
     { "path": "../../client/ui-sidebar" },
     { "path": "../../client/ui-slots" },
-    { "path": "../../client/ui-workspace" },
+    { "path": "../../client/ui-workspace/tsconfig.client.json" },
     { "path": "../../core/session" },
     { "path": "../../typert/protocol" }
   ]

@@ -10,7 +10,6 @@
   "references": [
     { "path": "../../session/session-persistence" },
     { "path": "../../subagent/subagent" },
-    { "path": "../../subagent/subagent-in-process-driver" },
     { "path": "../../core/system-prompt" },
     { "path": "../../util/values" },
     {
@@ -47,13 +46,13 @@
       "path": "../../core/tools"
     },
     {
-      "path": "../../preset/agent-presets"
+      "path": "../../preset/agent-preset-registry"
     },
     {
       "path": "../../client/connection/tsconfig.host.json"
     },
     {
-      "path": "../../document/office-to-pdf"
+      "path": "../../document/office-kit"
     },
     {
       "path": "../../session/session-title"

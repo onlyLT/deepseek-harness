@@ -1,6 +1,28 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with:
+# Bilingual-pair consistency record for meridian-upgrades.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/meridian-upgrades.md
-meridian-upgrades.md: 0e4544af9f9f7adf2c2fe8fbdde5bd8b1734d443
-meridian-upgrades.zh.md: 73cd837de04063c8d806d7494e09cfa1c89ce8cb
+/upgrade-an-offline-meridian-deployment:
+  en: ab56c7b182d33c86
+  zh: 854e75f04e8f23ab
+/upgrade-an-offline-meridian-deployment/summary:
+  en: 2c2e16db5eaa9aaa
+  zh: 4468a6623f908820
+/upgrade-an-offline-meridian-deployment/table-of-contents:
+  en: b1418d3073df1f9d
+  zh: 334ed498f2539b3c
+/upgrade-an-offline-meridian-deployment/first-upgrade-from-usb:
+  en: fee49ce89cea7f4c
+  zh: f5973c5c43a03e50
+/upgrade-an-offline-meridian-deployment/subsequent-browser-upgrades:
+  en: ddcbdc2c3d6f50be
+  zh: 651585d2b326101b
+/upgrade-an-offline-meridian-deployment/recovery-and-retained-data:
+  en: 89e18a464ab84169
+  zh: 08f4252f08a6fbda
+/upgrade-an-offline-meridian-deployment/build-and-validation:
+  en: c941f7588150b123
+  zh: f97fd4900fe9c3c5
+/upgrade-an-offline-meridian-deployment/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

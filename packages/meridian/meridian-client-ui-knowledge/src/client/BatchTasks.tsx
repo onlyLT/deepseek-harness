@@ -1,7 +1,7 @@
 /** Batch progress stays in the knowledge page while document subagents work on the server. */
 import { useEffect, useState, type ReactNode } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { KnowledgeBatchProgress, CollectionId, KnowledgeBatchId } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { KnowledgeFace } from './controller.ts'
 import css from './KnowledgePage.module.css'

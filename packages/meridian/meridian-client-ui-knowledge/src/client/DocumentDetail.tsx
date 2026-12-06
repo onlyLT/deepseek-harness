@@ -1,7 +1,7 @@
 /** Safe document text, extraction status, source metadata and resolved links. */
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
-import { Button, MarkdownText, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, MarkdownText, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { KnowledgeDocument, KnowledgeId, KnowledgeRead } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import { UploadTime } from './UploadTime.tsx'
 import css from './KnowledgePage.module.css'

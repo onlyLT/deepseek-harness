@@ -22,7 +22,7 @@ import {
 import { failureText } from './form.ts'
 import { en, NS, zh, type MeridianCardsKey } from './locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** dsh-meridian Cards page copy. */
     meridianCards: MeridianCardsKey

@@ -1,6 +1,40 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with:
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/meridian/meridian-client-ui-cards/README.md
-README.md: 9c552e1f38c32fc19efeba3257d9318e09ed9891
-README.zh.md: e667de4ed1eab851ee7eacf835c261c6780070c3
+/:
+  en: 1de4ec8b8d6c97c3
+  zh: d44b779e34a82a24
+/deepseek-ai-dsh-meridian-client-ui-cards:
+  en: 230081fcd7a307f8
+  zh: 7b269a8dbcfb985a
+/deepseek-ai-dsh-meridian-client-ui-cards/summary:
+  en: 7b9ec4531f2faa7a
+  zh: a73f208f4911f62a
+/deepseek-ai-dsh-meridian-client-ui-cards/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 43ad67236ccda19a
+/deepseek-ai-dsh-meridian-client-ui-cards/use-this-package:
+  en: fd601f74ea2f7038
+  zh: 28292b023a3823a8
+/deepseek-ai-dsh-meridian-client-ui-cards/use-this-package/copy:
+  en: 3de33d5698fa2747
+  zh: 15f45aa1abd26cad
+/deepseek-ai-dsh-meridian-client-ui-cards/understand-the-implementation:
+  en: 2b448c37d8f91ff5
+  zh: c545b94e5b5070c3
+/deepseek-ai-dsh-meridian-client-ui-cards/further-exploration:
+  en: 392776809cfd81b7
+  zh: 2870f50683e85bcb
+/deepseek-ai-dsh-meridian-client-ui-cards/model-experience:
+  en: bf99f4c34bd77b57
+  zh: 1d6e550580dea64f
+/deepseek-ai-dsh-meridian-client-ui-cards/model-experience/kv-cache-effect:
+  en: 451e1282c3327e4f
+  zh: 2c98a234f650cdbc
+/deepseek-ai-dsh-meridian-client-ui-cards/known-limitations-and-deferred-work:
+  en: ede596e03e0ee0b4
+  zh: d388f7dd6e8daef8
+/deepseek-ai-dsh-meridian-client-ui-cards/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 8ec3e73528ddb1a6

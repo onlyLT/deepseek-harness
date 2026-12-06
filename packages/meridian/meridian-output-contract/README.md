@@ -81,7 +81,7 @@ Mount it after `dsh-meridian-cards`, which provides `ctx.meridianRuns`; the plug
 
 #### What the model sees
 
-At most once per run, when the first turn ends without a valid `output/result.json`, a user message with `source.kind: 'plugin'`, `plugin: 'meridian-output-contract'` steered into the same turn. Its text is the literal below with the semicolon-joined violation list filled in.
+When the first turn ends without a valid `output/result.json`, the plugin steers at most one corrective message into that turn. Its source is `plugin:meridian-output-contract`. The message uses the text below and fills in the violation list.
 
 ##### Verbatim text of the corrective message
 

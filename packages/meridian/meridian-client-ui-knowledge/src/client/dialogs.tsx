@@ -1,7 +1,7 @@
 /** Page-local upload, classification and agent-instruction dialogs. */
 import { useState, type ReactNode } from 'react'
-import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {
   CollectionId, KnowledgeCatalog, KnowledgeClassification, KnowledgeCollectionCreate, KnowledgeDocument,
   KnowledgeId, KnowledgeTrash, KnowledgeUpload, KnowledgeWikiRun,

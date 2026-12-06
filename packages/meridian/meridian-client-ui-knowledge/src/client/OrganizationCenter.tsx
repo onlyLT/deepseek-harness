@@ -1,7 +1,7 @@
 /** One home-page work list for organization results, versions, execution logs and upload batches. */
 import { useEffect, useId, useState, type ReactNode } from 'react'
-import { Button, Input, Pill, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Input, Pill, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CollectionId, KnowledgeBatchId, KnowledgeOrganizationPage, KnowledgeOrganizationPhase } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { KnowledgeFace } from './controller.ts'
 import { BatchTasks } from './BatchTasks.tsx'

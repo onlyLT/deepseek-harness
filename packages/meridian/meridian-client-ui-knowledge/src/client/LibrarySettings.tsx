@@ -1,7 +1,7 @@
 /** Library initialization, explicit instruction approval and generated directory navigation. */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, MarkdownDelegateProvider, MarkdownText, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, MarkdownDelegateProvider, MarkdownText, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CollectionId, KnowledgeCollectionGuide, KnowledgeCollectionIndex, KnowledgeId, KnowledgeProfile,
   KnowledgeRuleDraft } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { OrganizationActions } from './OrganizationDialogs.tsx'

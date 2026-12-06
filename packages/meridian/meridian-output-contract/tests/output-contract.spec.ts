@@ -16,7 +16,7 @@ import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import * as outputContract from '../src/index.ts'
-import { CORRECTIVE_SOURCE_PLUGIN, isCorrectiveSource, renderCorrectiveMessage } from '../src/index.ts'
+import { isCorrectiveSource, renderCorrectiveMessage } from '../src/index.ts'
 
 type ScriptEntry = StreamChunk[] | Error | 'hang' | ((options: GenerateOptions) => StreamChunk[])
 
@@ -225,8 +225,7 @@ describe('turn settlement', () => {
       .filter(event => event.type === 'user/message' && isCorrectiveSource(event.data.source))
     expect(steered).toHaveLength(1)
     expect(steered[0]?.type === 'user/message' ? steered[0].data.source : undefined).toEqual({
-      kind: 'plugin',
-      plugin: CORRECTIVE_SOURCE_PLUGIN,
+      kind: 'plugin:meridian-output-contract',
       form: 'notice',
       summary: corrective,
     })

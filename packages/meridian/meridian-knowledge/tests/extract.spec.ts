@@ -1,7 +1,7 @@
 /** Extraction fixtures stay in memory and do not execute installed Office engines. */
 import { describe, expect, it, vi } from 'vitest'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { OfficeToPdfRequest, OfficeToPdfResult } from '@deepseek-ai/dsh-office-to-pdf/types'
+import type { OfficeKitRequest, OfficeKitResult } from '@deepseek-ai/dsh-office-kit/types'
 import { extractDocument, type ExtractRequest } from '../src/extract.ts'
 
 function request(path: string, text: string | Uint8Array, options: Partial<ExtractRequest> = {}): ExtractRequest {
@@ -38,9 +38,9 @@ function pdf(pages: readonly (string | null)[], chinese = false): Uint8Array {
   return new TextEncoder().encode(body)
 }
 
-function conversion(bytes: Uint8Array): OfficeToPdfResult {
-  return { pdf: bytes, missingFonts: [], cacheKey: brandString<OfficeToPdfResult['cacheKey']>('fixture'),
-    generation: brandString<OfficeToPdfResult['generation']>('fixture') }
+function conversion(bytes: Uint8Array): OfficeKitResult {
+  return { pdf: bytes, missingFonts: [], cacheKey: brandString<OfficeKitResult['cacheKey']>('fixture'),
+    generation: brandString<OfficeKitResult['generation']>('fixture') }
 }
 
 describe('knowledge original extraction', () => {
@@ -152,7 +152,7 @@ describe('knowledge original extraction', () => {
 
   it.each(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'])('uses the configured converter for .%s', async (extension) => {
     const input = request(`/authorized/budget.${extension}`, 'source bytes')
-    const convert = vi.fn(async (source: OfficeToPdfRequest, signal?: AbortSignal) => {
+    const convert = vi.fn(async (source: OfficeKitRequest, signal?: AbortSignal) => {
       expect(source.extension).toBe(extension)
       expect(source.source.bytes).toBe(input.bytes.length)
       expect(signal).toBe(input.signal)
@@ -163,7 +163,7 @@ describe('knowledge original extraction', () => {
       await expect(source.source.read(input.signal, 1)).rejects.toThrow('byte reservation')
       return conversion(pdf(['Converted Office text']))
     })
-    expect(await extractDocument({ ...input, officeToPdf: { convert } })).toMatchObject({ status: 'ready', text: '## Page 1\n\nConverted Office text' })
+    expect(await extractDocument({ ...input, officeKit: { convert } })).toMatchObject({ status: 'ready', text: '## Page 1\n\nConverted Office text' })
     expect(convert).toHaveBeenCalledTimes(1)
   })
 
@@ -178,6 +178,6 @@ describe('knowledge original extraction', () => {
     await expect(extractDocument(request('a.md', 'text', { signal: AbortSignal.abort(reason) }))).rejects.toBe(reason)
     const controller = new AbortController()
     const convert = vi.fn(async () => { controller.abort(reason); return conversion(pdf(['Text'])) })
-    await expect(extractDocument(request('a.doc', 'bytes', { signal: controller.signal, officeToPdf: { convert } }))).rejects.toBe(reason)
+    await expect(extractDocument(request('a.doc', 'bytes', { signal: controller.signal, officeKit: { convert } }))).rejects.toBe(reason)
   })
 })

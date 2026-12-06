@@ -1,8 +1,8 @@
 /** Interactive document-reference graph with an equivalent keyboard-accessible node list. */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import cytoscape, { type Core, type NodeSingular } from 'cytoscape'
-import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { KnowledgeGraph as Graph, KnowledgeId } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import css from './KnowledgePage.module.css'
 

@@ -1,6 +1,43 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with:
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/meridian/meridian-client-ui-knowledge/README.md
-README.md: 2fe416ded64a3adaf87d97613bbe33efaa05592d
-README.zh.md: a00f2f8ee35fe8c5f53d5461fdf579d9b6056588
+/:
+  en: 1ddc67b4f3eda43a
+  zh: 62b9b85de9553ff5
+/deepseek-ai-dsh-meridian-client-ui-knowledge:
+  en: 24cb56349cf53cfb
+  zh: a60e6eadc774d76c
+/deepseek-ai-dsh-meridian-client-ui-knowledge/summary:
+  en: 15b6f5a4edf9b0e9
+  zh: ad70f2a2212b4ebf
+/deepseek-ai-dsh-meridian-client-ui-knowledge/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 1db86285abf6c499
+/deepseek-ai-dsh-meridian-client-ui-knowledge/use-this-package:
+  en: 9dc2eeeaed55fe7b
+  zh: ef5c9229a7bc4c71
+/deepseek-ai-dsh-meridian-client-ui-knowledge/use-this-package/find-and-organize-documents:
+  en: 3f8cac8e10a4e1c0
+  zh: a5875084f6342e64
+/deepseek-ai-dsh-meridian-client-ui-knowledge/use-this-package/explore-references:
+  en: a01816c284a55814
+  zh: 7784b905f1ecf943
+/deepseek-ai-dsh-meridian-client-ui-knowledge/understand-the-implementation:
+  en: 9d5719d94c239afd
+  zh: 48d65ce80fc93ab6
+/deepseek-ai-dsh-meridian-client-ui-knowledge/further-exploration:
+  en: 5323c683c087e1d0
+  zh: ef4af73c35a17287
+/deepseek-ai-dsh-meridian-client-ui-knowledge/model-experience:
+  en: c2986801cc97702b
+  zh: fd8c6bd9ae5a152b
+/deepseek-ai-dsh-meridian-client-ui-knowledge/model-experience/kv-cache-effect:
+  en: 451e1282c3327e4f
+  zh: 77df6a08c9b03a38
+/deepseek-ai-dsh-meridian-client-ui-knowledge/known-limitations-and-deferred-work:
+  en: 5ace05f8e68bb009
+  zh: babb7e55746888b8
+/deepseek-ai-dsh-meridian-client-ui-knowledge/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 6c5f9788c6536776

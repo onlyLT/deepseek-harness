@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { MessageSource } from '@deepseek-ai/dsh-llm'
+import type { ContextFormed, MessageSource } from '@deepseek-ai/dsh-llm'
 import type { MeridianRunStore, RunRecord } from '@deepseek-ai/dsh-meridian-cards'
 import type { Session, SessionEvent, TurnEndReason } from '@deepseek-ai/dsh-session'
 import { validateResult } from './validate.ts'
@@ -23,8 +23,18 @@ export type { ValidationResult } from './validate.ts'
 export const name = 'meridian-output-contract'
 export const inject = ['agents', 'meridianRuns']
 
-/** `MessageSource.plugin` of the corrective user message this plugin steers (`kind: 'plugin'`). */
-export const CORRECTIVE_SOURCE_PLUGIN = 'meridian-output-contract'
+/** Source kind shared with corrective notices migrated from Session V3. */
+const CORRECTIVE_SOURCE_KIND = 'plugin:meridian-output-contract'
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    /**
+     * Durable attribution of a card output correction.
+     * @persistenceAttribution
+     */
+    'plugin:meridian-output-contract': { kind: typeof CORRECTIVE_SOURCE_KIND } & Extract<ContextFormed, { form: 'notice' }>
+  }
+}
 
 /**
  * Whether a message source is this plugin's corrective notice.
@@ -32,7 +42,7 @@ export const CORRECTIVE_SOURCE_PLUGIN = 'meridian-output-contract'
  * @returns true for the plugin-owned corrective source.
  */
 export function isCorrectiveSource(source: MessageSource): boolean {
-  return source.kind === 'plugin' && source.plugin === CORRECTIVE_SOURCE_PLUGIN
+  return source.kind === CORRECTIVE_SOURCE_KIND
 }
 
 /** Fields one settlement writes; the same patch type `ctx.meridianRuns.update` accepts. */
@@ -143,8 +153,7 @@ export function apply(ctx: Context): void {
       agent.steer(createUserMessage({
         content: [{ type: 'text', text }],
         source: {
-          kind: 'plugin',
-          plugin: CORRECTIVE_SOURCE_PLUGIN,
+          kind: CORRECTIVE_SOURCE_KIND,
           form: 'notice',
           summary: boundContextSummary(text),
         },

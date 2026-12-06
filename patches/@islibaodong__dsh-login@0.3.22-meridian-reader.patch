@@ -1,0 +1,58 @@
+diff --git a/src/api-filter.ts b/src/api-filter.ts
+index 6e64e44323..4147e37fcc 100644
+--- a/src/api-filter.ts
++++ b/src/api-filter.ts
+@@ -105,6 +105,8 @@ export const USER_ALLOWED: ReadonlySet<string> = new Set([
+   'session.projections', 'session.prompt', 'session.rename', 'session.search',
+   'session.selectModel', 'session.state', 'session.updateQueue', 'session.wait',
+   'session.workspacePathApplications',
++  // Meridian's shared fiscal catalog and document text.
++  'meridianKnowledge.catalog', 'meridianKnowledge.search', 'meridianKnowledge.read',
+   // ── workspace: the sidebar tree (read + the user's own mutations) ─────────
+   // `follow` is the tree snapshot stream (the old `workspace.list`); every
+   // mutation carries ids the guard ownership-checks.
+diff --git a/src/dispatch-guard.ts b/src/dispatch-guard.ts
+index 134aaaf1f6..f62b6ddb12 100644
+--- a/src/dispatch-guard.ts
++++ b/src/dispatch-guard.ts
+@@ -277,8 +277,14 @@ function shadowRpc(target: Record<string, unknown>, deps: DispatchGuardDeps, war
+   const hadOwn = Object.prototype.hasOwnProperty.call(target, 'dispatchRpc')
+   const warnedUnknown = new Set<string>()
+   const shadow = function dispatchRpc(this: unknown, ...args: unknown[]): unknown {
+-    if (dispatchVerdict(args[0], args[1], args[3], deps, warnedUnknown, warn) === 'deny') return deniedRpc()
+-    return original.apply(this, args)
++    const endpoint = args[0]
++    const peer = args[3]
++    if (dispatchVerdict(endpoint, args[1], peer, deps, warnedUnknown, warn) === 'deny') return deniedRpc()
++    const result = original.apply(this, args)
++    if (endpoint !== 'meridianKnowledge/search' && endpoint !== 'meridianKnowledge/read') return result
++    const user = peerUser(peer)
++    if (user === undefined || user.isAdmin) return result
++    return Promise.resolve(result).then(value => sharedKnowledgeReply(endpoint, value))
+   } as (this: unknown, ...args: unknown[]) => unknown
+   target.dispatchRpc = shadow
+   return () => {
+@@ -288,6 +294,23 @@ function shadowRpc(target: Record<string, unknown>, deps: DispatchGuardDeps, war
+   }
+ }
+
++/** Shared document reads omit progress tied to private organization sessions. */
++function sharedKnowledgeReply(endpoint: 'meridianKnowledge/search' | 'meridianKnowledge/read', reply: unknown): unknown {
++  if (typeof reply !== 'object' || reply === null) return reply
++  const result = reply as { ok?: unknown; value?: unknown }
++  if (result.ok !== true || typeof result.value !== 'object' || result.value === null) return reply
++  if (endpoint === 'meridianKnowledge/read') return { ...result, value: withoutIngestion(result.value) }
++  const value = result.value as { items?: unknown }
++  if (!Array.isArray(value.items)) return reply
++  return { ...result, value: { ...value, items: value.items.map(withoutIngestion) } }
++}
++
++function withoutIngestion(value: unknown): unknown {
++  if (typeof value !== 'object' || value === null || !Object.hasOwn(value, 'ingestion')) return value
++  const { ingestion: _ingestion, ...shared } = value as { ingestion?: unknown }
++  return shared
++}
++
+ function shadowStream(target: Record<string, unknown>, deps: DispatchGuardDeps, warn: (message: string) => void): () => void {
+   const original = target.openWireStream as (this: unknown, ...args: unknown[]) => unknown
+   const hadOwn = Object.prototype.hasOwnProperty.call(target, 'openWireStream')

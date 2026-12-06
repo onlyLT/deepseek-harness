@@ -71,7 +71,7 @@ kind: "package-reference"
 
 ### 解析与引用
 
-文本、Markdown、CSV/TSV、JSON、XML、YAML 和 HTML 可直接读取。PDF 解析读取可选中文本，并保留页码标记。Word、Excel 和 PowerPoint 在 `officeToPdf` 可用时通过其转换。图片和纯扫描 PDF 会提示需要 OCR；不支持的文件仍可下载。解析限制和没有可选中文本的页面会明确报告，不会被视为完整文档内容。
+文本、Markdown、CSV/TSV、JSON、XML、YAML 和 HTML 可直接读取。PDF 解析读取可选中文本，并保留页码标记。Office Kit 可用时会转换 Word、Excel 和 PowerPoint 文件。图片和纯扫描 PDF 会提示需要 OCR；不支持的文件仍可下载。解析限制和没有可选中文本的页面会明确报告，不会被视为完整文档内容。
 
 搜索匹配标题、分类、标签、相对路径和已接纳正文。Wiki 链接与明确的来源 id 生成正向引用、反向引用和图谱连线。无法在已索引知识库内解析的来源引用不会授予文件系统访问权限。导入文件的 YAML 元数据错误不会导致原本可读的正文被丢弃。
 
@@ -109,7 +109,7 @@ kind: "package-reference"
 
 - [知识库用户指南](../../../docs/user/guide/knowledge.zh.md) — 上传、搜索、引用和 Wiki 整理。
 - [Meridian 子系统](../../../docs/subsystems/meridian.zh.md) — 共享记录与生成的服务 API。
-- [Office 转 PDF 提供方](../../document/office-to-pdf/README.zh.md) — Office 转换要求与限制。
+- [Office Kit](../../document/office-kit/README.zh.md) — Office 转换要求与限制。
 - [知识库页面](../meridian-client-ui-knowledge/README.zh.md) — 浏览器交互与本地化。
 
 -----

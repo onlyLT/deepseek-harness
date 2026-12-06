@@ -27,7 +27,7 @@ export class KnowledgeIngestionModel extends LlmAdapter {
       case 2: call = { name: 'knowledge_read', args: { id: source.id, start_line: 1, line_limit: 1 } }; break
       case 3: call = { name: 'knowledge_curate', args: { id: source.id, action: 'read' } }; break
       case 4: {
-        const results = options.messages.flatMap(message => message.content).filter(block => block.type === 'tool-result')
+        const results = options.messages.filter(message => message.role === 'tool')
         const result = results.at(-2)
         const body = result?.content.filter(block => block.type === 'text').map(block => block.text).join('')
         const read = JSON.parse(body ?? '') as { content: string }
@@ -39,7 +39,7 @@ export class KnowledgeIngestionModel extends LlmAdapter {
         break
       }
       case 5: {
-        const result = options.messages.flatMap(message => message.content).filter(block => block.type === 'tool-result').at(-1)
+        const result = options.messages.filter(message => message.role === 'tool').at(-1)
         const body = result?.content.filter(block => block.type === 'text').map(block => block.text).join('')
         const draft = JSON.parse(body ?? '') as { revision: string }
         call = { name: 'knowledge_curate', args: { id: source.id, action: 'complete', revision: draft.revision } }
@@ -80,7 +80,7 @@ export class KnowledgeRulesModel extends LlmAdapter {
     if (calls.length === 1) call = { name: 'knowledge_rules_draft', args: { action: 'read', collection_id: id } }
     if (calls.length === 2) call = { name: 'knowledge_index', args: { collection_id: id } }
     if (calls.length === 3) {
-      const result = blocks.filter(block => block.type === 'tool-result').at(-2)
+      const result = options.messages.filter(message => message.role === 'tool').at(-2)
       const body = result?.content.filter(block => block.type === 'text').map(block => block.text).join('')
       const { draft } = JSON.parse(body ?? '') as { draft: { revision: string; purpose: string; content: string } }
       call = { name: 'knowledge_rules_draft', args: { action: 'save', collection_id: id, revision: draft.revision,

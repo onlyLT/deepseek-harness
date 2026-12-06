@@ -1,7 +1,7 @@
-/** Serve change comparisons, file downloads, and native actions through the viewed Session's filesystem. */
+/** Serve change summaries and comparisons, and open declared or changed workspace files verified by the viewed Session's filesystem. */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
-import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
+import type {} from '@deepseek-ai/dsh-api-workspace-files'
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
@@ -9,8 +9,7 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import { CHANGES_DIFF_PATH, CHANGES_OPEN_PATH, CHANGED_FILES_PATH, type ChangesSummary } from './changes.ts'
-import type { PresentedFile } from '@deepseek-ai/dsh-tool-present/types'
-import { basename, isPresentedData, isPresentedFile, PRESENT_DOWNLOAD_PATH, PRESENT_OPEN_PATH, PRESENT_HOST_PATH, type PresentedHost } from './presented.ts'
+import { isPresentedData, isPresentedFile, PRESENT_OPEN_PATH, PRESENT_HOST_PATH, type PresentedHost } from './presented.ts'
 
 /**
  * Register the deliverables routes inside Connection's authentication fence:
@@ -35,13 +34,12 @@ export function registerPresentOpen(ctx: Context): void {
     await Promise.allSettled(pending)
   })
   const routes = [
-    [PRESENT_OPEN_PATH, 'POST', handlePresentOpen], [PRESENT_DOWNLOAD_PATH, 'GET', handlePresentDownload],
-    [CHANGES_OPEN_PATH, 'POST', handleChangesOpen], [CHANGES_DIFF_PATH, 'GET', handleChangesDiff],
+    [PRESENT_OPEN_PATH, ['GET', 'POST'], handlePresentOpen], [CHANGES_OPEN_PATH, ['GET', 'POST'], handleChangesOpen], [CHANGES_DIFF_PATH, ['GET'], handleChangesDiff],
   ] as const
-  for (const [path, method, handler] of routes) {
+  for (const [path, methods, handler] of routes) {
     ctx.connection.fetch.register({
       path,
-      methods: [method],
+      methods: [...methods],
       requestBody: 'buffered',
       fetch: (request) => {
         const task = handler(ctx, new Request(request, {
@@ -68,26 +66,17 @@ function failureStatus(error: unknown): number {
     || remote?.code === 'workspace-file/not-regular-file' || error instanceof Error && 'code' in error
     && (error.code === 'SESSION_QUERY_SESSION_NOT_FOUND' || error.code === 'SESSION_QUERY_EVENT_NOT_FOUND'
       || error.code === 'ENOENT' || error.code === 'ENOTDIR')
-  return missing ? 404 : remote?.code === 'workspace-file/too-large' ? 413 : 500
+  return missing ? 404 : 500
 }
 
 /**
- * Resolve only a recorded declaration in the viewed Session, without activating its Agent.
- * @returns the declared file and header-derived read scope, or an HTTP refusal.
+ * Read the addressed event once the Host desktop is known to be available.
+ * @returns the event with its Session header, or the refusal to answer with.
  */
-async function readPresentedFile(ctx: Context, request: Request): Promise<{ file: PresentedFile; scope: WorkspaceFileScope } | Response> {
-  const query = new URL(request.url).searchParams
-  const id = query.get('sessionId')
-  const seq = coordinate(query.get('seq'))
-  const index = coordinate(query.get('index'))
-  if (!id || seq === undefined || index === undefined) return new Response('Invalid Presented file coordinates.', { status: 400 })
+async function readTarget(ctx: Context, request: Request, id: string, seq: number): Promise<Awaited<ReturnType<Context['sessionQuery']['readEvent']>> | Response> {
   request.signal.throwIfAborted()
-  const { target, session } = await ctx.sessionQuery.readEvent({
-    sessionId: id as SessionId, seq: seq as SessionSeq, before: 0, after: 0,
-  }, request.signal)
-  const file = target.type === 'deliverables/presented' && isPresentedData(target.data) ? target.data.files[index] : undefined
-  if (!isPresentedFile(file)) return new Response('Presented file not found in this Session result.', { status: 404 })
-  return { file, scope: { sessionId: id as SessionId, workspaceRoot: session.cwd ?? ctx.sandboxPolicy.workspaceRoot } }
+  if (!ctx.sessionController.workspaceDesktop().available) return new Response('Host desktop unavailable.', { status: 409 })
+  return ctx.sessionQuery.readEvent({ sessionId: id as SessionId, seq: seq as SessionSeq, before: 0, after: 0 }, request.signal)
 }
 
 /**
@@ -102,7 +91,13 @@ async function openVerified(ctx: Context, request: Request, path: string, action
     return new Response('Path has no verified Host path.', { status: 422 })
   }
   request.signal.throwIfAborted()
-  await ctx.sessionController.openWorkspacePath({ path, ...(action === 'reveal' ? { action } : {}) }, request.signal)
+  if (request.method === 'GET') {
+    return Response.json(await ctx.sessionController.workspacePathApplications({ path }, request.signal),
+      { headers: { 'cache-control': 'no-store' } })
+  }
+  const application = new URL(request.url).searchParams.get('application')
+  await ctx.sessionController.openWorkspacePath({ path, ...(action === 'reveal' ? { action }
+    : application === null ? {} : { application }) }, request.signal)
   return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
 }
 
@@ -110,13 +105,20 @@ async function handlePresentOpen(ctx: Context, request: Request): Promise<Respon
   const query = new URL(request.url).searchParams
   const action = query.get('action') ?? 'open'
   if (action !== 'open' && action !== 'reveal') return new Response('Invalid file action.', { status: 400 })
+  const id = query.get('sessionId')
+  const seq = coordinate(query.get('seq'))
+  const index = coordinate(query.get('index'))
+  if (!id || seq === undefined || index === undefined) return new Response('Invalid Presented file coordinates.', { status: 400 })
   try {
-    request.signal.throwIfAborted()
-    if (!ctx.sessionController.workspaceDesktop().available) return new Response('Host desktop unavailable.', { status: 409 })
-    const read = await readPresentedFile(ctx, request)
+    const read = await readTarget(ctx, request, id, seq)
     if (read instanceof Response) return read
+    const { target } = read
+    const file = target.type === 'deliverables/presented' && isPresentedData(target.data) ? target.data.files[index] : undefined
+    if (!isPresentedFile(file)) return new Response('Presented file not found in this Session result.', { status: 404 })
     request.signal.throwIfAborted()
-    const { absolutePath: path } = await ctx.workspaceFiles.stat(read.scope, read.file.path, request.signal)
+    const scope = await ctx.workspaceFiles.scopeOf(id as SessionId, request.signal)
+    if (scope === undefined) return new Response('Presented file Session not found.', { status: 404 })
+    const { absolutePath: path } = await ctx.workspaceFiles.stat(scope, file.path, request.signal)
     return await openVerified(ctx, request, path, action)
   } catch (error: unknown) {
     request.signal.throwIfAborted()
@@ -124,28 +126,7 @@ async function handlePresentOpen(ctx: Context, request: Request): Promise<Respon
   }
 }
 
-async function handlePresentDownload(ctx: Context, request: Request): Promise<Response> {
-  try {
-    const read = await readPresentedFile(ctx, request)
-    if (read instanceof Response) return read
-    const file = await ctx.workspaceFiles.readAll(read.scope, read.file.path, request.signal)
-    request.signal.throwIfAborted()
-    const bytes = Buffer.from(file.data, 'base64')
-    const name = encodeURIComponent(basename(read.file.path)).replace(/['()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)
-    return new Response(bytes, { headers: {
-      'content-type': 'application/octet-stream',
-      'content-disposition': `attachment; filename*=UTF-8''${name}`,
-      'content-length': String(bytes.byteLength),
-      'cache-control': 'no-store',
-      'x-content-type-options': 'nosniff',
-    } })
-  } catch (error: unknown) {
-    request.signal.throwIfAborted()
-    return new Response('Presented file unavailable.', { status: failureStatus(error) })
-  }
-}
-
-/** The summary one `workspace/changes` event announced, without the Host working directory; 404 once the Host no longer serves it. */
+/** The summary one `workspace/changes` event announced, without its snapshot ids; 404 once the Host no longer serves it. */
 function handleChangesSummary(ctx: Context, request: Request): Response {
   const query = new URL(request.url).searchParams
   const id = query.get('sessionId')
@@ -153,8 +134,8 @@ function handleChangesSummary(ctx: Context, request: Request): Response {
   if (!id || seq === undefined) return new Response('Invalid change summary coordinates.', { status: 400 })
   const summary = ctx.workspaceChanges.summary(id as SessionId, seq)
   if (summary === undefined) return new Response('Change summary unavailable.', { status: 404 })
-  const { turn, files, total, added, deleted } = summary
-  return Response.json({ turn, files, total, added, deleted } satisfies ChangesSummary, { headers: { 'cache-control': 'no-store' } })
+  const { turn, cwd, files, total, added, deleted } = summary
+  return Response.json({ turn, cwd, files, total, added, deleted } satisfies ChangesSummary, { headers: { 'cache-control': 'no-store' } })
 }
 
 /** A changed file's coordinates from a route query, or the 400 to answer with. */
@@ -183,6 +164,8 @@ async function handleChangesDiff(ctx: Context, request: Request): Promise<Respon
 }
 
 async function handleChangesOpen(ctx: Context, request: Request): Promise<Response> {
+  const action = new URL(request.url).searchParams.get('action') ?? 'open'
+  if (action !== 'open' && action !== 'reveal') return new Response('Invalid file action.', { status: 400 })
   const coordinates = changedFileCoordinates(request)
   if (coordinates instanceof Response) return coordinates
   const { id, seq, index } = coordinates
@@ -195,7 +178,7 @@ async function handleChangesOpen(ctx: Context, request: Request): Promise<Respon
     const file = changes.files[index]
     if (file === undefined) return new Response('Changed file not found in this summary.', { status: 404 })
     const { absolutePath: path } = await ctx.workspaceFiles.stat({ sessionId: id, workspaceRoot }, file.path, request.signal)
-    return await openVerified(ctx, request, path, 'open')
+    return await openVerified(ctx, request, path, action)
   } catch (error: unknown) {
     request.signal.throwIfAborted()
     return new Response('Changed file unavailable.', { status: failureStatus(error) })

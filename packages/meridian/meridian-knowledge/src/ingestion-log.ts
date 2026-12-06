@@ -31,7 +31,7 @@ export function ingestionLog(ingestion: KnowledgeIngestion, events: readonly Ses
         kind = 'tool'; name = event.data.name; text = event.data.arguments
         break
       case 'tool/result': {
-        const result = event.data.message.content[0]
+        const result = event.data.message
         kind = result.isError ? 'error' : 'result'
         text = result.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
         break

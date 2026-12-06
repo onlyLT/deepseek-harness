@@ -71,7 +71,7 @@ Uploaded originals retain a separate server admission `uploadedAt` through extra
 
 ### Extraction and references
 
-Text, Markdown, CSV/TSV, JSON, XML, YAML, and HTML can be read directly. PDF extraction reads selectable text and preserves page labels. Word, Excel, and PowerPoint use `officeToPdf` when available. Images and scan-only PDFs report that OCR is required; unsupported files remain downloadable. Extraction limits and pages without selectable text are reported rather than treated as complete document content.
+Text, Markdown, CSV/TSV, JSON, XML, YAML, and HTML can be read directly. PDF extraction reads selectable text and preserves page labels. Office Kit converts Word, Excel, and PowerPoint files when available. Images and scan-only PDFs report that OCR is required; unsupported files remain downloadable. Extraction limits and pages without selectable text are reported rather than treated as complete document content.
 
 Search matches titles, classification, tags, relative paths, and admitted text. Wiki links and explicit source ids produce outgoing references, backlinks, and graph edges. Source references that cannot be resolved inside the indexed collections grant no filesystem access. Imported YAML metadata errors do not discard an otherwise readable body.
 
@@ -109,7 +109,7 @@ No runtime invariant companion is published: query views are derived from the se
 
 - [Knowledge user guide](../../../docs/user/guide/knowledge.md) — upload, search, references, and Wiki work.
 - [Meridian subsystem](../../../docs/subsystems/meridian.md) — shared records and generated service API.
-- [Office-to-PDF provider](../../document/office-to-pdf/README.md) — Office conversion requirements and limits.
+- [Office Kit](../../document/office-kit/README.md) — Office conversion requirements and limits.
 - [Knowledge page](../meridian-client-ui-knowledge/README.md) — browser interaction and localization.
 
 -----

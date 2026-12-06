@@ -1,6 +1,58 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with:
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/meridian/meridian-cards/README.md
-README.md: 7cce0c15842657d9df9cf8a6a86a6b96ca3c8be1
-README.zh.md: 2323f003ade9cdc68832ec1d27847ab2a66726ca
+/:
+  en: 110fffceb6058fe3
+  zh: 697bcdc0c3acf837
+/deepseek-ai-dsh-meridian-cards:
+  en: ad1fc3d0a4d2d9c6
+  zh: d832ac0e0f10d5e4
+/deepseek-ai-dsh-meridian-cards/summary:
+  en: 5e47fdb3f4b98894
+  zh: c3b52ad7c540dafa
+/deepseek-ai-dsh-meridian-cards/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 43ad67236ccda19a
+/deepseek-ai-dsh-meridian-cards/use-this-package:
+  en: d47e19471a0cd2a8
+  zh: ffc03bed9e8e3175
+/deepseek-ai-dsh-meridian-cards/use-this-package/minimal-configuration:
+  en: 1d5e357d6f90c605
+  zh: f9475c3ee83732ae
+/deepseek-ai-dsh-meridian-cards/use-this-package/remote-methods-ctx-remote-meridiancards:
+  en: 8c7ee9149a14b693
+  zh: c0ab16a31b65a93d
+/deepseek-ai-dsh-meridian-cards/use-this-package/run-records-ctx-meridianruns:
+  en: 746b8d06f874da36
+  zh: 25fb67e261e2b345
+/deepseek-ai-dsh-meridian-cards/understand-the-implementation:
+  en: 22237014d249a038
+  zh: 877fc3bd97dfa6ca
+/deepseek-ai-dsh-meridian-cards/further-exploration:
+  en: b2c5b9ccfbb5d53a
+  zh: 6c740af41bbac453
+/deepseek-ai-dsh-meridian-cards/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-meridian-cards/model-experience/the-first-user-message-of-a-card-run:
+  en: e43e755155b3b5d2
+  zh: 9178a1a26f5e1509
+/deepseek-ai-dsh-meridian-cards/model-experience/the-first-user-message-of-a-card-run/what-the-model-sees:
+  en: f85b9a05d22dceed
+  zh: 058fc3f4a218e611
+/deepseek-ai-dsh-meridian-cards/model-experience/the-first-user-message-of-a-card-run/what-the-model-sees/verbatim-text-of-the-contract-tail:
+  en: f0f05ceebe9cf232
+  zh: fe16d54f2ab7c2ea
+/deepseek-ai-dsh-meridian-cards/model-experience/the-first-user-message-of-a-card-run/token-effect:
+  en: aede4fb488ca3b7f
+  zh: 1cf226cd98a18f0a
+/deepseek-ai-dsh-meridian-cards/model-experience/the-first-user-message-of-a-card-run/kv-cache-effect:
+  en: f172c898d7428ba6
+  zh: e99b04d48558f9d6
+/deepseek-ai-dsh-meridian-cards/known-limitations-and-deferred-work:
+  en: d58c27f2e401401e
+  zh: 4406502e4e1754ce
+/deepseek-ai-dsh-meridian-cards/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 8ec3e73528ddb1a6

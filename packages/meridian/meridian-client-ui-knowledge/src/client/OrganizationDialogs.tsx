@@ -1,7 +1,7 @@
 /** Collection rule approval and source-grounded fiscal draft/review dialogs. */
 import { useEffect, useRef, useState, type ReactNode, type ComponentProps } from 'react'
-import { Button, Input, MarkdownText, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Input, MarkdownText, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {
   CollectionId, KnowledgeCalculation, KnowledgeCollectionGuide, KnowledgeCuration, KnowledgeDocument, KnowledgeEvidence,
   KnowledgeId,

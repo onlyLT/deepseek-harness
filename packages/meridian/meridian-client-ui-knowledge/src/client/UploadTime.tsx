@@ -1,6 +1,6 @@
 /** Upload admission times remain separate from source modification and organization times. */
 import type { ReactNode } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { KnowledgeDocument } from '@deepseek-ai/dsh-meridian-knowledge/types'
 
 /**

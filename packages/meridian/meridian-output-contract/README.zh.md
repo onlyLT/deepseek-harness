@@ -81,7 +81,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-每次运行至多一次：第一回合结束时没有合法的 `output/result.json`，则向同一回合 steer 一条 `source.kind: 'plugin'`、`plugin: 'meridian-output-contract'` 的用户消息。文本为下方原文，填入以分号连接的违规列表。
+第一回合结束时缺少有效的 `output/result.json`，插件至多向同一回合加入一条纠正消息。消息来源是 `plugin:meridian-output-contract`。消息使用下方文本并填入违规列表。
 
 ##### 纠正消息的原文
 
