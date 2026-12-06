@@ -1,5 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
+import type {} from '@deepseek-ai/dsh-meridian-knowledge/remote'
 import type { CollectionId, KnowledgeGraph, KnowledgeGraphQuery, KnowledgeRead, KnowledgeSearchResult, KnowledgePurgePreview, KnowledgeWikiRunResult } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import { KnowledgeController, PAGE_SIZE } from '../src/client/controller.ts'
 import { catalog, collectionId, detail, document, documentId, otherId, wiki } from './fixtures.client.ts'
