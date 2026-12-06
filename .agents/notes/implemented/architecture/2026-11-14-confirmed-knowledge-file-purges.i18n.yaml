@@ -1,6 +1,19 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with:
+# Bilingual-pair consistency record for 2026-11-14-confirmed-knowledge-file-purges.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-14-confirmed-knowledge-file-purges.md
-2026-11-14-confirmed-knowledge-file-purges.md: abb2b37deaaed421c031ab6dcd661a11f351090d
-2026-11-14-confirmed-knowledge-file-purges.zh.md: 0de0ce4789fb559ea0570fbc3a144894a7f8c612
+/agent-note-confirmed-knowledge-file-purges:
+  en: 6798007d6e6ff3d8
+  zh: 612a47d0f48a7515
+/agent-note-confirmed-knowledge-file-purges/problem:
+  en: a8f9adb4e956755a
+  zh: e058961063e43422
+/agent-note-confirmed-knowledge-file-purges/decision:
+  en: bbe1837e2954f128
+  zh: 1486d4f2ef015209
+/agent-note-confirmed-knowledge-file-purges/alternatives-considered:
+  en: 0151dbac3020f859
+  zh: cab2a7920a96668b
+/agent-note-confirmed-knowledge-file-purges/consequences:
+  en: aa3e25f9c46da77d
+  zh: 4bb9ef98357f3f4a

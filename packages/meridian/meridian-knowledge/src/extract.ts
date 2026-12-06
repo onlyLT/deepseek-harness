@@ -6,7 +6,7 @@ import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import type { PDFDocumentProxy, PDFPageProxy, TextItem } from 'pdfjs-dist/types/src/display/api.js'
 import type { ImageAttachmentLimits, ImageMediaType, SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { OfficeSourceKey, OfficeToPdfRequest, OfficeToPdfResult } from '@deepseek-ai/dsh-office-to-pdf/types'
+import type { OfficeSourceKey, OfficeKitRequest, OfficeKitResult } from '@deepseek-ai/dsh-office-kit/types'
 
 /** Authorized bytes and deployment limits for one extraction operation. */
 export interface ExtractRequest {
@@ -17,13 +17,13 @@ export interface ExtractRequest {
   readonly maxPages: number
   readonly minImagePagePercent: number
   readonly signal: AbortSignal
-  readonly officeToPdf?: {
+  readonly officeKit?: {
     /**
      * @param request - source identity and deferred byte read.
      * @param signal - extraction cancellation.
      * @returns caller-owned converted PDF bytes.
      */
-    convert(request: OfficeToPdfRequest, signal?: AbortSignal): Promise<OfficeToPdfResult>
+    convert(request: OfficeKitRequest, signal?: AbortSignal): Promise<OfficeKitResult>
   }
 }
 
@@ -112,6 +112,11 @@ async function withPdf<T>(bytes: Uint8Array, signal: AbortSignal, use: (pdf: PDF
 type PdfBox = [left: number, bottom: number, right: number, top: number]
 type PdfMatrix = [a: number, b: number, c: number, d: number, e: number, f: number]
 
+function isPdfMatrix(value: unknown): value is PdfMatrix | Float32Array {
+  return (Array.isArray(value) || value instanceof Float32Array)
+    && value.length === 6 && Array.from<unknown>(value).every(Number.isFinite)
+}
+
 function boxArea([left, bottom, right, top]: PdfBox): number {
   return (right - left) * (top - bottom)
 }
@@ -135,19 +140,23 @@ async function hasSubstantialRaster(page: PDFPageProxy, minImagePagePercent: num
     return clipped !== null && boxArea(clipped) >= minArea
   }
   for (const [index, operation] of fnArray.entries()) {
-    const args = argsArray[index]
+    const args: unknown = argsArray[index]
     switch (operation) {
       case OPS.save:
-      case OPS.paintFormXObjectBegin:
         saved.push(matrix)
-        if (operation === OPS.paintFormXObjectBegin && args[0]) matrix = Util.transform(matrix, args[0]) as PdfMatrix
         break
+      case OPS.paintFormXObjectBegin: {
+        saved.push(matrix)
+        const transform: unknown = Array.isArray(args) ? args[0] : undefined
+        if (isPdfMatrix(transform)) matrix = Util.transform(matrix, transform) as PdfMatrix
+        break
+      }
       case OPS.restore:
       case OPS.paintFormXObjectEnd:
         matrix = saved.pop() ?? matrix
         break
       case OPS.transform:
-        matrix = Util.transform(matrix, args) as PdfMatrix
+        if (isPdfMatrix(args)) matrix = Util.transform(matrix, args) as PdfMatrix
         break
       case OPS.paintImageXObject:
       case OPS.paintInlineImageXObject:
@@ -207,9 +216,10 @@ function pdfText(bytes: Uint8Array, request: ExtractRequest): Promise<ExtractRes
   })
 }
 
-function convertOffice(request: ExtractRequest, extension: OfficeToPdfRequest['extension'], officeToPdf: NonNullable<ExtractRequest['officeToPdf']>): Promise<OfficeToPdfResult> {
+function convertOffice(request: ExtractRequest, extension: OfficeKitRequest['extension'],
+  officeKit: NonNullable<ExtractRequest['officeKit']>): Promise<OfficeKitResult> {
   const version = createHash('sha256').update(request.bytes).digest('hex')
-  return officeToPdf.convert({
+  return officeKit.convert({
     extension, priority: 'foreground',
     source: { key: brandString<OfficeSourceKey>(JSON.stringify(['knowledge', request.path])), version,
       bytes: request.bytes.byteLength,
@@ -243,9 +253,9 @@ export async function extractDocument(request: ExtractRequest): Promise<ExtractR
   }
   if (extension === '.pdf') return pdfText(request.bytes, request)
   if (officeExtensions.has(extension.slice(1))) {
-    if (!request.officeToPdf) return { text: '', status: 'unsupported', truncated: false,
+    if (request.officeKit === undefined) return { text: '', status: 'unsupported', truncated: false,
       error: 'Office extraction requires the configured Office-to-PDF provider.' }
-    const converted = await convertOffice(request, extension.slice(1) as OfficeToPdfRequest['extension'], request.officeToPdf)
+    const converted = await convertOffice(request, extension.slice(1) as OfficeKitRequest['extension'], request.officeKit)
     request.signal.throwIfAborted()
     return pdfText(converted.pdf, request)
   }
@@ -337,9 +347,9 @@ export async function withVisualSource<T>(
   } })
   let bytes = request.bytes
   if (extension !== 'pdf') {
-    const office = request.officeToPdf
-    if (!officeExtensions.has(extension) || office === undefined) throw new Error('No visual reader is available for this file format.')
-    bytes = (await convertOffice(request, extension as OfficeToPdfRequest['extension'], office)).pdf
+    const officeKit = request.officeKit
+    if (!officeExtensions.has(extension) || officeKit === undefined) throw new Error('No visual reader is available for this file format.')
+    bytes = (await convertOffice(request, extension as OfficeKitRequest['extension'], officeKit)).pdf
   }
   return withPdf(bytes, request.signal, async (pdf) => {
     const pages: number[] = []

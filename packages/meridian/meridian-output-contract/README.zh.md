@@ -33,7 +33,7 @@ kind: "package-reference"
 
 ### 支持的 schema 子集
 
-`validateResult(contract, value)` 是卡片作者手写的 JSON Schema 子集：`type` 为 `object`（`properties`、`required`；允许额外键）、`array`（`items`）、`string`、`number`、`integer`、`boolean`、`null`，以及标量 `enum`，可任意嵌套。没有可识别 `type` 的节点除 `enum` 外不做断言。每条违规都收集为 `<json-path>: <problem>`，例如 `$.核减率: expected number` 或 `$: missing required property "项目名称"`。
+校验器支持任意嵌套的 JSON Schema 规则，包括 `object`（支持 `properties` 和 `required`，允许额外键）、`array`（支持 `items`）、`string`、`number`、`integer`、`boolean`、`null` 和标量 `enum`。没有可识别 `type` 的节点除 `enum` 外不做断言。每条违规都收集为 `<json-path>: <problem>`，例如 `$.核减率: expected number` 或 `$: missing required property "项目名称"`。
 
 ### 状态结算
 
@@ -81,7 +81,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-每次运行至多一次：第一回合结束时没有合法的 `output/result.json`，则向同一回合 steer 一条 `source.kind: 'plugin'`、`plugin: 'meridian-output-contract'` 的用户消息。文本为下方原文，填入以分号连接的违规列表。
+第一回合结束时缺少有效的 `output/result.json`，插件至多向同一回合加入一条纠正消息。消息来源是 `plugin:meridian-output-contract`。消息使用下方文本并填入违规列表。
 
 ##### 纠正消息的原文
 

@@ -59,7 +59,7 @@ function renderPage(state: Partial<CardsState> = {}) {
   }
   const props = {
     t, ...face, useStore: bindSnapshotSelector(store), actions: store.actions,
-  } as unknown as CardsPageProps
+  } satisfies CardsPageProps
   const view = render(<CardsPage {...props} />)
   return { store, face, view }
 }
@@ -143,7 +143,7 @@ describe('CardsPage form', () => {
   })
 
   it('renders the sidebar glyph at the requested size', () => {
-    const { container } = render(<CardsPanelIcon {...({ size: 20 } as unknown as Parameters<typeof CardsPanelIcon>[0])} />)
+    const { container } = render(<CardsPanelIcon size={20} />)
     expect(container.querySelector('svg')).toBeTruthy()
   })
 })

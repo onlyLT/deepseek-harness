@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Ausführung von Meridian-Karten",
+    "description": "Erstellt aus Kartenformularen Anweisungen für den Agenten, legt für jeden Durchlauf einen Arbeitsbereich an und speichert den Verlauf."
+  }
+}

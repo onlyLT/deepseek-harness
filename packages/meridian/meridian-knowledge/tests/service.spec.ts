@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import MeridianKnowledge from '../src/index.ts'
 import type { Config } from '../src/index.ts'
@@ -63,7 +64,7 @@ async function mount(paths: Awaited<ReturnType<typeof fixture>>, config: Partial
 }
 
 function questionTools(ctx: Context) {
-  const tools = { presentAs: vi.fn(), restrict: vi.fn(),
+  const tools = { setRoot: vi.fn(), restrict: vi.fn(),
     guard: vi.fn<(policy: (execution: Pick<ToolExecution, 'name' | 'arguments'>) => string | undefined) => void>() }
   ctx.provide('tools', tools)
   return tools
@@ -797,7 +798,7 @@ describe('shared fiscal knowledge service', () => {
       question: '这份文件对适用年度有什么要求？', collectionId: collection, documentIds: [source.id],
     }, new AbortController().signal)
     expect(host.attachSession).toHaveBeenCalledWith(result.sessionId)
-    expect(tools.presentAs).toHaveBeenCalledWith('native')
+    expect(tools.setRoot).toHaveBeenCalledWith(expect.any(NativeToolRegistry))
     expect(tools.restrict).toHaveBeenCalledWith({ allow: ['knowledge_read', 'knowledge_outline'] })
     const guard = tools.guard.mock.calls[0]![0]
     expect(guard({ name: 'knowledge_read', arguments: { id: source.id } })).toBeUndefined()

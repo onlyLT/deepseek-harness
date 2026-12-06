@@ -1,7 +1,7 @@
 /** Explicit confirmation of the server's current local-file deletion preview. */
 import { useEffect, useState, type ReactNode } from 'react'
-import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { KnowledgePurgePreview, KnowledgePurgeRequest, KnowledgePurgeTarget } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import css from './KnowledgePage.module.css'
 

@@ -1,14 +1,29 @@
-/** Delivery downloads and native-file actions share pending state and plugin-owned cancellation. */
+/** Shared native-open status for delivery cards, the changed-files card, and closing-message file mentions. */
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { changedFileUrl } from '../changes.ts'
-import { presentedDownloadUrl, presentedFileUrl, PRESENT_HOST_PATH, isPresentedHost, type PresentedAction, type PresentedHost } from '../presented.ts'
+import { presentedFileUrl, PRESENT_HOST_ROUTE, isPresentedHost, type PresentedAction, type PresentedHost } from '../presented.ts'
 
-/** State of the latest explicit download or native action for one file. */
-export type PresentedOpenPhase = 'opening' | 'opened' | 'revealing' | 'revealed' | 'error' | 'revealError' | 'nativeUnavailable'
-  | 'downloading' | 'downloaded' | 'downloadError' | 'downloadTooLarge'
+/** Failure feedback for the shared native opening control. */
+export type PresentedOpenFailure = 'openError' | 'revealError'
 
-/** One browser plugin's file-action requests, cancelled when that plugin is disposed. */
+/**
+ * Settled result of one native file gesture, for the contributed control to
+ * announce: the Host acknowledged an application open or a file-manager
+ * reveal, the gesture failed, or the request was deliberately dropped because
+ * the same file was already opening or this controller was disposed. Only an
+ * acknowledged operation may be announced as a success.
+ */
+export type PresentedOpenOutcome =
+  | { readonly kind: 'opened' }
+  | { readonly kind: 'revealed' }
+  | { readonly kind: 'failed'; readonly failure: PresentedOpenFailure }
+  | { readonly kind: 'skipped' }
+
+/** State published on the owning file card. */
+export type PresentedOpenPhase = 'opening' | 'revealing' | 'error' | 'revealError' | 'nativeUnavailable'
+
+/** One browser plugin's file-open requests, cancelled when that plugin is disposed. */
 export class PresentedOpenController {
   /** File action URLs key the state across Sessions, turns, and both clickable surfaces. */
   readonly state = createSnapshotStore<Record<string, PresentedOpenPhase | undefined>>({})
@@ -17,7 +32,7 @@ export class PresentedOpenController {
   private loading: Promise<void> | undefined
   private metadata = new AbortController()
   private readonly lifetime = new AbortController()
-  private readonly pending = new Set<Promise<void>>()
+  private readonly pending = new Set<Promise<void | PresentedOpenOutcome>>()
 
   /**
    * Open a declared file once while a request for the same coordinates is pending.
@@ -26,10 +41,14 @@ export class PresentedOpenController {
    * @param seq - durable delivery event sequence.
    * @param index - original file index within that event.
    * @param action - default application open or file-manager reveal.
-   * @returns after the Host acknowledges opening or the error state is published.
+   * @param application - registered handler identifier for an explicit application choice.
+   * @returns the settled outcome after publishing card status; a dropped
+   * request reports `{ kind: 'skipped' }` and announces nothing.
    */
-  open(sessionId: SessionId, seq: number, index: number, action: PresentedAction = 'open'): Promise<void> {
-    return this.openUrl(presentedFileUrl(sessionId, seq, index), action)
+  open(
+    sessionId: SessionId, seq: number, index: number, action: PresentedAction = 'open', application?: string,
+  ): Promise<PresentedOpenOutcome> {
+    return this.openUrl(presentedFileUrl(sessionId, seq, index), action, application)
   }
 
   /**
@@ -37,37 +56,25 @@ export class PresentedOpenController {
    * @param sessionId - viewed Session.
    * @param seq - durable workspace/changes event sequence.
    * @param index - original file index within that event.
-   * @returns after the Host acknowledges opening or the error state is published.
+   * @param action - application open or file-manager reveal.
+   * @param application - registered handler identifier for an explicit application choice.
+   * @returns the settled outcome after publishing card status; a dropped
+   * request reports `{ kind: 'skipped' }` and announces nothing.
    */
-  openChanged(sessionId: SessionId, seq: number, index: number): Promise<void> {
-    return this.openUrl(changedFileUrl(sessionId, seq, index), 'open')
+  openChanged(
+    sessionId: SessionId, seq: number, index: number, action: PresentedAction = 'open', application?: string,
+  ): Promise<PresentedOpenOutcome> {
+    return this.openUrl(changedFileUrl(sessionId, seq, index), action, application)
   }
 
-  /**
-   * Save a declared file's current bytes through the browser, without a Host desktop.
-   * @param sessionId - viewed Session.
-   * @param seq - delivery event sequence.
-   * @param index - original file index in the event.
-   * @param name - filename offered to the browser download manager.
-   * @returns after the browser receives the file or a retryable error is published.
-   */
-  download(sessionId: SessionId, seq: number, index: number, name: string): Promise<void> {
-    const key = presentedFileUrl(sessionId, seq, index)
-    return this.perform(key, 'downloading', () => this.requestDownload(key, presentedDownloadUrl(sessionId, seq, index), name))
-  }
-
-  private openUrl(url: string, action: PresentedAction): Promise<void> {
-    return this.perform(url, action === 'open' ? 'opening' : 'revealing', () => this.request(url, action))
-  }
-
-  private async perform(url: string, starting: PresentedOpenPhase, request: () => Promise<void>): Promise<void> {
+  private async openUrl(url: string, action: PresentedAction, application?: string): Promise<PresentedOpenOutcome> {
     const phase = this.state.getSnapshot()[url]
-    if (this.lifetime.signal.aborted || phase === 'opening' || phase === 'revealing' || phase === 'downloading') return
-    this.state.update((state) => { state[url] = starting })
-    const task = request()
+    if (this.lifetime.signal.aborted || phase === 'opening' || phase === 'revealing') return { kind: 'skipped' }
+    this.state.update((state) => { state[url] = action === 'open' ? 'opening' : 'revealing' })
+    const task = this.request(url, action, application)
     this.pending.add(task)
     try {
-      await task
+      return await task
     } finally {
       this.pending.delete(task)
     }
@@ -104,7 +111,7 @@ export class PresentedOpenController {
   private async readHost(signal: AbortSignal): Promise<void> {
     let host: PresentedHost | 'error' = 'error'
     try {
-      const response = await fetch(PRESENT_HOST_PATH, { signal })
+      const response = await fetch(PRESENT_HOST_ROUTE, { signal })
       if (response.ok) {
         const value: unknown = await response.json()
         if (isPresentedHost(value)) host = value
@@ -115,49 +122,32 @@ export class PresentedOpenController {
     if (!signal.aborted) this.host.set(host)
   }
 
-  /** Cancel outstanding requests and wait until no request can publish state. */
+  /** Cancel outstanding requests, suppress their announcements, and wait until they settle. */
   async dispose(): Promise<void> {
     this.lifetime.abort()
     await Promise.all(this.pending)
   }
 
-  private async requestDownload(key: string, url: string, name: string): Promise<void> {
-    let phase: PresentedOpenPhase = 'downloadError'
-    try {
-      const response = await fetch(url, { signal: this.lifetime.signal })
-      if (response.ok) {
-        const blob = await response.blob()
-        this.lifetime.signal.throwIfAborted()
-        const objectUrl = URL.createObjectURL(blob)
-        const anchor = document.createElement('a')
-        try {
-          anchor.href = objectUrl
-          anchor.download = name
-          document.body.append(anchor)
-          anchor.click()
-          phase = 'downloaded'
-        } finally {
-          anchor.remove()
-          URL.revokeObjectURL(objectUrl)
-        }
-      } else if (response.status === 413) phase = 'downloadTooLarge'
-    } catch (_error: unknown) {
-      // Read and browser-save failures leave the file available for another gesture.
-      phase = 'downloadError'
-    }
-    if (!this.lifetime.signal.aborted) this.state.update((state) => { state[key] = phase })
-  }
-
-  private async request(url: string, action: PresentedAction): Promise<void> {
+  private async request(url: string, action: PresentedAction, application?: string): Promise<PresentedOpenOutcome> {
     const failure = action === 'open' ? 'error' : 'revealError'
-    let phase: PresentedOpenPhase = action === 'open' ? 'opened' : 'revealed'
+    let phase: PresentedOpenPhase | undefined
     try {
-      const response = await fetch(action === 'open' ? url : `${url}&action=reveal`, { method: 'POST', signal: this.lifetime.signal })
+      const target = action === 'reveal' ? `${url}&action=reveal`
+        : application === undefined ? url : `${url}&application=${encodeURIComponent(application)}`
+      const response = await fetch(target, { method: 'POST', signal: this.lifetime.signal })
       if (!response.ok) phase = response.status === 422 ? 'nativeUnavailable' : failure
     } catch {
       // Transport failures share the retryable card state with Host open failures.
       phase = failure
     }
-    if (!this.lifetime.signal.aborted) this.state.update((state) => { state[url] = phase })
+    if (!this.lifetime.signal.aborted) {
+      this.state.update((state) => {
+        if (phase === undefined) Reflect.deleteProperty(state, url)
+        else state[url] = phase
+      })
+    }
+    if (this.lifetime.signal.aborted) return { kind: 'skipped' }
+    if (phase === undefined) return { kind: action === 'open' ? 'opened' : 'revealed' }
+    return { kind: 'failed', failure: action === 'reveal' ? 'revealError' : 'openError' }
   }
 }

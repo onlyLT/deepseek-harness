@@ -1,5 +1,6 @@
 /** Keyless organization adapter exercising the real document tools and scoped write guard. */
 import { LlmAdapter, ToolCallId, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
 
 /** Keyless question fixture that checks selected-source tool access and cites the authorized passage. */
 export class KnowledgeQuestionModel extends LlmAdapter {
@@ -18,8 +19,8 @@ export class KnowledgeQuestionModel extends LlmAdapter {
     if (!blocks.some(block => block.type === 'text' && block.text.includes('申报要附什么材料？'))) {
       throw new Error('The scoped question is missing from the recorded conversation.')
     }
-    const results = blocks.filter(block => block.type === 'tool-result')
-      .map(block => block.content.filter(item => item.type === 'text').map(item => item.text).join(''))
+    const results = options.messages.filter(message => message.role === 'tool')
+      .map(message => extractTextContent(message.content))
     if (results.length < 2) {
       const id = ToolCallId(`question-read-${String(results.length)}`)
       const name = 'knowledge_read'
@@ -67,7 +68,7 @@ export class KnowledgeIngestionModel extends LlmAdapter {
       case 2: call = { name: 'knowledge_read', args: { id: source.id, start_line: 1, line_limit: 1 } }; break
       case 3: call = { name: 'knowledge_curate', args: { id: source.id, action: 'read' } }; break
       case 4: {
-        const results = options.messages.flatMap(message => message.content).filter(block => block.type === 'tool-result')
+        const results = options.messages.filter(message => message.role === 'tool')
         const result = results.at(-2)
         const body = result?.content.filter(block => block.type === 'text').map(block => block.text).join('')
         const read = JSON.parse(body ?? '') as { content: string }
@@ -79,16 +80,15 @@ export class KnowledgeIngestionModel extends LlmAdapter {
         break
       }
       case 5: {
-        const result = options.messages.flatMap(message => message.content).filter(block => block.type === 'tool-result').at(-1)
+        const result = options.messages.filter(message => message.role === 'tool').at(-1)
         const body = result?.content.filter(block => block.type === 'text').map(block => block.text).join('')
         const draft = JSON.parse(body ?? '') as { revision: string }
         call = { name: 'knowledge_curate', args: { id: source.id, action: 'complete', revision: draft.revision } }
         break
       }
       case 6: {
-        const result = options.messages.flatMap(message => message.content).filter(block => block.type === 'tool-result').at(-1)
-        const body = result?.content.filter(block => block.type === 'text').map(block => block.text).join('')
-        if (body?.includes('organized')) {
+        const result = options.messages.findLast(message => message.role === 'tool')
+        if (result !== undefined && extractTextContent(result.content).includes('organized')) {
           call = { name: 'knowledge_save_upload_wiki', args: {
             title: `${source.title} Wiki`, content: '## 整编摘要\n年度绩效目标要随新增项目一并填写。',
           } }
@@ -126,7 +126,8 @@ export class KnowledgeImageModel extends LlmAdapter {
       return
     }
     const reading = calls.length === 0
-    if (!reading && !blocks.some(block => block.type === 'tool-result' && block.content.some(result => result.type === 'image'))) {
+    if (!reading && !options.messages.some(message =>
+      message.role === 'tool' && message.content.some(block => block.type === 'image'))) {
       throw new Error('Image upload did not reach the configured vision model.')
     }
     const id = ToolCallId(reading ? 'image-read' : 'image-wiki')
@@ -157,7 +158,7 @@ export class KnowledgeRulesModel extends LlmAdapter {
     if (calls.length === 1) call = { name: 'knowledge_rules_draft', args: { action: 'read', collection_id: id } }
     if (calls.length === 2) call = { name: 'knowledge_index', args: { collection_id: id } }
     if (calls.length === 3) {
-      const result = blocks.filter(block => block.type === 'tool-result').at(-2)
+      const result = options.messages.filter(message => message.role === 'tool').at(-2)
       const body = result?.content.filter(block => block.type === 'text').map(block => block.text).join('')
       const { draft } = JSON.parse(body ?? '') as { draft: { revision: string; purpose: string; content: string } }
       call = { name: 'knowledge_rules_draft', args: { action: 'save', collection_id: id, revision: draft.revision,

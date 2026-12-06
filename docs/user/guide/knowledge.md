@@ -49,7 +49,7 @@ Select **Upload documents**, choose a collection, and select one or more files. 
 
 If an original is saved and its organization job cannot be queued, open **Organization center** to retry organization for that document. The other files in the upload can continue.
 
-DSH reads text, Markdown, CSV/TSV, JSON, XML, HTML, and selectable PDF text locally. It sends supported images and detected visual PDF pages to the configured vision-capable model. This includes pages where a large scanned image appears alongside selectable text. The resulting Wiki identifies content drawn from model recognition. For an older PDF with missing visual content, extract it again before retrying organization. Word, Excel, and PowerPoint extraction uses the server's Office-to-PDF provider when available. Check extraction warnings and generated content against the original when exact wording matters.
+DSH reads text, Markdown, CSV/TSV, JSON, XML, HTML, and selectable PDF text locally. It sends supported images and detected visual PDF pages to the configured vision-capable model. This includes pages where a large scanned image appears alongside selectable text. The resulting Wiki identifies content drawn from model recognition. For an older PDF with missing visual content, extract it again before retrying organization. Office Kit converts Word, Excel, and PowerPoint files for text extraction when available. Check extraction warnings and generated content against the original when exact wording matters.
 
 Use **Edit classification** to adjust a document's fiscal area and tags. These changes belong to the shared library; they do not rewrite a mounted original.
 
@@ -83,7 +83,7 @@ The server administrator configures the knowledge plugin's `roots` as named coll
 
 After changing files outside DSH, select **Refresh** to rebuild the index. Hidden paths, common tool/cache directories, and symbolic links are excluded. Unresolved references remain visible in document details; references to missing files or files outside the configured collections do not grant access to those paths.
 
-See the [knowledge package configuration](../../../packages/meridian/meridian-knowledge/README.md) for deployment fields and limits. The [Meridian deployment guide](../../../packages/bundle/meridian-app/README.md#use-this-package) covers server access. Every authenticated browser shares the library's read and write access; collection-level permissions and individual user ownership are not provided.
+See the [knowledge package configuration](../../../packages/meridian/meridian-knowledge/README.md) for deployment fields and limits. The [Meridian deployment guide](../../../packages/bundle/meridian-app/README.md#use-this-package) covers server access. The standard profile grants authenticated users shared read and write access. The optional reader profile lets ordinary accounts browse the shared catalog, search, and read indexed text. [Meridian reader patch](../../../patches/dsh-login-authorization.md#optional-meridian-readers)
 
 ## Continue
 

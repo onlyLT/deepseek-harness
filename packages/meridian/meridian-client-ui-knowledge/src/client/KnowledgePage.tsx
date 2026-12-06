@@ -1,7 +1,7 @@
 /** Shared fiscal collections, paginated full-text results, source details and an optional reference graph. */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { Button, Checkbox, FileTypeIcon, IconSearchOutline16, IconSettingsOutline16, IconTrashOutline16, Input, Pill, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Checkbox, FileTypeIcon, IconSearchOutlineRegular, IconSettingsOutlineRegular, IconTrashOutlineRegular, Input, Pill, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CollectionId, KnowledgeCollection, KnowledgeDocument, KnowledgeHealthReport, KnowledgeId, KnowledgeKind, KnowledgeQueryMode, KnowledgeSearch, KnowledgeSearchHit } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import { PAGE_SIZE, type KnowledgeFace, type KnowledgeView } from './controller.ts'
 import { DocumentDetail } from './DocumentDetail.tsx'
@@ -200,8 +200,8 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
             <strong>{item.name}</strong><span>{item.documents}</span>
             <small>{t('collectionStats', { sources: String(item.sources), wiki: String(item.wikiPages) })}</small>
           </button>
-          <button type="button" className={css.collectionSettings} disabled={state.busy} aria-label={t('collectionSettingsNamed', { name: item.name })} title={t('collectionSettingsNamed', { name: item.name })} onClick={() => { setGuideId(item.id) }}><IconSettingsOutline16 /></button>
-          <button type="button" className={css.collectionDelete} disabled={state.busy} aria-label={t('deleteCollectionNamed', { name: item.name })} title={t('deleteCollection')} onClick={() => { setDeletion({ kind: 'collection', collection: item }) }}><IconTrashOutline16 /></button>
+          <button type="button" className={css.collectionSettings} disabled={state.busy} aria-label={t('collectionSettingsNamed', { name: item.name })} title={t('collectionSettingsNamed', { name: item.name })} onClick={() => { setGuideId(item.id) }}><IconSettingsOutlineRegular size={16} /></button>
+          <button type="button" className={css.collectionDelete} disabled={state.busy} aria-label={t('deleteCollectionNamed', { name: item.name })} title={t('deleteCollection')} onClick={() => { setDeletion({ kind: 'collection', collection: item }) }}><IconTrashOutlineRegular size={16} /></button>
         </div>)}</div>
       </nav>
       <main className={css.content}>
@@ -238,7 +238,7 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
                 <option value="all">{t('searchFieldAll')}</option>
                 <option value="title">{t('searchFieldTitle')}</option>
               </select>
-              <Input type="search" icon={<IconSearchOutline16 />} aria-label={t(state.request.field === 'title' ? 'searchTitle' : 'search')}
+              <Input type="search" icon={<IconSearchOutlineRegular size={16} />} aria-label={t(state.request.field === 'title' ? 'searchTitle' : 'search')}
                 placeholder={t(state.request.field === 'title' ? 'searchTitle' : 'searchPlaceholder')} value={query} onChange={(event) => { setQuery(event.target.value) }} />
               {(query !== '' || state.request.query !== '') && <Button onClick={() => { setQuery(''); searchFor('') }}>{t('clearSearch')}</Button>}
               <Button type="submit" variant="primary">{t('searchAction')}</Button>

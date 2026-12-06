@@ -1,0 +1,86 @@
+diff --git a/src/dispatch-guard.ts b/src/dispatch-guard.ts
+index 6ecd2c957e..134aaaf1f6 100644
+--- a/src/dispatch-guard.ts
++++ b/src/dispatch-guard.ts
+@@ -53,7 +53,7 @@ import { extractSessionToken } from './auth.ts'
+ import type { SessionStore } from './session.ts'
+ import type { OwnershipIndex } from './ownership.ts'
+ import { classifyWireMethod } from './api-filter.ts'
+-import { collectIds, GUARDED_ID_FIELDS } from './remote-guard.ts'
++import { guardedIds } from './remote-guard.ts'
+ import { probeOwnedSessionIds } from './bridge-list-filter.ts'
+ import type { SessionListSource } from './bridge-list-filter.ts'
+
+@@ -355,22 +355,6 @@ function readDispatchArgs(payload: unknown): unknown {
+   return (payload as { args?: unknown }).args
+ }
+
+-/**
+- * Collect ids from a wire args record: every GUARDED_ID_FIELDS entry present
+- * contributes its ids (collectIds' object branch stops at the first matching
+- * key, so an args record carrying both a sessionId and a workspaceId must be
+- * scanned per field to leave no id unchecked).
+- */
+-function guardedIds(args: unknown): string[] {
+-  if (typeof args !== 'object' || args === null) return []
+-  const ids: string[] = []
+-  for (const [key, value] of Object.entries(args as Record<string, unknown>)) {
+-    if (!(GUARDED_ID_FIELDS as readonly string[]).includes(key)) continue
+-    for (const id of collectIds(value)) ids.push(id)
+-  }
+-  return ids
+-}
+-
+ function wrapFollowSource(
+   source: unknown,
+   peer: unknown,
+diff --git a/src/remote-guard.ts b/src/remote-guard.ts
+index e4fdd1bfde..a5f69c79d8 100644
+--- a/src/remote-guard.ts
++++ b/src/remote-guard.ts
+@@ -137,6 +137,25 @@ export function collectIds(value: unknown): string[] {
+   return []
+ }
+
++/**
++ * Read owner-checked IDs from wire arguments and their typed request and address objects.
++ * @param args - arguments at the Remote gateway.
++ * @returns IDs that must be owned before dispatch.
++ */
++export function* guardedIds(args: unknown): Iterable<string> {
++  const pending = [args]
++  const seen = new Set<object>()
++  while (pending.length > 0) {
++    const record = pending.pop()
++    if (typeof record !== 'object' || record === null || seen.has(record)) continue
++    seen.add(record)
++    for (const [field, value] of Object.entries(record)) {
++      if (field === 'request' || field === 'address') pending.push(value)
++      else if ((GUARDED_ID_FIELDS as readonly string[]).includes(field)) yield* collectIds(value)
++    }
++  }
++}
++
+ /** A forbidden Remote method, echoing the rejected endpoint. */
+ function forbidden(namespace: string, method: string): Error {
+   return Object.assign(new Error(`dsh-login: forbidden: ${namespace}.${method}`), { code: 'forbidden' })
+@@ -164,10 +183,8 @@ export function wrapRemoteGateway<G extends RemoteGateway>(
+
+   const ownershipGuarded = (user: GuardUser, request: RemoteInvokeRequest): boolean => {
+     if (user.isAdmin) return true
+-    for (const field of GUARDED_ID_FIELDS) {
+-      for (const id of collectIds(request.args[field])) {
+-        if (id !== '' && !owns(id)) return false
+-      }
++    for (const id of guardedIds(request.args)) {
++      if (!owns(id)) return false
+     }
+     return true
+   }
+@@ -246,4 +263,4 @@ export function createRemoteIsolation(options: {
+     return options.ownership.lookup(id) === user.username
+   }
+   return { resolveUser, owns }
+-}
+\ No newline at end of file
++}

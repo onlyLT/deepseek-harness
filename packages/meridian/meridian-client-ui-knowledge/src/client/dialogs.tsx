@@ -1,7 +1,7 @@
 /** Page-local upload, classification and agent-instruction dialogs. */
 import { useState, type ReactNode } from 'react'
-import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {
   CollectionId, KnowledgeCatalog, KnowledgeClassification, KnowledgeCollectionCreate, KnowledgeDocument,
   KnowledgeId, KnowledgeTrash, KnowledgeUpload, KnowledgeWikiRun,
@@ -247,6 +247,26 @@ export function UploadDialog({ catalog, initialCollection, upload, createBatch, 
   </Modal>
 }
 
+function SubmitDialog({ busy, children, close, description, failure, submit, submitLabel, t, title }: Localized & {
+  readonly busy: boolean
+  readonly children: ReactNode
+  readonly close: () => void
+  readonly description?: string
+  readonly submit: () => Promise<void>
+  readonly submitLabel: string
+  readonly title: string
+}): ReactNode {
+  return <Modal open className={css.modal as string} contentClassName={css.dialogContent as string}
+    title={title} closeLabel={t('cancel')} {...(description === undefined ? {} : { description })} onClose={() => { if (!busy) close() }}
+    footer={<><Button disabled={busy} onClick={close}>{t('cancel')}</Button>
+      <Button disabled={busy} variant="primary" onClick={() => { void submit() }}>{busy ? t('busy') : submitLabel}</Button></>}>
+    <div className={css.form}>
+      {children}
+      {failure !== null && <p className={css.error} role="alert">{t('error', { message: failure })}</p>}
+    </div>
+  </Modal>
+}
+
 /**
  * Edit shared metadata without modifying an imported source file.
  * @param props - selected document, commit callback and localized copy.
@@ -264,14 +284,10 @@ export function ClassificationDialog({ document, save, busy, close, failure, t }
     const parsedTags = [...new Set(tags.split(/[,，]/u).map(tag => tag.trim()).filter(Boolean))]
     if (await save({ id: document.id, category: category.trim(), tags: parsedTags })) close()
   }
-  return <Modal open className={css.modal as string} contentClassName={css.dialogContent as string} title={t('classify')} closeLabel={t('cancel')} onClose={() => { if (!busy) close() }}
-    footer={<><Button disabled={busy} onClick={close}>{t('cancel')}</Button><Button disabled={busy} variant="primary" onClick={() => { void submit() }}>{t(busy ? 'busy' : 'saveClassification')}</Button></>}>
-    <div className={css.form}>
-      <label>{t('category')}<Input aria-label={t('category')} value={category} disabled={busy} onChange={(event) => { setCategory(event.target.value) }} /></label>
-      <label>{t('tags')}<Input aria-label={t('tags')} value={tags} placeholder={t('tagsHint')} disabled={busy} onChange={(event) => { setTags(event.target.value) }} /></label>
-      {failure !== null && <p className={css.error} role="alert">{t('error', { message: failure })}</p>}
-    </div>
-  </Modal>
+  return <SubmitDialog title={t('classify')} submitLabel={t('saveClassification')} {...{ busy, close, failure, submit, t }}>
+    <label>{t('category')}<Input aria-label={t('category')} value={category} disabled={busy} onChange={(event) => { setCategory(event.target.value) }} /></label>
+    <label>{t('tags')}<Input aria-label={t('tags')} value={tags} placeholder={t('tagsHint')} disabled={busy} onChange={(event) => { setTags(event.target.value) }} /></label>
+  </SubmitDialog>
 }
 
 /**
@@ -289,12 +305,8 @@ export function WikiDialog({ ids, busy, run, close, failure, t }: Localized & {
   async function submit(): Promise<void> {
     if (await run({ documentIds: ids, ...(instruction.trim() === '' ? {} : { instruction: instruction.trim() }) })) close()
   }
-  return <Modal open className={css.modal as string} contentClassName={css.dialogContent as string} title={t('buildWiki')} closeLabel={t('cancel')} description={t('wikiHint')} onClose={() => { if (!busy) close() }}
-    footer={<><Button disabled={busy} onClick={close}>{t('cancel')}</Button><Button disabled={busy} variant="primary" onClick={() => { void submit() }}>{t(busy ? 'busy' : 'startWiki')}</Button></>}>
-    <div className={css.form}>
-      <p>{t('selectedCount', { count: String(ids.length) })}</p>
-      <label>{t('wikiInstruction')}<textarea aria-label={t('wikiInstruction')} className={css.textarea} rows={4} value={instruction} placeholder={t('wikiInstructionPlaceholder')} disabled={busy} onChange={(event) => { setInstruction(event.target.value) }} /></label>
-      {failure !== null && <p className={css.error} role="alert">{t('error', { message: failure })}</p>}
-    </div>
-  </Modal>
+  return <SubmitDialog title={t('buildWiki')} description={t('wikiHint')} submitLabel={t('startWiki')} {...{ busy, close, failure, submit, t }}>
+    <p>{t('selectedCount', { count: String(ids.length) })}</p>
+    <label>{t('wikiInstruction')}<textarea aria-label={t('wikiInstruction')} className={css.textarea} rows={4} value={instruction} placeholder={t('wikiInstructionPlaceholder')} disabled={busy} onChange={(event) => { setInstruction(event.target.value) }} /></label>
+  </SubmitDialog>
 }

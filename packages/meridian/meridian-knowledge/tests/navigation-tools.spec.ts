@@ -4,8 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { expect, it, onTestFinished } from 'vitest'
 import MeridianKnowledge from '../src/index.ts'
 import * as KnowledgeTools from '../src/tools.ts'
@@ -25,14 +28,16 @@ async function fixture() {
   ctx.provide('agents', {})
   ctx.provide('agentDefaultModel', {})
   ctx.provide('workspaceRegistry', {})
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  ctx.tools.setRoot(new NativeToolRegistry())
   await ctx.plugin(MeridianKnowledge, {
     roots: [{ id: 'fiscal', name: '财政测试库', path: source }], dataDir: join(root, 'managed'),
   })
   await ctx.plugin(KnowledgeTools, { readCharacters: 8 })
   let sequence = 0
-  const call = (name: string, args: unknown) => ctx.tools.execute({ name, arguments: args,
+  const call = (name: string, args: unknown) => executeModelToolFixture(ctx, { name, arguments: args,
     signal: new AbortController().signal, callId: ToolCallId(`navigation-${String(++sequence)}`) })
   return { ctx, call, source, collection: 'fiscal' as CollectionId }
 }

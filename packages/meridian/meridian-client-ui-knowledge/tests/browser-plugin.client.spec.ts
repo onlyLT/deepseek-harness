@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
+import assert from 'node:assert/strict'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
-import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
+import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mountKnowledgeUi, inject, PANEL_ID } from '../src/client/mount.ts'
-import type { KnowledgeFace } from '../src/client/controller.ts'
 import { apply as hostApply } from '../src/index.ts'
 import { catalog, detail } from './fixtures.client.ts'
 
@@ -51,10 +51,16 @@ describe('knowledge plugin lifetime', () => {
     expect(b.slots.entries('main')[0]?.options).toMatchObject({ key: PANEL_ID })
     const sidebar = b.slots.entries('sidebar.panellist')[0]!
     expect(resolveSlotLabel(sidebar.options.label)).toBe('知识库')
-    const face = (b.slots.entries('main')[0]!.inject as unknown as () => KnowledgeFace)()
+    const { ensure, hooks } = b.slots.entries('main')[0]!.inject?.() ?? {}
+    assert(typeof ensure === 'function')
+    assert(typeof hooks === 'object' && hooks !== null && 'knowledge' in hooks)
+    const { knowledge } = hooks
+    assert(typeof knowledge === 'object' && knowledge !== null && 'getSnapshot' in knowledge)
+    const { getSnapshot } = knowledge
+    assert(typeof getSnapshot === 'function')
     expect(b.api.catalog).not.toHaveBeenCalled()
-    face.ensure()
-    await vi.waitFor(() => { expect(face.hooks.knowledge.getSnapshot().status).toBe('ready') })
+    Reflect.apply(ensure, undefined, [])
+    await vi.waitFor(() => { expect(getSnapshot.call(knowledge)).toMatchObject({ status: 'ready' }) })
     await fiber.dispose()
     expect(b.slots.entries('main')).toHaveLength(0)
     expect(b.slots.entries('sidebar.panellist')).toHaveLength(0)

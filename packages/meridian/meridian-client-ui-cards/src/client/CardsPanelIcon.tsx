@@ -1,8 +1,8 @@
 /** The sidebar's Cards entry icon; the sidebar owns the button, label, and selected state around it. */
 
 import type { ReactNode } from 'react'
-import { IconListPenOutline16 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { IconListPenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 
 /**
@@ -10,6 +10,6 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
  * @param props - the sidebar's icon share: the requested edge and whether the panel is selected.
  * @returns the icon element.
  */
-export function CardsPanelIcon({ size }: PropsRuntime<'sidebar.panellist'>): ReactNode {
-  return <IconListPenOutline16 size={size} />
+export function CardsPanelIcon({ size }: Pick<PropsRuntime<'sidebar.panellist'>, 'size'>): ReactNode {
+  return <IconListPenOutlineRegular size={size} />
 }

@@ -592,7 +592,6 @@ export class KnowledgeIndex {
     rank: (candidates: Iterable<IndexedKnowledge>) => IndexedKnowledge[]): GraphSelection {
     if (!this.documents.has(focus)) throw new Error(`Unknown knowledge document: ${focus}`)
     const depth = request.depth ?? 1
-    if (depth !== 1 && depth !== 2) throw new Error('Knowledge graph depth must be one or two.')
     const distances = new Map([[focus, 0]])
     const visited = new Set([focus])
     let frontier = [focus]
@@ -616,7 +615,6 @@ export class KnowledgeIndex {
 
   private matches(request: KnowledgeSearch, policyMatches?: ReadonlySet<KnowledgeId>,
     candidates?: Iterable<IndexedKnowledge>): IndexedKnowledge[] {
-    if (request.field !== undefined && request.field !== 'all' && request.field !== 'title') throw new Error('Unknown knowledge search field.')
     const titleOnly = request.field === 'title'
     const terms = this.terms(request)
     const found: { record: IndexedKnowledge; score: number }[] = []

@@ -68,6 +68,7 @@ The first root that supplies an id wins. A card whose `card.json` is unreadable 
 | File | Responsibility |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin entry, `MeridianCardService` (`meridianCards` Remote), launch and rollback. |
+| [`src/paths.ts`](src/paths.ts) | Card search roots and run-directory location. |
 | [`src/card-schema.ts`](src/card-schema.ts) | `card.json` validation and the list-row projection. |
 | [`src/registry.ts`](src/registry.ts) | Ordered root scanning. |
 | [`src/assemble.ts`](src/assemble.ts) | Template interpolation, the skill gesture line, and the contract tail. |

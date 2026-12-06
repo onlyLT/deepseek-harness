@@ -1,0 +1,10 @@
+# Apply after the patched dsh-login bundle in an isolated Meridian profile.
+# Keep the reader trial on the shared catalog, search, and indexed text APIs.
+- id: meridian-knowledge-tools
+  disabled: true
+- id: meridian-knowledge-download
+  disabled: true
+- id: terminal-controller
+  disabled: true
+- id: ui-sidebar-terminal
+  disabled: true

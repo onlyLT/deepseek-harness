@@ -1,7 +1,7 @@
 /** Browse health findings and review the exact changes selected for cleanup. */
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Button, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CollectionId, KnowledgeCollection, KnowledgeHealthFinding, KnowledgeHealthFindingId, KnowledgeHealthRepairResult,
   KnowledgeHealthReport, KnowledgeHealthScope } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { KnowledgeFace } from './controller.ts'
@@ -58,7 +58,7 @@ function findingTitle(item: KnowledgeHealthFinding): string {
   return item.title ?? item.path.split('/').at(-1) ?? item.path
 }
 
-function useDialogFocus(open: boolean, workspace: RefObject<HTMLDivElement>): void {
+function useDialogFocus(open: boolean, workspace: RefObject<HTMLDivElement | null>): void {
   useEffect(() => {
     if (!open) return
     const owner = document.activeElement
@@ -128,7 +128,7 @@ function FindingRow({ item, name, selected, disabled, select, openDocument, t }:
 
 function CleanupReview({ selected, heading, t }: {
   readonly selected: Selection
-  readonly heading: RefObject<HTMLHeadingElement>
+  readonly heading: RefObject<HTMLHeadingElement | null>
   readonly t: Text
 }) {
   const items = [...selected.values()]

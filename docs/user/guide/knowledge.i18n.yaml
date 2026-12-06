@@ -1,6 +1,40 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with:
+# Bilingual-pair consistency record for knowledge.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/knowledge.md
-knowledge.md: 3e32208a2fffe4111f989f71153b7b4f2a4456ee
-knowledge.zh.md: a643b5cee8f2c52fb55f981dd2dfdf231d96f016
+/use-the-shared-knowledge-library:
+  en: 3bc448b51f3bd201
+  zh: f27e9dc69b605894
+/use-the-shared-knowledge-library/find-and-read-documents:
+  en: 10b5e28053570118
+  zh: 1531e3badf2f20c7
+/use-the-shared-knowledge-library/ask-the-knowledge-library:
+  en: 40e2acdf910b68e0
+  zh: f49226a2ff4226d0
+/use-the-shared-knowledge-library/configure-collection-guidance:
+  en: ec6f33b7dc21c53d
+  zh: 39a18931f38c09ef
+/use-the-shared-knowledge-library/agent-managed-organization:
+  en: c4cc84aaf912c906
+  zh: f549620f1c7360b0
+/use-the-shared-knowledge-library/add-original-files:
+  en: 68bbfc785b7c0591
+  zh: b76c20d8f0abbaf4
+/use-the-shared-knowledge-library/check-library-health:
+  en: a6f4b9b0c32d47ee
+  zh: 9a9c3720f5ef9379
+/use-the-shared-knowledge-library/delete-and-restore-documents:
+  en: 1674ab368f22c449
+  zh: 7bd2a17d1b0eda7f
+/use-the-shared-knowledge-library/explore-the-graph:
+  en: 04dafc0d83baaee7
+  zh: b500627a24ed00d6
+/use-the-shared-knowledge-library/build-a-wiki-with-an-agent:
+  en: d9ee29bcd41904d5
+  zh: b3db56f617304c90
+/use-the-shared-knowledge-library/mount-existing-libraries:
+  en: 1b1b71ee3ed09390
+  zh: 0a50538505d33c54
+/use-the-shared-knowledge-library/continue:
+  en: a721f42efc7beb40
+  zh: 912ddc3c9696a805

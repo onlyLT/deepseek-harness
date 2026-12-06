@@ -1,6 +1,19 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with:
+# Bilingual-pair consistency record for meridian.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/meridian.md
-meridian.md: dba26c209fdf53041660677e497dc4c8f8e8d2b0
-meridian.zh.md: 9a50f5d110d8059b63ff1c276bd22dab59d5e530
+/meridian-cards-and-knowledge:
+  en: a59eba2944332345
+  zh: a14c1509a699ac2e
+/meridian-cards-and-knowledge/cards-and-runs:
+  en: ad6420e3c7c9d40e
+  zh: fa302dc8f6ee5846
+/meridian-cards-and-knowledge/run-records:
+  en: f814b0ec94e2ea25
+  zh: fc4ce94514a1ca03
+/meridian-cards-and-knowledge/output-contract:
+  en: 2c85abd9236359b4
+  zh: 84277c8800741f75
+/meridian-cards-and-knowledge/knowledge-records:
+  en: 4550454d9aeaa797
+  zh: fc761f0a6609ffac

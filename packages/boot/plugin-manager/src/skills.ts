@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { unzipSync } from 'fflate'
 import type { Context } from '@deepseek-ai/cordis'
 import { isSkillName } from '@deepseek-ai/dsh-skill'
-import { parseSkillMarkdown } from '@deepseek-ai/dsh-skill-filesystem'
+import { parseSkillMarkdown } from '@deepseek-ai/dsh-skill-filesystem/markdown'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type { ManagedSkill, SkillProblem, SkillUpload } from './types.ts'
 

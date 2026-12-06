@@ -1,7 +1,7 @@
 /** Safe document text, extraction status, source metadata and resolved links. */
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Button, MarkdownText, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, MarkdownText, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { KnowledgeDocument, KnowledgeId, KnowledgeRead } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { KnowledgeDetailLocation } from './controller.ts'
 import { fieldKeys } from './locales.ts'
@@ -41,7 +41,7 @@ function extractPassage(content: string, location: KnowledgeDetailLocation, end:
 function SourceEvidence({ detail, location, heading, openText, t }: PropsLocale<'meridianKnowledge'> & {
   readonly detail: KnowledgeRead
   readonly location: KnowledgeDetailLocation
-  readonly heading: RefObject<HTMLHeadingElement>
+  readonly heading: RefObject<HTMLHeadingElement | null>
   readonly openText: () => void
 }): ReactNode {
   const end = location.endLine ?? location.line
@@ -122,7 +122,7 @@ export function DocumentDetail({
     </section>}
     <dl className={css.metadata}><dt>{t('originalPath')}</dt><dd>{document.relativePath}</dd></dl>
     <p className={css.muted}><UploadTime document={document} t={t} /></p>
-    <a className={css.download} href={`/api/knowledge/source?id=${encodeURIComponent(document.id)}`} download>{t('downloadOriginal')}</a>
+    <a className={css.download} href={`api/knowledge/source?id=${encodeURIComponent(document.id)}`} download>{t('downloadOriginal')}</a>
     <div className={css.actions}>
       <Button size="sm" variant="outline" disabled={busy} onClick={organize}>{t('curationTitle')}</Button>
       <Button size="sm" variant="primary" disabled={busy} onClick={buildWiki}>{t('buildWiki')}</Button>

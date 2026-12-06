@@ -12,27 +12,25 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { MessageSource } from '@deepseek-ai/dsh-llm'
+import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { MeridianRunStore, RunRecord } from '@deepseek-ai/dsh-meridian-cards'
 import type { Session, SessionEvent, TurnEndReason } from '@deepseek-ai/dsh-session'
 import { validateResult } from './validate.ts'
 
-export { validateResult } from './validate.ts'
-export type { ValidationResult } from './validate.ts'
-
 export const name = 'meridian-output-contract'
 export const inject = ['agents', 'meridianRuns']
 
-/** `MessageSource.plugin` of the corrective user message this plugin steers (`kind: 'plugin'`). */
-export const CORRECTIVE_SOURCE_PLUGIN = 'meridian-output-contract'
+/** Source kind shared with corrective notices migrated from Session V3. */
+const CORRECTIVE_SOURCE_KIND = 'plugin:meridian-output-contract'
 
-/**
- * Whether a message source is this plugin's corrective notice.
- * @param source - any message source.
- * @returns true for the plugin-owned corrective source.
- */
-export function isCorrectiveSource(source: MessageSource): boolean {
-  return source.kind === 'plugin' && source.plugin === CORRECTIVE_SOURCE_PLUGIN
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    /**
+     * Durable attribution of a card output correction.
+     * @persistenceAttribution
+     */
+    'plugin:meridian-output-contract': { kind: typeof CORRECTIVE_SOURCE_KIND } & Extract<ContextFormed, { form: 'notice' }>
+  }
 }
 
 /** Fields one settlement writes; the same patch type `ctx.meridianRuns.update` accepts. */
@@ -46,7 +44,7 @@ const RESULT_PATH = 'output/result.json'
  * @param errors - violation lines from {@link validateResult}, or the read/parse failure.
  * @returns the exact model-visible text.
  */
-export function renderCorrectiveMessage(errors: readonly string[]): string {
+function renderCorrectiveMessage(errors: readonly string[]): string {
   return `${RESULT_PATH} 缺失或不符合契约：${errors.join('；')}。请修正后重写该文件。`
 }
 
@@ -143,8 +141,7 @@ export function apply(ctx: Context): void {
       agent.steer(createUserMessage({
         content: [{ type: 'text', text }],
         source: {
-          kind: 'plugin',
-          plugin: CORRECTIVE_SOURCE_PLUGIN,
+          kind: CORRECTIVE_SOURCE_KIND,
           form: 'notice',
           summary: boundContextSummary(text),
         },

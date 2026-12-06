@@ -1,6 +1,43 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with:
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/meridian/meridian-skills/README.md
-README.md: 28c65a41c264de8ad0910027dc583425dd2fba97
-README.zh.md: 62ed22679603967861ee4323ddf47c7d42703671
+/:
+  en: c42dff6f30d20b99
+  zh: 910e39f540d7ad5a
+/deepseek-ai-dsh-meridian-skills:
+  en: 2ef499feba52f727
+  zh: 2ee3ab59b626899d
+/deepseek-ai-dsh-meridian-skills/summary:
+  en: d93563f960ac1a13
+  zh: c20f7d385ffbbe95
+/deepseek-ai-dsh-meridian-skills/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 43ad67236ccda19a
+/deepseek-ai-dsh-meridian-skills/use-this-package:
+  en: cf5545c867a088b4
+  zh: 65ad8410f2e55e11
+/deepseek-ai-dsh-meridian-skills/use-this-package/minimal-configuration:
+  en: 02b89b78098567f6
+  zh: 90d47b5260a2af42
+/deepseek-ai-dsh-meridian-skills/use-this-package/skill-inventory:
+  en: cb0c169d13544e68
+  zh: 801d123255871442
+/deepseek-ai-dsh-meridian-skills/understand-the-implementation:
+  en: d291adc57e784d7e
+  zh: 729503336084ca94
+/deepseek-ai-dsh-meridian-skills/further-exploration:
+  en: 21c04c2528c2b5eb
+  zh: 880f71273a8160f2
+/deepseek-ai-dsh-meridian-skills/model-experience:
+  en: 1182357e6d14a7b3
+  zh: ecdf61002ee7c106
+/deepseek-ai-dsh-meridian-skills/model-experience/kv-cache-effect:
+  en: 4db92bf7a8d27b54
+  zh: d7c74627bbf605d6
+/deepseek-ai-dsh-meridian-skills/known-limitations-and-deferred-work:
+  en: af2cecc34d4f64a1
+  zh: a1a68eebf342fe8a
+/deepseek-ai-dsh-meridian-skills/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 8ec3e73528ddb1a6

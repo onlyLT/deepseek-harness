@@ -59,11 +59,13 @@ A relative root, a missing skill folder, or a `SKILL.md` without a YAML frontmat
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The provider registers seven bundled candidates at activation, reading each description from the shipped YAML frontmatter. Loaded bodies exclude that metadata. Each candidate exposes its own directory as the resource base, so relative `references/...` paths in the body resolve through ordinary file reads. `defaultAssetRoot()` and `SKILL_NAMES` are exported so the cards plugin can locate the built-in `card.json` files without duplicating the path.
+The provider registers seven bundled candidates at activation, reading each description from the shipped YAML frontmatter. Loaded bodies exclude that metadata. Each candidate exposes its own directory as the resource base, so relative `references/...` paths in the body resolve through ordinary file reads. The cards plugin calls `defaultAssetRoot()` from `@deepseek-ai/dsh-meridian-skills/assets` to locate the built-in `card.json` files.
 
 | File | Responsibility |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Provider registration, frontmatter parsing, configured resource paths. |
+| [`src/index.ts`](src/index.ts) | Provider registration and configured resource paths. |
+| [`src/assets.ts`](src/assets.ts) | Location of the packaged assets. |
+| [`src/bundled.ts`](src/bundled.ts) | Bundled skill catalog and frontmatter parser. |
 | [`assets/`](assets/) | Seven skill folders, each with `SKILL.md`, `card.json`, and optional `references/`. |
 | — | No runtime invariant companion is published: the provider owns immutable candidates and the skill registry owns lifecycle and precedence. |
 

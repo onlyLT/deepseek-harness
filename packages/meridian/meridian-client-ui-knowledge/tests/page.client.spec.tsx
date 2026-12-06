@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { allowAllAccess, bindSnapshotSelector, contextMenuHook, makeTranslate, responsiveHooks, themeHooks } from '@deepseek-ai/dsh-client-test-runtime'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { KnowledgeCursor, KnowledgeBatchId, KnowledgeUploadResult, KnowledgeOrganizationPage, KnowledgeCuration, KnowledgeIngestionLog } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { KnowledgeHealthFinding, KnowledgeHealthRepair, KnowledgeHealthRepairResult, KnowledgeHealthReport, KnowledgeHealthScope } from '@deepseek-ai/dsh-meridian-knowledge/types'
@@ -12,7 +12,7 @@ import { zh } from '../src/client/locales.ts'
 import { catalog, collectionId, detail, document, documentId, otherId, wiki } from './fixtures.client.ts'
 
 afterEach(cleanup)
-const t = makeTranslate(zh) as KnowledgePageProps['t']
+const t: KnowledgePageProps['t'] = makeTranslate(zh)
 const batchId = 'batch-11111111-1111-4111-8111-111111111111' as KnowledgeBatchId
 const healthy: KnowledgeHealthReport = { revision: 'updated-report' as KnowledgeHealthReport['revision'],
   collections: 1, documents: 2, totalFindings: 0, repairableFindings: 0, filteredFindings: 0, findings: [], nextOffset: null }
@@ -22,6 +22,10 @@ const missingFile: KnowledgeHealthFinding = { id: 'missing-file' as KnowledgeHea
   collectionId, documentId, title: document.title, path: document.relativePath, repairable: false }
 const orphanFile: KnowledgeHealthFinding = { id: 'orphan-file' as KnowledgeHealthFinding['id'], kind: 'orphan_file',
   path: 'managed/old-preview.md', repairable: true }
+
+function unexpectedCall(): never {
+  throw new Error('Unexpected call in knowledge page test')
+}
 
 function bench(overrides: Partial<KnowledgeState> = {}) {
   const state = createSnapshotStore<KnowledgeState>({
@@ -38,12 +42,27 @@ function bench(overrides: Partial<KnowledgeState> = {}) {
       cleanedLinks: 1, quarantinedFiles: 0, notCleaned: 0, indexUpdated: true, report: healthy,
     })),
     createCollection: vi.fn(async () => 'collection-new' as typeof collectionId | null),
-    openCollection: vi.fn(async () => ({ collection:catalog.collections[0],settings:{ id:collectionId,purpose:'',profile:'general',tags:[],rules:[] },rules:[],indexes:[],fields:[],coverage:{} })),
+    openCollection: vi.fn<KnowledgePageProps['openCollection']>(async (id) => {
+      const collection = catalog.collections.find(item => item.id === id)
+      if (collection === undefined) throw new Error(`Missing fixture collection ${id}`)
+      return {
+        collection, settings: { id, purpose: '', profile: 'general', tags: [], rules: [] },
+        rules: [], indexes: [], fields: [],
+        coverage: { documents: collection.documents, ready: collection.ready, warned: 0, unparsed: 1, unsupported: 0, failed: 0 },
+        capabilities: {
+          queryModes: [], navigation: [], textExtraction: true, pdfExtraction: true,
+          officeToPdf: false, ocr: false, sourceWrites: false, review: 'automatic_validation',
+        },
+      }
+    }),
     deleteDocuments: vi.fn(async () => true), deleteCollection: vi.fn(async () => true), loadTrash: vi.fn(),
     restoreDocuments: vi.fn(async () => true), restoreCollection: vi.fn(async () => true),
     uploadDocument: vi.fn(async (): Promise<KnowledgeUploadResult | null> => ({ ...document, disposition: 'added' })), parse: vi.fn(), classify: vi.fn(async () => true), buildWiki: vi.fn(async () => true),
     askKnowledge: vi.fn(async () => {}),
-    createUploadBatch: vi.fn(async () => ({ id: batchId })), finishUploadBatch: vi.fn(async () => {}),
+    createUploadBatch: vi.fn<KnowledgePageProps['createUploadBatch']>(async request => ({
+      ...request, id: batchId, documentIds: [], duplicates: [], sealed: false, createdAt: new Date(0).toISOString(),
+    })),
+    finishUploadBatch: vi.fn(async () => {}),
     organizationTasks: vi.fn(async (): Promise<KnowledgeOrganizationPage> => ({
       items: [{ document, phase: 'pending', state: 'unorganized' }], total: 1, nextOffset: null,
       summary: { total: 1, pending: 1, organized: 0, queued: 0, running: 0, failed: 0, unavailable: 0, draft: 0, imported: 0 },
@@ -53,7 +72,17 @@ function bench(overrides: Partial<KnowledgeState> = {}) {
     curationHistory: vi.fn(async () => ({ records: [{ revision: 'revision-one', state: 'organized', note: '整编历史备注', updatedAt: new Date(0).toISOString() }], nextRevision: null })),
     listBatches: vi.fn(async () => ({ items: [], nextOffset: null })), retryBatch: vi.fn(async () => {}),
   }
-  const props = { ...callbacks, t, useKnowledge: bindSnapshotSelector(state) } as unknown as KnowledgePageProps
+  const props: KnowledgePageProps = {
+    ...callbacks, t, useKnowledge: bindSnapshotSelector(state),
+    ...allowAllAccess, ...responsiveHooks(), ...themeHooks(), useContextMenu: contextMenuHook(),
+    usePanelInfo: unexpectedCall, useResource: unexpectedCall, useSessionRetainInfo: unexpectedCall,
+    useSessions: unexpectedCall, useSessionStatus: unexpectedCall, useWorkspaces: unexpectedCall,
+    previewPurge: unexpectedCall, purgeTrash: unexpectedCall, saveCollectionSettings: unexpectedCall,
+    saveCollectionRuleDraft: unexpectedCall, prepareCollectionRules: unexpectedCall, approveCollectionRules: unexpectedCall,
+    generateCollectionRules: unexpectedCall, readCollectionIndex: unexpectedCall, saveCuration: unexpectedCall,
+    submitCuration: unexpectedCall, completeCuration: unexpectedCall, reviewCuration: unexpectedCall,
+    searchSources: unexpectedCall, readSource: unexpectedCall, organize: unexpectedCall, openTask: unexpectedCall,
+  }
   const view = render(<KnowledgePage {...props} />)
   return { state, callbacks, view }
 }
@@ -373,7 +402,9 @@ describe('knowledge page', () => {
     const b = bench({ selectedId: documentId, detail })
     const pane = screen.getByLabelText('资料详情')
     expect(within(pane).getByText('原文件已收录。解析后可检索正文，并据此构建 Wiki。')).toBeTruthy()
-    expect(within(pane).getByRole('link', { name: '下载原文件' }).getAttribute('href')).toBe('/api/knowledge/source?id=policy-a')
+    const download = within(pane).getByRole('link', { name: '下载原文件' }).getAttribute('href')
+    expect(download && new URL(download, 'https://example.test/meridian/').href)
+      .toBe('https://example.test/meridian/api/knowledge/source?id=policy-a')
     fireEvent.click(within(pane).getByRole('button', { name: '解析正文' }))
     expect(b.callbacks.parse).toHaveBeenCalledWith(documentId)
     fireEvent.click(within(pane).getByRole('button', { name: '预算编制' }))

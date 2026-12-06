@@ -1,6 +1,55 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with:
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/meridian/meridian-output-contract/README.md
-README.md: a7ae1161fd42f7074fad4c88163c8d684fcbdd96
-README.zh.md: 03d5063d0502edcf78e40a1dcadb5fdb335b506f
+/:
+  en: 9e1024b3da61920a
+  zh: 399315892bee1556
+/deepseek-ai-dsh-meridian-output-contract:
+  en: 0266b10d604c32a9
+  zh: 0841dd2afb0a292f
+/deepseek-ai-dsh-meridian-output-contract/summary:
+  en: 5c8d84d4878b0f21
+  zh: 61b73cd15fbcf896
+/deepseek-ai-dsh-meridian-output-contract/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 43ad67236ccda19a
+/deepseek-ai-dsh-meridian-output-contract/use-this-package:
+  en: 57cc1779d46aa866
+  zh: 38769e6280fd272d
+/deepseek-ai-dsh-meridian-output-contract/use-this-package/supported-schema-subset:
+  en: ba44cd04d647909c
+  zh: 3373e7b616c92d2d
+/deepseek-ai-dsh-meridian-output-contract/use-this-package/status-settlement:
+  en: 0b8cf38848ec74ed
+  zh: 89fcbf6b3e725b87
+/deepseek-ai-dsh-meridian-output-contract/understand-the-implementation:
+  en: 7eed7e0506a9fe28
+  zh: 3d0f8a5c528a7f58
+/deepseek-ai-dsh-meridian-output-contract/further-exploration:
+  en: d664660429dacad1
+  zh: abdac7afe83d2be5
+/deepseek-ai-dsh-meridian-output-contract/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-meridian-output-contract/model-experience/corrective-user-message-after-a-failed-contract-check:
+  en: 17aa2679625790be
+  zh: 4a4c9de1ee624589
+/deepseek-ai-dsh-meridian-output-contract/model-experience/corrective-user-message-after-a-failed-contract-check/what-the-model-sees:
+  en: c96bbcd04e101bbc
+  zh: 23f014a71e2e62ec
+/deepseek-ai-dsh-meridian-output-contract/model-experience/corrective-user-message-after-a-failed-contract-check/what-the-model-sees/verbatim-text-of-the-corrective-message:
+  en: 69722a529adbf254
+  zh: e82055d6a16e6bb3
+/deepseek-ai-dsh-meridian-output-contract/model-experience/corrective-user-message-after-a-failed-contract-check/token-effect:
+  en: 8f449f92ef8a743b
+  zh: c1dd6ccc9add8008
+/deepseek-ai-dsh-meridian-output-contract/model-experience/corrective-user-message-after-a-failed-contract-check/kv-cache-effect:
+  en: ba9f19468162b4b2
+  zh: 1763020cf7356c3f
+/deepseek-ai-dsh-meridian-output-contract/known-limitations-and-deferred-work:
+  en: 6b44b93fe77d4277
+  zh: 6a200e82e8edeccc
+/deepseek-ai-dsh-meridian-output-contract/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 8ec3e73528ddb1a6

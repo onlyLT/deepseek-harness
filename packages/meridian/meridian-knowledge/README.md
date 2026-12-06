@@ -79,7 +79,7 @@ A failure to queue automatic organization after admission returns the saved orig
 
 ### Extraction and references
 
-Text, Markdown, CSV/TSV, JSON, XML, YAML, and HTML can be read directly. PDF extraction preserves selectable text and page labels. A page with a large raster image can require recognition alongside selectable text. Word, Excel, and PowerPoint use `officeToPdf` when available. Background organization uses Harness attachments to send supported images and rendered pages to the configured vision model. Extraction limits and recognition needs appear on the original. Reparse an older upload to check its pages with the current detector. Unsupported files remain downloadable.
+Text, Markdown, CSV/TSV, JSON, XML, YAML, and HTML can be read directly. PDF extraction preserves selectable text and page labels. A PDF page can require visual recognition when it has no selectable text or contains a large raster image. Office Kit converts Word, Excel, and PowerPoint files when available. Background organization uses Harness attachments to send supported images and rendered pages to the configured vision model. The original's details report extraction limits and pages requiring visual recognition. Reparse an older upload to check its pages with the current detector. Unsupported files remain downloadable.
 
 Search matches titles, filenames, classification, tags, relative paths, admitted text, and complete document numbers from current policy curation. The Web title field limits matching to titles and filenames. Document number lookup allows alternate year brackets and whitespace. Document details show the document number, issuer, issue date, and validity description recorded in current completed policy curation. These fields appear in search results when they fit the response budget. Wiki links and explicit source ids produce outgoing references, backlinks, and graph edges. Source references that cannot be resolved inside the indexed collections grant no filesystem access. Imported YAML metadata errors do not discard an otherwise readable body.
 
@@ -119,7 +119,7 @@ No runtime invariant companion is published: query views are derived from the se
 
 - [Knowledge user guide](../../../docs/user/guide/knowledge.md) — upload, search, references, and Wiki work.
 - [Meridian subsystem](../../../docs/subsystems/meridian.md) — shared records and generated service API.
-- [Office-to-PDF provider](../../document/office-to-pdf/README.md) — Office conversion requirements and limits.
+- [Office Kit](../../document/office-kit/README.md) — Office conversion requirements and limits.
 - [Knowledge page](../meridian-client-ui-knowledge/README.md) — browser interaction and localization.
 
 -----
@@ -251,7 +251,7 @@ Each run starts a new Session. Its input and subsequent tool results append thro
 
 The library preserves unsupported originals and makes these limits visible to its consumers.
 
-- **Shared authorization** — authenticated users share read and write access. There are no individual accounts, collection permissions, or per-user records; one server process owns the writable directory.
+- **Shared authorization** — Collections and library records are server-wide. The standard profile grants authenticated users shared read and write access. The optional reader profile lets ordinary accounts browse the shared catalog, search, and read indexed text. One server process owns the writable directory. [Meridian reader patch](../../../patches/dsh-login-authorization.md#optional-meridian-readers)
 - **Extraction coverage** — Search indexes selectable text and the generated Wiki. Vision recognition requires an image-capable model. Office extraction depends on the configured converter, and extraction bounds can omit content.
 - **Keyword retrieval** — search uses available text and metadata; no embedding service, semantic similarity index, or policy-validity assessment is performed.
 - **Explicit refresh** — external source changes require refresh; the library does not watch mounted directories.

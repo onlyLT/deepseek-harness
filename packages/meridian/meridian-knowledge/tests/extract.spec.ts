@@ -1,7 +1,7 @@
 /** Extraction fixtures stay in memory and do not execute installed Office engines. */
 import { describe, expect, it, vi } from 'vitest'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { OfficeToPdfRequest, OfficeToPdfResult } from '@deepseek-ai/dsh-office-to-pdf/types'
+import type { OfficeKitRequest, OfficeKitResult } from '@deepseek-ai/dsh-office-kit/types'
 import { extractDocument, needsVisualSource, withVisualSource, type ExtractRequest } from '../src/extract.ts'
 
 const imageLimits = { maxImageBytes: 1_048_576, maxImagesPerMessage: 1, maxMessageImageBytes: 1_048_576,
@@ -13,7 +13,9 @@ function request(path: string, text: string | Uint8Array, options: Partial<Extra
     signal: new AbortController().signal, ...options }
 }
 
-function pdf(pages: readonly (string | null)[], chinese = false, images: Readonly<Record<number, string>> = {}): Uint8Array {
+function pdf(pages: readonly (string | null)[], chinese = false, images: Readonly<Record<number, string>> = {},
+  formMatrix?: string): Uint8Array {
+  const imageId = 4 + pages.length * 2 + Number(chinese)
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, index) => `${4 + index * 2} 0 R`).join(' ')}] >>`,
@@ -27,7 +29,7 @@ function pdf(pages: readonly (string | null)[], chinese = false, images: Readonl
       return `${index > 0 ? '0 -16 Td ' : ''}${encoded} Tj`
     }).join(' ')
     const image = images[index + 1]
-    const resources = image === undefined ? '' : ` /XObject << /Scan ${4 + pages.length * 2 + Number(chinese)} 0 R >>`
+    const resources = image === undefined ? '' : ` /XObject << /Scan ${imageId + Number(formMatrix !== undefined)} 0 R >>`
     const raster = image === undefined ? '' : `q ${image} cm /Scan Do Q `
     const content = raster + (text === null ? '0.5 g 10 10 50 50 re f' : `BT /F1 12 Tf 10 80 Td ${lines} ET`)
     objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 3 0 R >>${resources} >> /Contents ${5 + index * 2} 0 R >>`,
@@ -37,6 +39,10 @@ function pdf(pages: readonly (string | null)[], chinese = false, images: Readonl
   if (Object.keys(images).length > 0) {
     const pixels = '0000ff00ffffffff0000ff00ffffffff>'
     objects.push(`<< /Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length ${pixels.length} >>\nstream\n${pixels}\nendstream`)
+    if (formMatrix !== undefined) {
+      const content = '/Scan Do'
+      objects.push(`<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Matrix [${formMatrix}] /Resources << /XObject << /Scan ${imageId} 0 R >> >> /Length ${content.length} >>\nstream\n${content}\nendstream`)
+    }
   }
   let body = '%PDF-1.4\n'
   const locations = objects.map((object, index) => {
@@ -49,9 +55,9 @@ function pdf(pages: readonly (string | null)[], chinese = false, images: Readonl
   return new TextEncoder().encode(body)
 }
 
-function conversion(bytes: Uint8Array): OfficeToPdfResult {
-  return { pdf: bytes, missingFonts: [], cacheKey: brandString<OfficeToPdfResult['cacheKey']>('fixture'),
-    generation: brandString<OfficeToPdfResult['generation']>('fixture') }
+function conversion(bytes: Uint8Array): OfficeKitResult {
+  return { pdf: bytes, missingFonts: [], cacheKey: brandString<OfficeKitResult['cacheKey']>('fixture'),
+    generation: brandString<OfficeKitResult['generation']>('fixture') }
 }
 
 describe('knowledge original extraction', () => {
@@ -130,7 +136,8 @@ describe('knowledge original extraction', () => {
       3: '200 0 0 60 190 0',
     }))
     const extracted = await extractDocument(input)
-    expect(extracted).toMatchObject({ status: 'ready', text: expect.stringContaining('## Page 1\n\nSelectable header') })
+    expect(extracted.status).toBe('ready')
+    expect(extracted.text).toContain('## Page 1\n\nSelectable header')
     expect(extracted.error).toBe('Pages with substantial raster images require visual recognition alongside selectable text: 1.')
     expect(needsVisualSource({ extension: 'pdf', error: extracted.error! })).toBe(true)
     await withVisualSource(input, 'annex.pdf', imageLimits, 180, async (source) => {
@@ -138,6 +145,13 @@ describe('knowledge original extraction', () => {
       expect(await source.image(1, input.signal)).toMatchObject({ mediaType: 'image/png', name: 'annex.pdf · 1.png' })
     })
     expect((await extractDocument({ ...input, minImagePagePercent: 60 })).error).toBeUndefined()
+  })
+
+  it('detects large images positioned by a PDF form matrix', async () => {
+    const bytes = pdf(['Selectable text'], false, { 1: '1 0 0 1 0 0' }, '170 0 0 65 15 10')
+    const extracted = await extractDocument(request('form.pdf', bytes))
+    expect(extracted.text).toBe('## Page 1\n\nSelectable text')
+    expect(extracted.error).toBe('Pages with substantial raster images require visual recognition alongside selectable text: 1.')
   })
 
   it('renders the exact scanned pages of a mixed PDF as bounded PNG attachments', async () => {
@@ -198,7 +212,7 @@ describe('knowledge original extraction', () => {
 
   it.each(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'])('uses the configured converter for .%s', async (extension) => {
     const input = request(`/authorized/budget.${extension}`, 'source bytes')
-    const convert = vi.fn(async (source: OfficeToPdfRequest, signal?: AbortSignal) => {
+    const convert = vi.fn(async (source: OfficeKitRequest, signal?: AbortSignal) => {
       expect(source.extension).toBe(extension)
       expect(source.source.bytes).toBe(input.bytes.length)
       expect(signal).toBe(input.signal)
@@ -209,7 +223,7 @@ describe('knowledge original extraction', () => {
       await expect(source.source.read(input.signal, 1)).rejects.toThrow('byte reservation')
       return conversion(pdf(['Converted Office text']))
     })
-    expect(await extractDocument({ ...input, officeToPdf: { convert } })).toMatchObject({ status: 'ready', text: '## Page 1\n\nConverted Office text' })
+    expect(await extractDocument({ ...input, officeKit: { convert } })).toMatchObject({ status: 'ready', text: '## Page 1\n\nConverted Office text' })
     expect(convert).toHaveBeenCalledTimes(1)
   })
 
@@ -224,6 +238,6 @@ describe('knowledge original extraction', () => {
     await expect(extractDocument(request('a.md', 'text', { signal: AbortSignal.abort(reason) }))).rejects.toBe(reason)
     const controller = new AbortController()
     const convert = vi.fn(async () => { controller.abort(reason); return conversion(pdf(['Text'])) })
-    await expect(extractDocument(request('a.doc', 'bytes', { signal: controller.signal, officeToPdf: { convert } }))).rejects.toBe(reason)
+    await expect(extractDocument(request('a.doc', 'bytes', { signal: controller.signal, officeKit: { convert } }))).rejects.toBe(reason)
   })
 })

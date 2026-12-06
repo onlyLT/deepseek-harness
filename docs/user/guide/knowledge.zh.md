@@ -49,7 +49,7 @@ Markdown 页面 YAML 元数据中的错误不会导致正文被丢弃。页面�
 
 如果原件已保存而整编排队失败，可在**整编中心**为这份资料重试整编。同批次的其他文件可继续上传。
 
-DSH 在本地读取文本、Markdown、CSV/TSV、JSON、XML、HTML 和 PDF 中可选中的文字。支持的图片和检测到的 PDF 图像页会交给已配置的视觉模型识读，包括同时含大块扫描图像和可选中文字的页面。生成的 Wiki 会标明内容源于模型识读。旧 PDF 若缺少图像内容，可重新解析后重试整编。Word、Excel 和 PowerPoint 在服务器有 Office 转 PDF 提供方时可以提取正文。需要引用原文时，请核对解析警告、生成内容和原件。
+DSH 在本地读取文本、Markdown、CSV/TSV、JSON、XML、HTML 和 PDF 中可选中的文字。支持的图片和检测到的 PDF 图像页会交给已配置的视觉模型识读，包括同时含大块扫描图像和可选中文字的页面。生成的 Wiki 会标明内容源于模型识读。旧 PDF 若缺少图像内容，可重新解析后重试整编。Office Kit 可用时，DSH 会先转换 Word、Excel 和 PowerPoint 文件，再提取正文。需要引用原文时，请核对解析警告、生成内容和原件。
 
 使用**编辑分类**调整资料的财政领域和标签。这些修改保存在共享知识库中，不会改写挂载的原件。
 
@@ -83,7 +83,7 @@ DSH 在本地读取文本、Markdown、CSV/TSV、JSON、XML、HTML 和 PDF 中�
 
 在 DSH 外修改文件后，点击**刷新**即可重建索引。隐藏路径、常见工具与缓存目录，以及符号链接会被排除。未解析引用仍在资料详情中显示；引用缺失文件或已配置知识库以外的文件，不会授予对相应路径的访问权限。
 
-部署字段和限制见[知识库包配置](../../../packages/meridian/meridian-knowledge/README.zh.md)。[Meridian 部署指南](../../../packages/bundle/meridian-app/README.zh.md#use-this-package)介绍服务器访问方式。所有已认证的浏览器共享知识库的读写权限；当前不提供知识库级权限或个人所有权。
+部署字段和限制见[知识库包配置](../../../packages/meridian/meridian-knowledge/README.zh.md)。[Meridian 部署指南](../../../packages/bundle/meridian-app/README.zh.md#use-this-package)介绍服务器访问方式。标准 profile 为已认证用户提供共享读写权限。可选的只读 profile 允许普通账号浏览共享目录、搜索和读取已索引正文。[Meridian 只读补丁](../../../patches/dsh-login-authorization.md#optional-meridian-readers)
 
 ## 继续使用
 

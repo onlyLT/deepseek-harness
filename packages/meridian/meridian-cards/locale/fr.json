@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Exécution des cartes Meridian",
+    "description": "Prépare les instructions de l’agent à partir des formulaires, crée un espace de travail pour chaque exécution et conserve l’historique."
+  }
+}

@@ -41,7 +41,8 @@ export class KnowledgePurge {
     let text: string
     try { text = await readFile((await confinedKnowledgeFile(this.root, join(this.root, 'purges.json'))).path, 'utf8') }
     catch (error) { if (missing(error)) return; throw error }
-    this.ledger = ledgerSchema.parse(JSON.parse(text) as unknown)
+    const input: unknown = JSON.parse(text)
+    this.ledger = ledgerSchema.parse(input)
   }
 
   /**

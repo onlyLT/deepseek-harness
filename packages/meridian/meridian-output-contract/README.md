@@ -33,7 +33,7 @@ Mount it after `dsh-meridian-cards`, which provides `ctx.meridianRuns`; the plug
 
 ### Supported schema subset
 
-`validateResult(contract, value)` is the hand-written JSON Schema subset card authors use: `type` of `object` (`properties`, `required`; extra keys allowed), `array` (`items`), `string`, `number`, `integer`, `boolean`, `null`, plus scalar `enum`, nested to any depth. A node without a recognized `type` asserts nothing beyond its `enum`. Every violation is collected as `<json-path>: <problem>`, for example `$.核减率: expected number` or `$: missing required property "项目名称"`.
+The validator supports nested JSON Schema rules for `object` (`properties` and `required`, allowing extra keys), `array` (`items`), `string`, `number`, `integer`, `boolean`, `null`, and scalar `enum`. A node without a recognized `type` asserts nothing beyond its `enum`. Every violation is collected as `<json-path>: <problem>`, for example `$.核减率: expected number` or `$: missing required property "项目名称"`.
 
 ### Status settlement
 
@@ -81,7 +81,7 @@ Mount it after `dsh-meridian-cards`, which provides `ctx.meridianRuns`; the plug
 
 #### What the model sees
 
-At most once per run, when the first turn ends without a valid `output/result.json`, a user message with `source.kind: 'plugin'`, `plugin: 'meridian-output-contract'` steered into the same turn. Its text is the literal below with the semicolon-joined violation list filled in.
+When the first turn ends without a valid `output/result.json`, the plugin steers at most one corrective message into that turn. Its source is `plugin:meridian-output-contract`. The message uses the text below and fills in the violation list.
 
 ##### Verbatim text of the corrective message
 

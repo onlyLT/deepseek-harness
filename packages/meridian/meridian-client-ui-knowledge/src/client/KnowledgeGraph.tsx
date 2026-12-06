@@ -1,7 +1,7 @@
 /** Document graph workspace with keyboard exploration and an adjacent relationship panel. */
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { Button, Input, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Input, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {
   KnowledgeGraph as Graph, KnowledgeGraphEdge, KnowledgeGraphQuery, KnowledgeId,
 } from '@deepseek-ai/dsh-meridian-knowledge/types'

@@ -1,6 +1,49 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with:
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/bundle/meridian-app/README.md
-README.md: 050c5386d21edccd5407a09c074fd87186e68a34
-README.zh.md: a406a7baa93fef214ea77be36093597149887d3f
+/:
+  en: 68ca6eebb5b1d4d3
+  zh: d0ea0e854d316910
+/deepseek-ai-dsh-meridian-app:
+  en: f5aef11d94e5fd5b
+  zh: 940a438fc5996679
+/deepseek-ai-dsh-meridian-app/summary:
+  en: d2fcc1dc52413bf1
+  zh: 9504bb2eb54562d1
+/deepseek-ai-dsh-meridian-app/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 09388d293f9be9cb
+/deepseek-ai-dsh-meridian-app/use-this-package:
+  en: bbff250eba0f1b89
+  zh: 0a618f05cc88ee2b
+/deepseek-ai-dsh-meridian-app/use-this-package/start-the-shipped-profile:
+  en: 3a47428b5797fadb
+  zh: e6effeae60308d3f
+/deepseek-ai-dsh-meridian-app/use-this-package/add-to-another-web-profile:
+  en: c0503661a8f02800
+  zh: 521ba0f34d57fae3
+/deepseek-ai-dsh-meridian-app/use-this-package/what-you-get:
+  en: 5166254e0515ed63
+  zh: eda8ed33a9af9613
+/deepseek-ai-dsh-meridian-app/use-this-package/deploy-on-an-intranet-server:
+  en: 5f8406f09ab8c6fe
+  zh: 3ce621642236856a
+/deepseek-ai-dsh-meridian-app/understand-the-implementation:
+  en: 2fdca37a52e0602a
+  zh: da3929a370efa767
+/deepseek-ai-dsh-meridian-app/further-exploration:
+  en: 4a0312bc0913d2ec
+  zh: 22a0210703ec9d10
+/deepseek-ai-dsh-meridian-app/model-experience:
+  en: 3f2579c1157d79c8
+  zh: 4d46e8cd6a1b85cc
+/deepseek-ai-dsh-meridian-app/model-experience/kv-cache-effect:
+  en: efa1a2e5cf0c0ff4
+  zh: db905e90b93cef77
+/deepseek-ai-dsh-meridian-app/known-limitations-and-deferred-work:
+  en: efee4b9a6dd9ba7d
+  zh: 0793bcad30e5a3ad
+/deepseek-ai-dsh-meridian-app/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 8ec3e73528ddb1a6

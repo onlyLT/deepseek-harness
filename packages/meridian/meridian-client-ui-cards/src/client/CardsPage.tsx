@@ -9,19 +9,17 @@ import { useEffect, useState, type ChangeEvent, type ReactNode } from 'react'
 import clsx from 'clsx'
 import type { CardDef, CardField, CardSummary, RunRecord, RunStatus } from '@deepseek-ai/dsh-meridian-cards/client'
 import {
-  Button, IconChevronLeftOutline14, IconRefreshOutline16, Input, Tag, relativeTime, type TagTone,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
-import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+  Button, IconChevronLeftOutlineRegular, IconRefreshOutlineRegular, Input, Tag, relativeTime, type TagTone,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CardsFace, CardsState, CardsStoreHandle, FormFiles, FormValues } from './cards-store.ts'
 import { isFileField, missingRequired, readFileDrafts } from './form.ts'
 import type { MeridianCardsKey, NS } from './locales.ts'
 import css from './CardsPage.module.css'
 
-/** Full component props assembled by the main slot renderer. */
+/** Store, actions, and localized copy used by the Cards page. */
 export type CardsPageProps =
-  PropsRuntime<'main'>
-  & PropsLocale<typeof NS>
+  PropsLocale<typeof NS>
   & PropsStore<CardsStoreHandle>
   & InjectFace<CardsFace>
 
@@ -75,7 +73,7 @@ function CardList({ state, refresh, select, t }: {
           <h1 className={css.title}>{t('title')}</h1>
           <p className={css.intro}>{t('intro')}</p>
         </div>
-        <Button size="sm" icon={<IconRefreshOutline16 />} aria-label={t('refresh')} onClick={refresh}>{t('refresh')}</Button>
+        <Button size="sm" icon={<IconRefreshOutlineRegular size={16} />} aria-label={t('refresh')} onClick={refresh}>{t('refresh')}</Button>
       </div>
       {state.status === 'loading' && <p className={css.status}>{t('loading')}</p>}
       {state.loadError !== null && (
@@ -133,7 +131,7 @@ function CardForm({ state, actions, submit, t }: {
   return (
     <section className={css.section}>
       <div className={css.head}>
-        <Button size="sm" icon={<IconChevronLeftOutline14 />} onClick={() => { actions.back() }}>{t('back')}</Button>
+        <Button size="sm" icon={<IconChevronLeftOutlineRegular size={14} />} onClick={() => { actions.back() }}>{t('back')}</Button>
       </div>
       {card === undefined && state.cardError === null && <p className={css.status}>{t('cardLoading')}</p>}
       {state.cardError !== null && <div className={css.failure} role="alert">{t('cardLoadFailed', { reason: state.cardError })}</div>}
@@ -248,7 +246,7 @@ function RunHistory({ runs, runsAt, runsError, refreshRuns, openRun, t }: {
     <section className={css.section}>
       <div className={css.head}>
         <h2 className={css.subtitle}>{t('runsTitle')}</h2>
-        <Button size="sm" icon={<IconRefreshOutline16 />} onClick={refreshRuns}>{t('refresh')}</Button>
+        <Button size="sm" icon={<IconRefreshOutlineRegular size={16} />} onClick={refreshRuns}>{t('refresh')}</Button>
       </div>
       {runsError !== null && <div className={css.failure} role="alert">{t('runsFailed', { reason: runsError })}</div>}
       {runs.length === 0 && runsError === null && <p className={css.status}>{t('runsEmpty')}</p>}

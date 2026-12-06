@@ -1,6 +1,124 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with:
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/meridian/meridian-knowledge/README.md
-README.md: 6596eaef2020b1d8844f676f1de59fcd186445b9
-README.zh.md: 410c2f10300cc7bfee8a026b71394faf9c30334c
+/:
+  en: 53a9e711d08945f9
+  zh: 24d4b117dd2e2b2d
+/deepseek-ai-dsh-meridian-knowledge:
+  en: b8f94b236f644517
+  zh: ea7ac843c8fc9937
+/deepseek-ai-dsh-meridian-knowledge/summary:
+  en: 6500b2a1f3155537
+  zh: 6ca9f2cbea907ca7
+/deepseek-ai-dsh-meridian-knowledge/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 09388d293f9be9cb
+/deepseek-ai-dsh-meridian-knowledge/use-this-package:
+  en: 49c9b0fb9c95871f
+  zh: 4aa05d0866f01945
+/deepseek-ai-dsh-meridian-knowledge/use-this-package/configure-collections:
+  en: bdbffa9f27ec4d73
+  zh: 7098fc5878e615f0
+/deepseek-ai-dsh-meridian-knowledge/use-this-package/collection-guidance-and-fiscal-organization:
+  en: 90f7b5b86f0ac20c
+  zh: ef356f452332a368
+/deepseek-ai-dsh-meridian-knowledge/use-this-package/extraction-and-references:
+  en: 0445732883b0d325
+  zh: a018d3a852143def
+/deepseek-ai-dsh-meridian-knowledge/understand-the-implementation:
+  en: 365a6a4d7085a280
+  zh: 31e383461e98b448
+/deepseek-ai-dsh-meridian-knowledge/further-exploration:
+  en: d7942f8b817cbd8c
+  zh: 16c3b3eb45a24262
+/deepseek-ai-dsh-meridian-knowledge/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-meridian-knowledge/model-experience/tool-schemas:
+  en: 3039bc5e7a796b21
+  zh: 6b7a9eaf69c9ea53
+/deepseek-ai-dsh-meridian-knowledge/model-experience/tool-schemas/what-the-model-sees:
+  en: 67d30da7447e36b8
+  zh: b152e05f8b181d4b
+/deepseek-ai-dsh-meridian-knowledge/model-experience/tool-schemas/token-effect:
+  en: 811591061f411c49
+  zh: 39ac13ee3e2f250d
+/deepseek-ai-dsh-meridian-knowledge/model-experience/tool-schemas/kv-cache-effect:
+  en: c11de33563a84b89
+  zh: 5e62a091ae749afb
+/deepseek-ai-dsh-meridian-knowledge/model-experience/tool-results:
+  en: beaabb79f229692a
+  zh: 8573891441963be4
+/deepseek-ai-dsh-meridian-knowledge/model-experience/tool-results/what-the-model-sees:
+  en: 453861cea09e79c8
+  zh: 837e1b93c9ec7a1f
+/deepseek-ai-dsh-meridian-knowledge/model-experience/tool-results/token-effect:
+  en: 6a28d2715bfc2280
+  zh: 2fd54602f770682d
+/deepseek-ai-dsh-meridian-knowledge/model-experience/tool-results/kv-cache-effect:
+  en: 46289c5e36bdde02
+  zh: 06df45771325e990
+/deepseek-ai-dsh-meridian-knowledge/model-experience/automatic-organization:
+  en: df4aec281ce99156
+  zh: e39e0e59436416eb
+/deepseek-ai-dsh-meridian-knowledge/model-experience/automatic-organization/what-the-model-sees:
+  en: 66e9494ff4334ca7
+  zh: 667173ba33b026b9
+/deepseek-ai-dsh-meridian-knowledge/model-experience/automatic-organization/what-the-model-sees/automatic-organization-instruction-text:
+  en: 489df58103316ce8
+  zh: d6d474b8cfb122e8
+/deepseek-ai-dsh-meridian-knowledge/model-experience/automatic-organization/token-effect:
+  en: 19609ff11e097876
+  zh: 00dc9526033540d0
+/deepseek-ai-dsh-meridian-knowledge/model-experience/automatic-organization/kv-cache-effect:
+  en: 95119b349fb5ace4
+  zh: c47e58b049cef116
+/deepseek-ai-dsh-meridian-knowledge/model-experience/library-rule-proposals:
+  en: 07392af036dc546f
+  zh: 3263fc4d0ad00c03
+/deepseek-ai-dsh-meridian-knowledge/model-experience/library-rule-proposals/what-the-model-sees:
+  en: 0a8ac6573c8c59f2
+  zh: 92c2eba73983ed5a
+/deepseek-ai-dsh-meridian-knowledge/model-experience/library-rule-proposals/what-the-model-sees/rule-proposal-instruction-text:
+  en: c58af8a57c6cedf2
+  zh: fdb3907a60bfe191
+/deepseek-ai-dsh-meridian-knowledge/model-experience/library-rule-proposals/token-effect:
+  en: 724724c2c0bf53de
+  zh: 5425db7ab02797c0
+/deepseek-ai-dsh-meridian-knowledge/model-experience/library-rule-proposals/kv-cache-effect:
+  en: 1cbe18fcd86ea46e
+  zh: 53dfa19a276c4d5a
+/deepseek-ai-dsh-meridian-knowledge/model-experience/scoped-questions:
+  en: 3c9322eb85a51b02
+  zh: 84e42c406541d4d6
+/deepseek-ai-dsh-meridian-knowledge/model-experience/scoped-questions/what-the-model-sees:
+  en: 7e619d2ecf6fdad5
+  zh: af71b98ad3111b42
+/deepseek-ai-dsh-meridian-knowledge/model-experience/scoped-questions/token-effect:
+  en: 36dc46b08637f228
+  zh: 38023a37226e997b
+/deepseek-ai-dsh-meridian-knowledge/model-experience/scoped-questions/kv-cache-effect:
+  en: 8c5048e90417ccfb
+  zh: 8f8a8f1a467fed19
+/deepseek-ai-dsh-meridian-knowledge/model-experience/wiki-requests:
+  en: f3ecf131803c9526
+  zh: 57cc5919d3947e6d
+/deepseek-ai-dsh-meridian-knowledge/model-experience/wiki-requests/what-the-model-sees:
+  en: 4615b511bb97ac31
+  zh: 1f379c1619e058a8
+/deepseek-ai-dsh-meridian-knowledge/model-experience/wiki-requests/what-the-model-sees/wiki-instruction-text:
+  en: f075a9c6f3b91413
+  zh: 060a607b2cf6a505
+/deepseek-ai-dsh-meridian-knowledge/model-experience/wiki-requests/token-effect:
+  en: d95762efd3100945
+  zh: 6cd820cce1aa8efc
+/deepseek-ai-dsh-meridian-knowledge/model-experience/wiki-requests/kv-cache-effect:
+  en: d4ee2cf54f9173e5
+  zh: 36a76354242a750c
+/deepseek-ai-dsh-meridian-knowledge/known-limitations-and-deferred-work:
+  en: f02dba64df32a14a
+  zh: 285b9139d7b89d5a
+/deepseek-ai-dsh-meridian-knowledge/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 8ec3e73528ddb1a6

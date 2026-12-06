@@ -59,11 +59,13 @@ Agent（智能体）可以加载从 meridian-V2 移植的七个政务工作流�
 <details>
 <summary>实现内部 — 点击展开</summary>
 
-提供方在激活时注册七个随附候选项，从随附的 YAML frontmatter 读取描述。加载的正文不包含该元数据。每个候选项以自己的目录作为资源基目录，因此正文中的相对 `references/...` 路径通过普通文件读取即可解析。导出 `defaultAssetRoot()` 与 `SKILL_NAMES`，供卡片插件定位内置 `card.json` 而无需重复路径。
+提供方在激活时注册七个随附候选项，从随附的 YAML frontmatter 读取描述。加载的正文不包含该元数据。每个候选项以自己的目录作为资源基目录，因此正文中的相对 `references/...` 路径通过普通文件读取即可解析。卡片插件调用 `@deepseek-ai/dsh-meridian-skills/assets` 的 `defaultAssetRoot()` 定位内置 `card.json`。
 
 | 文件 | 职责 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | 提供方注册、frontmatter 解析、可配置的资源路径。 |
+| [`src/index.ts`](src/index.ts) | 提供方注册与配置资源路径。 |
+| [`src/assets.ts`](src/assets.ts) | 随包资源的位置。 |
+| [`src/bundled.ts`](src/bundled.ts) | 随附技能目录与 frontmatter 解析器。 |
 | [`assets/`](assets/) | 七个 skill 文件夹，各含 `SKILL.md`、`card.json` 和可选的 `references/`。 |
 | — | 不发布运行时 invariant 伴随包：提供方持有不可变候选项，skill 注册表负责生命周期与优先级。 |
 

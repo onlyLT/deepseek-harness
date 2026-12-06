@@ -1,6 +1,25 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with:
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/meridian/README.md
-README.md: 4088ae79e0fc32ae61603a28e12d43e115b382f1
-README.zh.md: 085e36386df81364ade803dcb42c2960d9b1da4a
+/:
+  en: 94c3e4e49bcc2ddd
+  zh: 5adbf65610f75f7b
+/packages-meridian:
+  en: 0e678a1dcb6bf9d4
+  zh: c9da43394b2c5409
+/packages-meridian/summary:
+  en: c7ebcef586c7666b
+  zh: 9ba2b11ffe858944
+/packages-meridian/table-of-contents:
+  en: 1eb35b015a6c423f
+  zh: a8a3dceee2c9e943
+/packages-meridian/packages:
+  en: ba5110bd3b3dbf0f
+  zh: 300a7ce0c95c161c
+/packages-meridian/related-documentation:
+  en: 4f32dfff9df95c21
+  zh: b5e2d7242f930d2c
+/packages-meridian/dev-note:
+  en: 5de1d6304e00c58f
+  zh: e58fc8dda0bea8d5

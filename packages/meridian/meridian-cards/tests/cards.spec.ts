@@ -3,20 +3,23 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { defaultAssetRoot, SKILL_NAMES } from '@deepseek-ai/dsh-meridian-skills'
+import { defaultAssetRoot } from '@deepseek-ai/dsh-meridian-skills/assets'
+import { SKILL_NAMES } from '@deepseek-ai/dsh-meridian-skills/src/bundled.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
+import { assemblePrompt, CONTRACT_POSTAMBLE, CONTRACT_PREAMBLE } from '../src/assemble.ts'
+import { cardSummary, parseCardDef } from '../src/card-schema.ts'
+import { RUN_STATUSES, runRecord } from '../src/domain.ts'
 import * as cardsPlugin from '../src/index.ts'
-import {
-  applyFileValues, assemblePrompt, CardRegistry, cardSummary, CONTRACT_POSTAMBLE, CONTRACT_PREAMBLE, inputPathsOf,
-  MeridianCardService, MeridianRunStore, parseCardDef, planInputFiles, prepareRunDirectory, resolveCardRoots,
-  resolveRunsRoot, RUN_STATUSES, runRecord, sanitizeFileName,
-} from '../src/index.ts'
-import type { CardDef, RunRecord } from '../src/index.ts'
+import { resolveCardRoots, resolveRunsRoot } from '../src/paths.ts'
+import { CardRegistry } from '../src/registry.ts'
+import { applyFileValues, inputPathsOf, planInputFiles, prepareRunDirectory, sanitizeFileName } from '../src/run.ts'
+import { MeridianRunStore } from '../src/run-store.ts'
+import type { CardDef, RunRecord } from '../src/types.ts'
 
 const directories: string[] = []
 const contexts: Context[] = []
@@ -303,7 +306,7 @@ async function bench(options: BenchOptions = {}) {
   }
   await ctx.plugin(MeridianRunStore)
   for (const seed of options.seed ?? []) await ctx.meridianRuns.put(seed)
-  await ctx.plugin(MeridianCardService, { cardRoots: options.cardRoots ?? [root], runsRoot })
+  await ctx.plugin(cardsPlugin.MeridianCardService, { cardRoots: options.cardRoots ?? [root], runsRoot })
   return { ctx, runsRoot, followup, dispose, attachSession, detachSession, create, workspaceCreate, warn, live }
 }
 
@@ -332,7 +335,7 @@ describe('MeridianCardService', () => {
     await b.ctx.meridianRuns.put(record('stale'))
     await b.ctx.meridianRuns.put(record('live', { sessionId: liveSession }))
     await b.ctx.meridianRuns.put(record('done', { status: 'succeeded' }))
-    await b.ctx.plugin(MeridianCardService, { cardRoots: [], runsRoot: b.runsRoot })
+    await b.ctx.plugin(cardsPlugin.MeridianCardService, { cardRoots: [], runsRoot: b.runsRoot })
     expect(b.ctx.meridianRuns.get('stale')?.status).toBe('interrupted')
     expect(typeof b.ctx.meridianRuns.get('stale')?.endedAt).toBe('string')
     expect(b.ctx.meridianRuns.get('live')?.status).toBe('running')

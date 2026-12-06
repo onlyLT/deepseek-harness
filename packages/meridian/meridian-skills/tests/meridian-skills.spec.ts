@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import * as MeridianSkills from '@deepseek-ai/dsh-meridian-skills'
+import { defaultAssetRoot } from '@deepseek-ai/dsh-meridian-skills/assets'
 import { describe, expect, it } from 'vitest'
+import { parseSkill, SKILL_NAMES } from '../src/bundled.ts'
 
 const assets = fileURLToPath(new URL('../assets/', import.meta.url))
 const names = [
@@ -14,8 +16,8 @@ const names = [
 
 describe('bundled meridian skills', () => {
   it('exposes the packaged assets directory', () => {
-    expect(MeridianSkills.defaultAssetRoot()).toBe(assets)
-    expect([...MeridianSkills.SKILL_NAMES]).toEqual(names)
+    expect(defaultAssetRoot()).toBe(assets)
+    expect([...SKILL_NAMES]).toEqual(names)
   })
 
   it('loads each packaged body and removes all candidates on disposal', async () => {
@@ -33,7 +35,7 @@ describe('bundled meridian skills', () => {
         const loaded = await ctx.skills.get(skill.name)
         expect(loaded?.resourceBase).toEqual({ kind: 'directory', path: join(assets, skill.name) })
         const raw = await readFile(join(assets, skill.name, 'SKILL.md'), 'utf8')
-        expect(loaded?.content).toBe(MeridianSkills.parseSkill(raw, 'x').content)
+        expect(loaded?.content).toBe(parseSkill(raw, 'x').content)
         expect(loaded?.content.length).toBeGreaterThan(0)
       }
       await fiber.dispose()

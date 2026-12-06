@@ -1,6 +1,6 @@
 /** Logged prompt and live read-only tool policy for questions started from the knowledge library. */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type { CollectionId, KnowledgeCollectionDefinition, KnowledgeDocument, KnowledgeId } from './types.ts'
 
 /** Sources resolved against the live catalog before starting an Agent. */
@@ -61,7 +61,7 @@ export function composeKnowledgeQuestion(ctx: Context, scope: KnowledgeQuestionS
   ])
   const permits = selected !== undefined ? (id: KnowledgeId) => selected.has(id)
     : collectionId === undefined ? undefined : (id: KnowledgeId) => collectionOf(id) === collectionId
-  tools.presentAs('native')
+  tools.setRoot(new NativeToolRegistry())
   tools.restrict({ allow: [...allowed] })
   tools.guard((exec) => {
     if (!allowed.has(exec.name)) return 'Knowledge questions only permit read-only knowledge tools.'

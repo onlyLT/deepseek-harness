@@ -79,7 +79,7 @@ kind: "package-reference"
 
 ### 解析与引用
 
-文本、Markdown、CSV/TSV、JSON、XML、YAML 和 HTML 可直接读取。PDF 解析读取可选中文本，并保留页码标记。文字缺失或有单张栅格图达到面积阈值的页面会进入视觉识读。Word、Excel 和 PowerPoint 在 `officeToPdf` 可用时通过其转换。后台整编通过 Harness 附件服务将支持的图片和渲染后的扫描页交给已配置的视觉模型。不支持的文件仍可下载。原件会标注解析限制和没有可选中文字的情况。
+文本、Markdown、CSV/TSV、JSON、XML、YAML 和 HTML 可直接读取。PDF 解析保留可选中文本和页码标记。缺少可选中文本或含大块栅格图像的 PDF 页面可能需要视觉识读。Office Kit 可用时会转换 Word、Excel 和 PowerPoint 文件。后台整编通过 Harness 附件服务将支持的图片和渲染后的页面交给已配置的视觉模型。原件详情会显示解析限制及需要视觉识读的页面。重新解析较早上传的文件，可使用当前检测规则检查页面。不支持的文件仍可下载。
 
 搜索匹配标题、文件名、分类、标签、相对路径、已接纳正文和当前政策整编记录中的完整文号。网页的标题模式仅匹配标题和文件名。查询文号时可使用不同的年份括号和空格。资料详情展示当前已完成政策整编记载的文号、发文机关、发文日期和效力描述。这些字段在响应大小允许时随检索结果显示。Wiki 链接与明确的来源 id 生成正向引用、反向引用和图谱连线。无法在已索引知识库内解析的来源引用不会授予文件系统访问权限。导入文件的 YAML 元数据错误不会导致原本可读的正文被丢弃。
 
@@ -119,7 +119,7 @@ kind: "package-reference"
 
 - [知识库用户指南](../../../docs/user/guide/knowledge.zh.md) — 上传、搜索、引用和 Wiki 整理。
 - [Meridian 子系统](../../../docs/subsystems/meridian.zh.md) — 共享记录与生成的服务 API。
-- [Office 转 PDF 提供方](../../document/office-to-pdf/README.zh.md) — Office 转换要求与限制。
+- [Office Kit](../../document/office-kit/README.zh.md) — Office 转换要求与限制。
 - [知识库页面](../meridian-client-ui-knowledge/README.zh.md) — 浏览器交互与本地化。
 
 -----
@@ -251,7 +251,7 @@ kind: "package-reference"
 
 知识库保留不支持的原件，并向使用者明确展示以下限制。
 
-- **共享授权** — 已认证用户共享读写权限。没有个人账户、知识库权限或按用户划分的记录；可写目录由一个服务器进程负责。
+- **共享授权** — 知识库及其记录在服务器范围内共享。标准 profile 为已认证用户提供共享读写权限。可选的只读 profile 允许普通账号浏览共享目录、搜索和读取已索引正文。可写目录由一个服务器进程负责。[Meridian 只读补丁](../../../patches/dsh-login-authorization.md#optional-meridian-readers)
 - **解析范围** — 检索索引覆盖可选中文字及生成的 Wiki。图像识读需要支持图像输入的模型。Office 解析依赖已配置的转换器，解析限制可能省略内容。
 - **关键词检索** — 搜索使用已有正文和元数据；不执行向量服务、语义相似度索引或政策有效性判断。
 - **显式刷新** — 外部来源变化需要刷新；知识库不监视挂载目录。

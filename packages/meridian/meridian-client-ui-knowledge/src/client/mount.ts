@@ -12,7 +12,7 @@ import { KnowledgePage } from './KnowledgePage.tsx'
 import { KnowledgePanelIcon } from './KnowledgePanelIcon.tsx'
 import { en, NS, zh, type KnowledgeLocaleKey } from './locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Fiscal knowledge page copy. */
     meridianKnowledge: KnowledgeLocaleKey
