@@ -15,40 +15,25 @@ import type { AgentHandle } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
-import { defaultAssetRoot } from '@deepseek-ai/dsh-meridian-skills'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-title'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import { assemblePrompt } from './assemble.ts'
 import { cardSummary } from './card-schema.ts'
+import { resolveCardRoots, resolveRunsRoot } from './paths.ts'
 import { CardRegistry } from './registry.ts'
 import { applyFileValues, inputPathsOf, prepareRunDirectory } from './run.ts'
 import { MeridianRunStore } from './run-store.ts'
 import type { CardDef, CardSummary, RunCardRequest, RunCardValue, RunRecord } from './types.ts'
 
 export type * from './types.ts'
-export { assemblePrompt, CONTRACT_POSTAMBLE, CONTRACT_PREAMBLE } from './assemble.ts'
 export type { CardValues } from './assemble.ts'
-export { CARD_ID_PATTERN, cardSummary, FIELD_KEY_PATTERN, parseCardDef } from './card-schema.ts'
-export { jsonObject, jsonValue, meridianRunsDomainSpec, RUN_STATUSES, runRecord } from './domain.ts'
 export type { StoredRunRecord } from './domain.ts'
-export { CardRegistry } from './registry.ts'
 export type { CardRegistryLogger } from './registry.ts'
-export {
-  applyFileValues,
-  INPUTS_DIR,
-  inputPathsOf,
-  OUTPUT_DIR,
-  planInputFiles,
-  prepareRunDirectory,
-  sanitizeFileName,
-} from './run.ts'
 export type { PlannedInputFile, PreparedRunDirectory, PrepareRunDirectoryOptions } from './run.ts'
-export { MeridianRunStore } from './run-store.ts'
-export type { RunPatch } from './run-store.ts'
+export type { MeridianRunStore, RunPatch } from './run-store.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -81,28 +66,6 @@ export const Config: z<Config> = z.object({
 export const name = 'meridian-cards'
 /** Services the plugin and its card service depend on. */
 export const inject = ['agents', 'agentDefaultModel', 'storageDomain', 'workspaceRegistry']
-
-/**
- * Resolve the ordered card roots: built-in assets, the user root, then extra roots.
- * @param config - deployment paths.
- * @returns absolute roots in precedence order.
- */
-export function resolveCardRoots(config: Config): string[] {
-  return [
-    ...(config.includeBuiltinCards ?? true) ? [defaultAssetRoot()] : [],
-    config.userCardsRoot ?? dshHomePath('meridian', 'cards'),
-    ...config.cardRoots ?? [],
-  ]
-}
-
-/**
- * Resolve the directory that holds run working directories.
- * @param config - deployment paths.
- * @returns the absolute runs root.
- */
-export function resolveRunsRoot(config: Config): string {
-  return config.runsRoot ?? dshHomePath('meridian', 'runs')
-}
 
 /** Resolved locations the card service works from. */
 export interface MeridianCardServiceOptions {

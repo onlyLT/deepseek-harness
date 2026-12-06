@@ -122,7 +122,7 @@ export function DocumentDetail({
     </section>}
     <dl className={css.metadata}><dt>{t('originalPath')}</dt><dd>{document.relativePath}</dd></dl>
     <p className={css.muted}><UploadTime document={document} t={t} /></p>
-    <a className={css.download} href={`/api/knowledge/source?id=${encodeURIComponent(document.id)}`} download>{t('downloadOriginal')}</a>
+    <a className={css.download} href={`api/knowledge/source?id=${encodeURIComponent(document.id)}`} download>{t('downloadOriginal')}</a>
     <div className={css.actions}>
       <Button size="sm" variant="outline" disabled={busy} onClick={organize}>{t('curationTitle')}</Button>
       <Button size="sm" variant="primary" disabled={busy} onClick={buildWiki}>{t('buildWiki')}</Button>

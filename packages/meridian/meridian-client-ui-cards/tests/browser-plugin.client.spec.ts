@@ -1,21 +1,24 @@
 // @vitest-environment jsdom
-import { Context, Service } from '@deepseek-ai/cordis'
+import { act } from '@testing-library/react'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
-import { usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
-import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
+import { SlotTestRuntime, usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CardDef, CardSummary, RunRecord } from '@deepseek-ai/dsh-meridian-cards/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CardsPage } from '../src/client/CardsPage.tsx'
+import { CardsPage, type CardsPageProps } from '../src/client/CardsPage.tsx'
 import { CardsPanelIcon } from '../src/client/CardsPanelIcon.tsx'
-import { createCardsStore, type CardsActions, type CardsFace } from '../src/client/cards-store.ts'
+import { createCardsStore } from '../src/client/cards-store.ts'
 import { failureText, missingRequired } from '../src/client/form.ts'
 import { inject, mountMeridianCardsUi, PANEL_ID } from '../src/client/mount.ts'
 import { apply as hostApply } from '../src/index.ts'
 
 usePinnedBrowserLanguages('zh-CN')
+
+vi.mock(import('../src/client/CardsPage.tsx'), () => ({
+  CardsPage: vi.fn((_props: CardsPageProps) => null),
+}))
 
 const REMOTE: TypertRemoteContribution = { package: '@deepseek-ai/dsh-meridian-cards', descriptors: [] }
 
@@ -53,15 +56,16 @@ interface BenchOptions {
   readonly gated?: boolean
 }
 
-const contexts: Context[] = []
+const runtimes: SlotTestRuntime[] = []
 afterEach(async () => {
   vi.useRealTimers()
-  await Promise.allSettled(contexts.splice(0).map(context => context.fiber.dispose()))
+  await Promise.allSettled(runtimes.splice(0).map(runtime => runtime.dispose()))
 })
 
 async function bench(options: BenchOptions = {}) {
-  const ctx = new Context()
-  contexts.push(ctx)
+  const runtime = await SlotTestRuntime.create()
+  runtimes.push(runtime)
+  const { ctx, remote, slots } = runtime
   const calls: { method: string; args: unknown[] }[] = []
   const failure: Answer = { ok: false, error: { code: 'gateway/internal', message: 'offline' } }
   let release = (): void => {}
@@ -71,59 +75,45 @@ async function bench(options: BenchOptions = {}) {
     await gate
     return options.failures?.[method] === true ? failure : { ok: true, value }
   }
-  const forwarded = new Map<string, (...args: unknown[]) => void>()
-  class RemoteService extends Service {
-    readonly disposeMount = vi.fn(() => Promise.resolve())
-    readonly mount = vi.fn((_contribution: unknown) => Promise.resolve(this.disposeMount))
-    constructor(serviceCtx: Context) {
-      super(serviceCtx, 'remote')
-    }
-
-    $mount(contribution: unknown): Promise<() => Promise<void>> {
-      return this.mount(contribution)
-    }
-
-    $on(event: string, listener: (...args: unknown[]) => void): () => void {
-      forwarded.set(event, listener)
-      return () => { forwarded.delete(event) }
-    }
-  }
-  const remote = new RemoteService(ctx)
-  ctx.provide('remote.meridianCards', {
+  const disposeMount = vi.fn(() => Promise.resolve())
+  const mount = vi.spyOn(remote, '$mount').mockResolvedValue(disposeMount)
+  remote.provideNamespaces({ meridianCards: {
     list: answer('list', [summary]),
     get: answer('get', card),
     run: answer('run', { runId: 'r2', sessionId: 'meridian-r2' }),
     listRuns: answer('listRuns', [run]),
-  })
+  } })
   const openSession = vi.fn()
   ctx.provide('uiWorkspace', { openSession } as never)
   const locale = new LocaleRuntime(ctx)
   ctx.provide('locale', locale)
-  await ctx.plugin(SlotRegistry).await()
-  const slots = ctx.get('slots') as SlotRegistry
-  slots.register({
-    name: 'root',
-    children: {
-      'main': { kind: 'keyed', scope: 'root' },
-      'sidebar.panellist': { kind: 'list', scope: 'root' },
-    },
-  } as never, () => null)
+  slots.installLocale(locale)
+  await runtime.declare({
+    main: { kind: 'keyed', scope: 'root' },
+    'sidebar.panellist': { kind: 'list', scope: 'root' },
+  })
+  const harness = { runtime, ctx, calls, remote, mount, disposeMount, openSession, locale, slots, release }
   if (options.registrationFailure === true) {
     vi.spyOn(slots, 'inject').mockImplementationOnce(() => { throw new Error('slot registration failed') })
     const activation = mountMeridianCardsUi(ctx, REMOTE).catch((error: unknown) => error)
-    return { ctx, calls, remote, activation, openSession, forwarded, locale, slots, fiber: undefined, release }
+    return { ...harness, activation, feature: undefined }
   }
-  const fiber = ctx.plugin({ inject: [...inject], apply: clientCtx => mountMeridianCardsUi(clientCtx, REMOTE) })
-  await fiber.await()
-  return { ctx, calls, remote, activation: undefined, openSession, forwarded, locale, slots, fiber, release }
+  const feature = ctx.plugin({ inject: [...inject], apply: clientCtx => mountMeridianCardsUi(clientCtx, REMOTE) })
+  await feature.await()
+  return { ...harness, activation: undefined, feature }
 }
 
 /** The page's store instance and the face the plugin injects for it. */
 function bind(b: Awaited<ReturnType<typeof bench>>) {
   const entry = b.slots.entries('main').find(candidate => candidate.component === CardsPage)
   if (entry === undefined) throw new Error('main panel not registered')
-  const store = (entry.store as ReturnType<typeof createCardsStore>).create()
-  const face = (entry.inject as unknown as (actions: CardsActions) => CardsFace)(store.actions)
+  const page = vi.mocked(CardsPage)
+  page.mockClear()
+  b.runtime.renderSlot('main', {}, { entryKey: PANEL_ID })
+  const face = page.mock.lastCall?.[0]
+  if (face === undefined) throw new Error('CardsPage did not receive its registered props')
+  const instance = b.runtime.storeOf('main')
+  const store = { actions: face.actions, getSnapshot: () => instance.getSnapshot() }
   return { entry, store, face }
 }
 
@@ -140,7 +130,7 @@ describe('meridian cards browser plugin', () => {
   it('registers the sidebar entry and the page with localized copy, and mounts the Remote once', async () => {
     const b = await bench()
     expect(inject).toEqual(['slots', 'locale', 'remote', 'uiWorkspace'])
-    expect(b.remote.mount).toHaveBeenCalledWith(REMOTE)
+    expect(b.mount).toHaveBeenCalledWith(REMOTE)
     const side = b.slots.entries('sidebar.panellist').find(candidate => candidate.component === CardsPanelIcon)
     expect(side?.options).toMatchObject({ id: PANEL_ID, order: 5 })
     expect(resolveSlotLabel(side?.options.label)).toBe('卡片')
@@ -148,15 +138,15 @@ describe('meridian cards browser plugin', () => {
     expect(resolveSlotLabel(b.slots.entries('sidebar.panellist').find(c => c.component === CardsPanelIcon)?.options.label)).toBe('Cards')
     const { entry } = bind(b)
     expect(entry.options).toMatchObject({ key: PANEL_ID })
-    await b.fiber?.dispose()
+    await act(async () => { await b.feature?.dispose() })
     expect(b.slots.entries('main').find(candidate => candidate.component === CardsPage)).toBeUndefined()
-    expect(b.remote.disposeMount).toHaveBeenCalledOnce()
+    expect(b.disposeMount).toHaveBeenCalledOnce()
   })
 
   it('unmounts the Remote contribution when later registration fails', async () => {
     const b = await bench({ registrationFailure: true })
     await expect(b.activation).resolves.toMatchObject({ message: 'slot registration failed' })
-    expect(b.remote.disposeMount).toHaveBeenCalledOnce()
+    expect(b.disposeMount).toHaveBeenCalledOnce()
   })
 
   it('loads cards and runs once, selects a card, submits, and opens the new Session', async () => {
@@ -169,15 +159,15 @@ describe('meridian cards browser plugin', () => {
     expect(b.calls.map(call => call.method)).toEqual(['listRuns', 'list'])
 
     face.select('gongwen')
-    expect(store.getSnapshot().selectedCardId).toBe('gongwen')
+    expect(store.getSnapshot()).toMatchObject({ selectedCardId: 'gongwen' })
     await settle()
-    expect(store.getSnapshot().selectedCard).toEqual(card)
-    expect(store.getSnapshot().values).toEqual({ doc_type: '通知', subject: '', points: '无' })
+    expect(store.getSnapshot()).toMatchObject({ selectedCard: card, values: { doc_type: '通知', subject: '', points: '无' } })
 
     store.actions.setValue('subject', '年度总结')
-    store.actions.setFiles('materials', [{ name: 'a.docx', data: 'QQ==' }])
-    face.submit('gongwen', store.getSnapshot().values, store.getSnapshot().files)
-    expect(store.getSnapshot().submitting).toBe(true)
+    const uploads = [{ name: 'a.docx', data: 'QQ==' }]
+    store.actions.setFiles('materials', uploads)
+    face.submit('gongwen', { doc_type: '通知', subject: '年度总结', points: '无' }, { materials: uploads })
+    expect(store.getSnapshot()).toMatchObject({ submitting: true })
     await settle()
     expect(b.calls.at(-2)).toEqual({
       method: 'run',
@@ -205,7 +195,7 @@ describe('meridian cards browser plugin', () => {
     expect(store.getSnapshot()).toMatchObject({ status: 'error', loadError: 'offline (gateway/internal)', runsError: 'offline (gateway/internal)' })
     face.select('gongwen')
     await settle()
-    expect(store.getSnapshot().cardError).toBe('offline (gateway/internal)')
+    expect(store.getSnapshot()).toMatchObject({ cardError: 'offline (gateway/internal)' })
     face.submit('gongwen', {}, {})
     await settle()
     expect(store.getSnapshot()).toMatchObject({ submitting: false, submitError: 'offline (gateway/internal)' })
@@ -216,9 +206,9 @@ describe('meridian cards browser plugin', () => {
     vi.useFakeTimers()
     const b = await bench()
     const { face } = bind(b)
-    b.forwarded.get('api-session/status')?.('s1', true)
-    b.forwarded.get('api-session/status')?.('s1', false)
-    ;(b.ctx.emit as unknown as (name: string) => void)('connection/reset')
+    b.remote.emit('api-session/status', ['s1', true])
+    b.remote.emit('api-session/status', ['s1', false])
+    b.ctx.emit('connection/reset')
     await vi.advanceTimersByTimeAsync(400)
     expect(b.calls.filter(call => call.method === 'listRuns')).toHaveLength(1)
     face.ensure()
@@ -229,15 +219,15 @@ describe('meridian cards browser plugin', () => {
   it('ignores triggers before the page binds and after disposal', async () => {
     vi.useFakeTimers()
     const b = await bench({ gated: true })
-    b.forwarded.get('api-session/status')?.('s1', true)
+    b.remote.emit('api-session/status', ['s1', true])
     await vi.advanceTimersByTimeAsync(400)
     expect(b.calls).toEqual([])
     const { store, face } = bind(b)
     face.ensure()
     face.select('gongwen')
     face.submit('gongwen', {}, {})
-    b.forwarded.get('api-session/status')?.('s1', true)
-    await b.fiber?.dispose()
+    b.remote.emit('api-session/status', ['s1', true])
+    await act(async () => { await b.feature?.dispose() })
     b.release()
     await vi.advanceTimersByTimeAsync(400)
     expect(store.getSnapshot()).toMatchObject({ status: 'loading', selectedCard: undefined, submitting: true, runs: [] })
@@ -262,7 +252,7 @@ describe('meridian cards browser plugin', () => {
     face.refreshRuns()
     face.refreshRuns()
     await settle()
-    expect(store.getSnapshot().status).toBe('ready')
+    expect(store.getSnapshot()).toMatchObject({ status: 'ready' })
     expect(b.calls.filter(call => call.method === 'listRuns')).toHaveLength(4)
   })
 })

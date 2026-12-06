@@ -122,7 +122,7 @@ export interface Config {
 }
 
 /** Limits are configurable before the service accepts any files or model requests. */
-export const Config: z<Partial<Config>, Config> = z.object({
+const configSchema: z<Partial<Config>, Config> = z.object({
   roots: z.array(z.object({
     id: z.string().pattern(/^[a-z][a-z0-9-]*$/).required(),
     name: z.string().min(1).required(), path: z.string().min(1).required(),
@@ -174,7 +174,7 @@ const knowledgeHealthModes = new Set<KnowledgeHealthMode>(['all', 'repairable', 
 
 /** Shared knowledge service with serialized metadata changes and confirmed permanent file deletion. */
 export class MeridianKnowledge extends TypertRemoteService {
-  static Config = Config
+  static Config = configSchema
   static inject = ['agents', 'agentDefaultModel', 'workspaceRegistry']
 
   private readonly index: KnowledgeIndex

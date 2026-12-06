@@ -214,14 +214,16 @@ describe('web e2e: requested SVG is explicitly delivered', () => {
     expect(await page.locator('[data-presented-file] [data-open-target]').count()).toBe(0)
     // Delivery owns the transcript; navigation and composer chrome have separate scenarios.
     const aria = await captureExpandedTurnProcessAria(page, '[data-chat-flow]', scaffold.workspaceCwd)
-    await compareOrRefreshGolden(join(DIR, 'ui.expected.md'), aria, MODE)
-    const downloaded = page.waitForEvent('download')
-    await page.getByRole('button', { name: `下载 ${FILE}`, exact: true }).click()
-    const file = await downloaded
+    const card = page.locator('[data-presented-file]').filter({ hasText: FILE })
+    await card.getByRole('button', { name: /^在侧边栏预览 / }).click({ button: 'right' })
+    const download = page.getByRole('menuitem', { name: '下载', exact: true })
+    await download.waitFor()
+    const [file] = await Promise.all([page.waitForEvent('download'), download.click()])
     expect(file.suggestedFilename()).toBe(FILE)
     const path = await file.path()
     if (path === null) throw new Error('browser did not save the delivered SVG')
     expect(await readFile(path)).toEqual(await readFile(join(cwd, FILE)))
+    await compareOrRefreshGolden(join(DIR, 'ui.expected.md'), aria, MODE)
   })
 
   it('opens the single edited file from its compact card', async () => {

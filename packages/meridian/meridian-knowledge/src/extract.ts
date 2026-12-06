@@ -112,6 +112,11 @@ async function withPdf<T>(bytes: Uint8Array, signal: AbortSignal, use: (pdf: PDF
 type PdfBox = [left: number, bottom: number, right: number, top: number]
 type PdfMatrix = [a: number, b: number, c: number, d: number, e: number, f: number]
 
+function isPdfMatrix(value: unknown): value is PdfMatrix | Float32Array {
+  return (Array.isArray(value) || value instanceof Float32Array)
+    && value.length === 6 && Array.from<unknown>(value).every(Number.isFinite)
+}
+
 function boxArea([left, bottom, right, top]: PdfBox): number {
   return (right - left) * (top - bottom)
 }
@@ -135,19 +140,23 @@ async function hasSubstantialRaster(page: PDFPageProxy, minImagePagePercent: num
     return clipped !== null && boxArea(clipped) >= minArea
   }
   for (const [index, operation] of fnArray.entries()) {
-    const args = argsArray[index]
+    const args: unknown = argsArray[index]
     switch (operation) {
       case OPS.save:
-      case OPS.paintFormXObjectBegin:
         saved.push(matrix)
-        if (operation === OPS.paintFormXObjectBegin && args[0]) matrix = Util.transform(matrix, args[0]) as PdfMatrix
         break
+      case OPS.paintFormXObjectBegin: {
+        saved.push(matrix)
+        const transform: unknown = Array.isArray(args) ? args[0] : undefined
+        if (isPdfMatrix(transform)) matrix = Util.transform(matrix, transform) as PdfMatrix
+        break
+      }
       case OPS.restore:
       case OPS.paintFormXObjectEnd:
         matrix = saved.pop() ?? matrix
         break
       case OPS.transform:
-        matrix = Util.transform(matrix, args) as PdfMatrix
+        if (isPdfMatrix(args)) matrix = Util.transform(matrix, args) as PdfMatrix
         break
       case OPS.paintImageXObject:
       case OPS.paintInlineImageXObject:

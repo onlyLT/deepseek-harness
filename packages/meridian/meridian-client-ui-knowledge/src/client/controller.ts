@@ -247,7 +247,7 @@ export class KnowledgeController {
       askKnowledge: async (request) => {
         if (this.disposed) return
         const run = valueOf(await this.ctx.remote.meridianKnowledge.askKnowledge(request))
-        if (!this.disposed) this.ctx.uiWorkspace.openSession(run.sessionId)
+        if (!this.isDisposed()) this.ctx.uiWorkspace.openSession(run.sessionId)
       },
       openCollection: async id => valueOf(await this.ctx.remote.meridianKnowledge.openCollection(id)),
       saveCollectionSettings: request => this.writeOrganization(async () =>
@@ -313,7 +313,7 @@ export class KnowledgeController {
     this.patch({ busy: true, failure: null })
     try {
       const catalog = valueOf(await this.ctx.remote.meridianKnowledge.refresh())
-      if (this.disposed || generation !== this.catalogGeneration) return
+      if (this.isDisposed() || generation !== this.catalogGeneration) return
       this.acceptCatalog(catalog)
       this.reloadResults()
       const { selectedId } = this.store.getSnapshot()
@@ -333,7 +333,7 @@ export class KnowledgeController {
     this.patch({ status: this.store.getSnapshot().catalog === null ? 'loading' : 'ready' })
     try {
       const catalog = valueOf(await this.ctx.remote.meridianKnowledge.catalog())
-      if (this.disposed || generation !== this.catalogGeneration) return
+      if (this.isDisposed() || generation !== this.catalogGeneration) return
       this.acceptCatalog(catalog)
       this.reloadResults()
     } catch (error) {
@@ -376,7 +376,7 @@ export class KnowledgeController {
     })
     try {
       const result = valueOf(await this.ctx.remote.meridianKnowledge.search(normalized))
-      if (!this.disposed && generation === this.searchGeneration) {
+      if (!this.isDisposed() && generation === this.searchGeneration) {
         this.patch({ result, searching: false })
         const pollMs = this.store.getSnapshot().catalog?.ingestionPollMs
         if (pollMs !== undefined && result.items.some(item => item.ingestion?.phase === 'queued' || item.ingestion?.phase === 'running')) {
@@ -499,7 +499,7 @@ export class KnowledgeController {
     this.graphInFlight.add(key)
     try {
       const result = valueOf(await this.ctx.remote.meridianKnowledge.graph(queryGraph))
-      if (this.disposed || this.graphPendingKey !== key) return
+      if (this.isDisposed() || this.graphPendingKey !== key) return
       this.graphLoadedKey = key
       this.patch({ graph: result, graphLoading: false })
     } catch (error) {
@@ -533,6 +533,8 @@ export class KnowledgeController {
     } catch (error) { this.fail(error); throw error }
     finally { this.patch({ busy: false }) }
   }
+
+  private isDisposed(): boolean { return this.disposed }
 
   private fail(error: unknown): void { this.patch({ failure: error instanceof Error ? error.message : String(error) }) }
 

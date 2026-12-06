@@ -98,8 +98,10 @@
   cursor: pointer;
 }
 
-.card:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
+@media (hover: hover) {
+  .card:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
 }
 
 .card:focus-visible {
@@ -237,8 +239,10 @@
   cursor: pointer;
 }
 
-.fileButton:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
+@media (hover: hover) {
+  .fileButton:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
 }
 
 .fileButton:focus-within {

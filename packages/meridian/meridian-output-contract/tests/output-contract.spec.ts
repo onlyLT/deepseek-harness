@@ -16,7 +16,6 @@ import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import * as outputContract from '../src/index.ts'
-import { isCorrectiveSource, renderCorrectiveMessage } from '../src/index.ts'
 
 type ScriptEntry = StreamChunk[] | Error | 'hang' | ((options: GenerateOptions) => StreamChunk[])
 
@@ -169,13 +168,6 @@ async function waitForRequests(adapter: ScriptedAdapter, count: number): Promise
   })
 }
 
-describe('renderCorrectiveMessage', () => {
-  it('joins the violations with the Chinese semicolon', () => {
-    expect(renderCorrectiveMessage(['$: expected object', '$.核减率: expected number']))
-      .toBe('output/result.json 缺失或不符合契约：$: expected object；$.核减率: expected number。请修正后重写该文件。')
-  })
-})
-
 describe('turn settlement', () => {
   it('succeeds a run without a contract when its turn stops', async () => {
     const test = await harness([textResponse('done')], { run: { contract: undefined } })
@@ -202,7 +194,7 @@ describe('turn settlement', () => {
   })
 
   it('steers one corrective message and succeeds once the model rewrites the file', async () => {
-    const corrective = renderCorrectiveMessage(['output/result.json 缺失'])
+    const corrective = 'output/result.json 缺失或不符合契约：output/result.json 缺失。请修正后重写该文件。'
     const cwdRef = { value: '' }
     const test = await harness([
       textResponse('draft without a file'),
@@ -220,9 +212,8 @@ describe('turn settlement', () => {
 
     expect(run).toMatchObject({ status: 'succeeded', attempts: 1 })
     expect(test.adapter.requests).toHaveLength(2)
-    expect(corrective).toBe('output/result.json 缺失或不符合契约：output/result.json 缺失。请修正后重写该文件。')
     const steered = test.agent.session.snapshotEvents()
-      .filter(event => event.type === 'user/message' && isCorrectiveSource(event.data.source))
+      .filter(event => event.type === 'user/message' && event.data.source.kind === 'plugin:meridian-output-contract')
     expect(steered).toHaveLength(1)
     expect(steered[0]?.type === 'user/message' ? steered[0].data.source : undefined).toEqual({
       kind: 'plugin:meridian-output-contract',
@@ -243,7 +234,8 @@ describe('turn settlement', () => {
 
     expect(run).toMatchObject({ status: 'incomplete-output', attempts: 1, error: errors.join('；') })
     expect(test.adapter.requests).toHaveLength(2)
-    expect(requestText(test.adapter.requests[1] as GenerateOptions)).toContain(renderCorrectiveMessage(errors))
+    expect(requestText(test.adapter.requests[1] as GenerateOptions))
+      .toContain('output/result.json 缺失或不符合契约：$: missing required property "核减率"；$.项目名称: expected string。请修正后重写该文件。')
   })
 
   it('treats an unparsable result.json as a contract violation', async () => {

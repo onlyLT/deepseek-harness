@@ -11,6 +11,7 @@ import type {
   FileAttachmentRef,
   ImageAttachmentLimits,
   ImageAttachmentRef,
+  ImageMediaType,
   ImageRequestTarget,
   PromptContentPart,
   RequestImageAttachment,
@@ -44,6 +45,50 @@ export type {
   SaveImageAttachment,
   StoredImageAttachment,
 } from './types.ts'
+
+const IMAGE_ATTACHMENT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    attachmentId: { type: 'string', required: true },
+    mediaType: { type: 'string', required: true },
+    bytes: { type: 'integer', required: true },
+    width: { type: 'integer', required: true },
+    height: { type: 'integer', required: true },
+    name: { type: 'string' },
+    originalDimensions: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        width: { type: 'integer', required: true },
+        height: { type: 'integer', required: true },
+      },
+    },
+  },
+} as const
+
+type ImageAttachmentValueSchema<MediaTypes extends readonly ImageMediaType[]> = typeof IMAGE_ATTACHMENT_SCHEMA & {
+  readonly properties: {
+    readonly mediaType: { readonly enum: MediaTypes }
+  }
+}
+
+/**
+ * Describe the stored image metadata emitted by a tool.
+ * @param mediaTypes - accepted media types in the order used by the caller's tool schema.
+ * @returns the image value schema with optional name and pre-normalization dimensions.
+ */
+export function imageAttachmentValueSchema<const MediaTypes extends readonly ImageMediaType[]>(
+  mediaTypes: MediaTypes,
+): ImageAttachmentValueSchema<MediaTypes> {
+  return {
+    ...IMAGE_ATTACHMENT_SCHEMA,
+    properties: {
+      ...IMAGE_ATTACHMENT_SCHEMA.properties,
+      mediaType: { ...IMAGE_ATTACHMENT_SCHEMA.properties.mediaType, enum: mediaTypes },
+    },
+  }
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Context {

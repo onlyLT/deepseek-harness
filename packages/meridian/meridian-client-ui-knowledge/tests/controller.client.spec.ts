@@ -1,6 +1,6 @@
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
-import type { CollectionId, KnowledgeGraph, KnowledgeGraphQuery, KnowledgeRead, KnowledgeSearchResult, KnowledgePurgePreview } from '@deepseek-ai/dsh-meridian-knowledge/types'
+import type { CollectionId, KnowledgeGraph, KnowledgeGraphQuery, KnowledgeRead, KnowledgeSearchResult, KnowledgePurgePreview, KnowledgeWikiRunResult } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import { KnowledgeController, PAGE_SIZE } from '../src/client/controller.ts'
 import { catalog, collectionId, detail, document, documentId, otherId, wiki } from './fixtures.client.ts'
 
@@ -23,11 +23,14 @@ function bench() {
     upload: vi.fn(async () => success({ ...document, disposition: 'added' as const })),
     parse: vi.fn(async () => success(document)),
     classify: vi.fn(async () => success(document)),
-    runWiki: vi.fn(async () => success({ sessionId: 'knowledge-session' })),
-    askKnowledge: vi.fn(async () => success({ sessionId: 'question-session' })),
-  }
+    runWiki: vi.fn(async () => success({ sessionId: 'knowledge-session' as KnowledgeWikiRunResult['sessionId'] })),
+    askKnowledge: vi.fn(async () => success({ sessionId: 'question-session' as KnowledgeWikiRunResult['sessionId'] })),
+  } satisfies Partial<Context['remote']['meridianKnowledge']>
   const openSession = vi.fn()
-  const controller = new KnowledgeController({ remote: { meridianKnowledge: api }, uiWorkspace: { openSession } } as unknown as Context)
+  const ctx = new Context()
+  ctx.provide('remote', { meridianKnowledge: api })
+  ctx.provide('uiWorkspace', { openSession } satisfies Pick<Context['uiWorkspace'], 'openSession'>)
+  const controller = new KnowledgeController(ctx)
   const face = controller.face()
   return { api, controller, face, state: () => face.hooks.knowledge.getSnapshot(), openSession }
 }

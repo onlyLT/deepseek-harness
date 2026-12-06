@@ -13,6 +13,27 @@ import css from './KnowledgePage.module.css'
 const phases = { pending: 'curationUnorganized', queued: 'ingestionQueued', running: 'ingestionRunning',
   organized: 'curationOrganized', failed: 'ingestionFailed', unavailable: 'curationUnavailable', draft: 'curationDraft', imported: 'curationImported' } as const
 
+function pollOrganizationTasks(
+  read: () => Promise<KnowledgeOrganizationPage>,
+  onPage: (page: KnowledgeOrganizationPage) => void,
+  onFailure: (message: string) => void,
+  pollMs: number,
+): () => void {
+  let disposed = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const load = async (): Promise<void> => {
+    try {
+      const page = await read()
+      if (!disposed) onPage(page)
+    } catch (error) {
+      if (!disposed) onFailure(error instanceof Error ? error.message : String(error))
+    }
+    if (!disposed) timer = setTimeout(() => { void load() }, pollMs)
+  }
+  void load()
+  return () => { disposed = true; clearTimeout(timer) }
+}
+
 /**
  * Keep actual organization totals visible on the library home page.
  * @param props - summary reader, configured polling, navigation callback and copy.
@@ -25,19 +46,11 @@ export function OrganizationOverview({ actions, pollMs, show, t }: PropsLocale<'
 }): ReactNode {
   const [summary, setSummary] = useState<KnowledgeOrganizationPage['summary'] | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
-  useEffect(() => {
-    let disposed = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const load = async (): Promise<void> => {
-      try {
-        const result = await actions.organizationTasks({ limit: 1 })
-        if (!disposed) { setSummary(result.summary); setFailure(null) }
-      } catch (error) { if (!disposed) setFailure(error instanceof Error ? error.message : String(error)) }
-      if (!disposed) timer = setTimeout(() => { void load() }, pollMs)
-    }
-    void load()
-    return () => { disposed = true; clearTimeout(timer) }
-  }, [actions.organizationTasks, pollMs])
+  useEffect(() => pollOrganizationTasks(
+    () => actions.organizationTasks({ limit: 1 }),
+    (result) => { setSummary(result.summary); setFailure(null) },
+    setFailure, pollMs,
+  ), [actions.organizationTasks, pollMs])
   return <section className={css.overview} aria-label={t('organizationProgress')}>
     <Button onClick={show}>{t('organizationProgress')}</Button>
     {summary !== null && <><span>{t('organizationTotals', { completed: String(summary.organized), total: String(summary.total) })}</span>
@@ -69,21 +82,13 @@ export function OrganizationCenter({ actions, collectionId, collections, pollMs,
   const [generation, setGeneration] = useState(0)
   const [failure, setFailure] = useState<string | null>(null)
   const [selected, setSelected] = useState<{ id: string; view: 'result' | 'log' | 'history' } | null>(null)
-  useEffect(() => {
-    let disposed = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const load = async (): Promise<void> => {
-      try {
-        const result = await actions.organizationTasks({ query, offset, tab,
-          ...(collectionId === undefined ? {} : { collectionId }), ...(batchId === undefined ? {} : { batchId }),
-          ...(phase === '' ? {} : { phase }) })
-        if (!disposed) { setPage(result); setFailure(null) }
-      } catch (error) { if (!disposed) setFailure(error instanceof Error ? error.message : String(error)) }
-      if (!disposed) timer = setTimeout(() => { void load() }, pollMs)
-    }
-    void load()
-    return () => { disposed = true; clearTimeout(timer) }
-  }, [actions.organizationTasks, collectionId, query, phase, offset, batchId, generation, pollMs, tab])
+  useEffect(() => pollOrganizationTasks(
+    () => actions.organizationTasks({ query, offset, tab,
+      ...(collectionId === undefined ? {} : { collectionId }), ...(batchId === undefined ? {} : { batchId }),
+      ...(phase === '' ? {} : { phase }) }),
+    (result) => { setPage(result); setFailure(null) },
+    setFailure, pollMs,
+  ), [actions.organizationTasks, collectionId, query, phase, offset, batchId, generation, pollMs, tab])
   function reset(): void { setOffset(0); setPrevious([]); setSelected(null) }
   const summary = page?.summary
   return <section className={css.organizationCenter} data-knowledge-organization>

@@ -18,12 +18,18 @@
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./assets": {
+      "types": "./lib/types/assets.d.ts",
+      "default": "./lib/types/assets.js"
+    },
+    "./src/*": "./src/*",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
   },
   "files": [
     "locale/*.json",
     "lib/index.js",
+    "lib/types/assets.js",
     "assets",
     "lib/types/**/*.d.ts",
     "lib/types/**/*.d.ts.map",

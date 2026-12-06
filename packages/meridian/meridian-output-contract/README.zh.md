@@ -33,7 +33,7 @@ kind: "package-reference"
 
 ### 支持的 schema 子集
 
-`validateResult(contract, value)` 是卡片作者手写的 JSON Schema 子集：`type` 为 `object`（`properties`、`required`；允许额外键）、`array`（`items`）、`string`、`number`、`integer`、`boolean`、`null`，以及标量 `enum`，可任意嵌套。没有可识别 `type` 的节点除 `enum` 外不做断言。每条违规都收集为 `<json-path>: <problem>`，例如 `$.核减率: expected number` 或 `$: missing required property "项目名称"`。
+校验器支持任意嵌套的 JSON Schema 规则，包括 `object`（支持 `properties` 和 `required`，允许额外键）、`array`（支持 `items`）、`string`、`number`、`integer`、`boolean`、`null` 和标量 `enum`。没有可识别 `type` 的节点除 `enum` 外不做断言。每条违规都收集为 `<json-path>: <problem>`，例如 `$.核减率: expected number` 或 `$: missing required property "项目名称"`。
 
 ### 状态结算
 

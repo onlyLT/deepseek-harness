@@ -9,28 +9,17 @@
 import { readFileSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { BUNDLED_SKILL_RANK, type SkillCandidate, type SkillProvider } from '@deepseek-ai/dsh-skill'
-import { parse as parseYaml } from 'yaml'
-
-/** The bundled skill folder names, which double as card ids. */
-export const SKILL_NAMES = [
-  'zero-budget-review',
-  'egov-review',
-  'drone-review',
-  'fund-measure',
-  'gongwen',
-  'wechat-article',
-  'web-article',
-] as const
+import { defaultAssetRoot } from './assets.ts'
+import { parseSkill, SKILL_NAMES } from './bundled.ts'
 
 /** One bundled skill name. */
 export type MeridianSkillName = typeof SKILL_NAMES[number]
 
 /** Provider identity recorded on every candidate. */
-export const PROVIDER_NAME = 'dsh-meridian'
+const PROVIDER_NAME = 'dsh-meridian'
 
 /** Skill resource location. */
 export interface Config {
@@ -45,32 +34,6 @@ export const Config: z<Config> = z.object({ assetRoot: z.string().min(1) })
 export const name = 'meridian-skills'
 /** Registry used by the bundled provider. */
 export const inject = ['skills']
-
-/**
- * The packaged assets directory.
- * @returns the absolute path of the assets folder shipped with this package.
- */
-export function defaultAssetRoot(): string {
-  return fileURLToPath(new URL('../assets/', import.meta.url))
-}
-
-/**
- * Split one SKILL.md into its frontmatter description and instruction body.
- * @param raw - file text.
- * @param path - file path for diagnostics.
- * @returns the description and the body after the frontmatter.
- */
-export function parseSkill(raw: string, path: string): { description: string; content: string } {
-  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(raw)
-  if (frontmatter?.[1] === undefined) throw new Error(`meridian-skills: ${path} has no YAML frontmatter`)
-  const metadata: unknown = parseYaml(frontmatter[1])
-  const description = typeof metadata === 'object' && metadata !== null && 'description' in metadata
-    ? metadata.description : undefined
-  if (typeof description !== 'string' || description.length === 0) {
-    throw new Error(`meridian-skills: ${path} has no description`)
-  }
-  return { description, content: raw.slice(frontmatter[0].length).trim() }
-}
 
 /**
  * Register the bundled skills as one provider.

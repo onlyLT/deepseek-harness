@@ -164,7 +164,8 @@ export class KnowledgeStore {
       if (removed.documents.has(entry.name.slice(0, -5) as KnowledgeId)) continue
       const location = await confinedKnowledgeFile(this.root, join(this.root, 'records', entry.name))
       if (location.bytes > this.config.maxTextCharacters * 6 + 131_072) throw new Error(`Knowledge record exceeds its text limit: ${entry.name}`)
-      const parsed = recordSchema.parse(JSON.parse(await readFile(location.path, { encoding: 'utf8', signal })) as unknown)
+      const input: unknown = JSON.parse(await readFile(location.path, { encoding: 'utf8', signal }))
+      const parsed = recordSchema.parse(input)
       if (removed.collections.has(parsed.document.collectionId as CollectionId)) continue
       if (`${parsed.document.id}.json` !== entry.name) throw new Error(`Knowledge record identity does not match its filename: ${entry.name}`)
       if (parsed.content.length > this.config.maxTextCharacters) throw new Error(`Knowledge text exceeds maxTextCharacters: ${entry.name}`)
@@ -271,7 +272,8 @@ export class KnowledgeStore {
     revisionSchema.parse(revision)
     const source = await confinedKnowledgeFile(this.root, join(this.root, 'curation', `${id}-${revision}.json`))
     if (source.bytes > this.config.maxTextCharacters * 6 + 131_072) throw new Error('Knowledge curation revision exceeds the record limit.')
-    const value = curationSchema.parse(JSON.parse(await readFile(source.path, 'utf8')) as unknown)
+    const input: unknown = JSON.parse(await readFile(source.path, 'utf8'))
+    const value = curationSchema.parse(input)
     if (value.id !== id || value.revision !== revision) throw new Error('Knowledge curation revision identity does not match its filename.')
     const { rulesVersion, ...record } = value
     return { ...record, ...(rulesVersion === undefined ? {} : { rulesVersion }), id: value.id as KnowledgeId,
@@ -337,7 +339,8 @@ export class KnowledgeStore {
       throw error
     }
     const file = await confinedKnowledgeFile(this.root, filename)
-    return JSON.parse(await readFile(file.path, 'utf8')) as unknown
+    const value: unknown = JSON.parse(await readFile(file.path, 'utf8'))
+    return value
   }
 
   /**

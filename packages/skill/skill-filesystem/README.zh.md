@@ -41,7 +41,7 @@ skill 可以是被扫描根目录顶层的目录 bundle `<name>/SKILL.md`，也�
 
 目录与正文具有独立的生命周期：发现阶段把 frontmatter 解析进目录条目，每次加载都会重新读取当前文件，因此编辑 skill 正文无需版本化或缓存失效。
 
-`parseSkillMarkdown(content)` 使用与发现相同的名称、描述和调用规则校验导入的指令。它返回解析后的元数据与指令正文，遇到无效 frontmatter 时抛错；此函数不访问文件系统。
+`@deepseek-ai/dsh-skill-filesystem/markdown` 的 `parseSkillMarkdown(content)` 使用与发现相同的名称、描述和调用规则校验导入的指令。它返回解析后的元数据与指令正文，遇到无效 frontmatter 时抛错。解析过程不访问文件系统。
 
 已完成的管理操作携带受影响目录发出 `skill-filesystem/changed`。提供方同步使目录缓存失效，即使文件监视已关闭也是如此。
 

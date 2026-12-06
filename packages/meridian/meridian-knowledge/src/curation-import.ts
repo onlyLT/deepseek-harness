@@ -15,20 +15,23 @@ const aliases: Readonly<Record<string, readonly string[]>> = {
 }
 
 /**
- * Project existing properties and section text into editable template defaults.
+ * Project existing properties and section text into editable template defaults. Saving and reviewing require separate operations.
  * @param document - admitted source text, preserving original lines.
  * @param profile - selected template for fallback summary selection.
- * @returns source-backed defaults; saving and reviewing remain explicit operations.
+ * @returns source-backed defaults, using sections alone when metadata is invalid.
  */
 export function importedCurationFields(document: IndexedKnowledge, profile: KnowledgeProfile): readonly { key: string; value: string }[] {
-  let properties: Record<string, unknown> = {}
+  let parsed: unknown
   const header = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(document.content)?.[1]
   if (header !== undefined) {
     try {
-      const value: unknown = parse(header)
-      if (typeof value === 'object' && value !== null && !Array.isArray(value)) properties = value as Record<string, unknown>
-    } catch (_error) { /* Invalid metadata is already reported on the indexed document; readable sections remain available. */ }
+      parsed = parse(header)
+    } catch (_invalidMetadata) {
+      // The index reports invalid metadata; section text remains available.
+    }
   }
+  const properties = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+    ? parsed as Record<string, unknown> : {}
   const sections = knowledgeSections(document.content)
   const lines = document.content.split('\n')
   const fields: { key: string; value: string }[] = []

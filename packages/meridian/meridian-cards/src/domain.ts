@@ -37,12 +37,10 @@ export const runRecord = z.object({
   createdAt: z.string(),
   endedAt: z.string().optional(),
   error: z.string().optional(),
-})
+}) satisfies z.ZodType<RunRecord>
 
 /** The zod output, structurally identical to the shared {@link RunRecord}. */
 export type StoredRunRecord = z.infer<typeof runRecord>
-const _assertRecord: RunRecord = undefined as unknown as StoredRunRecord
-void _assertRecord
 
 /** The runs domain spec opened by both meridian plugins. */
 export const meridianRunsDomainSpec = defineDomain({

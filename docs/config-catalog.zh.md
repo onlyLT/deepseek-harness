@@ -3344,7 +3344,7 @@ export interface McpManagedServerEntry {
 ## `@deepseek-ai/dsh-meridian-cards`
 
 - `inject`: `agents` · `agentDefaultModel` · `storageDomain` · `workspaceRegistry`
-- `source`: [`packages/meridian/meridian-cards/src/index.ts:61`](../packages/meridian/meridian-cards/src/index.ts)
+- `source`: [`packages/meridian/meridian-cards/src/index.ts:46`](../packages/meridian/meridian-cards/src/index.ts)
 
 ```ts config-catalog
 /** Deployment paths for cards and runs. */
@@ -3433,7 +3433,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-meridian-skills`
 
 - `inject`: `skills`
-- `source`: [`packages/meridian/meridian-skills/src/index.ts:36`](../packages/meridian/meridian-skills/src/index.ts)
+- `source`: [`packages/meridian/meridian-skills/src/index.ts:25`](../packages/meridian/meridian-skills/src/index.ts)
 
 ```ts config-catalog
 /** Skill resource location. */
@@ -4447,7 +4447,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-skill-filesystem`
 
 - `inject`: `skills`
-- `source`: [`packages/skill/skill-filesystem/src/index.ts:60`](../packages/skill/skill-filesystem/src/index.ts)
+- `source`: [`packages/skill/skill-filesystem/src/index.ts:58`](../packages/skill/skill-filesystem/src/index.ts)
 
 ```ts config-catalog
 /** Local filesystem skill provider configuration. */

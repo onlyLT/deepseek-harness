@@ -12,13 +12,10 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { ContextFormed, MessageSource } from '@deepseek-ai/dsh-llm'
+import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { MeridianRunStore, RunRecord } from '@deepseek-ai/dsh-meridian-cards'
 import type { Session, SessionEvent, TurnEndReason } from '@deepseek-ai/dsh-session'
 import { validateResult } from './validate.ts'
-
-export { validateResult } from './validate.ts'
-export type { ValidationResult } from './validate.ts'
 
 export const name = 'meridian-output-contract'
 export const inject = ['agents', 'meridianRuns']
@@ -36,15 +33,6 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 
-/**
- * Whether a message source is this plugin's corrective notice.
- * @param source - any message source.
- * @returns true for the plugin-owned corrective source.
- */
-export function isCorrectiveSource(source: MessageSource): boolean {
-  return source.kind === CORRECTIVE_SOURCE_KIND
-}
-
 /** Fields one settlement writes; the same patch type `ctx.meridianRuns.update` accepts. */
 type RunPatch = Parameters<MeridianRunStore['update']>[1]
 
@@ -56,7 +44,7 @@ const RESULT_PATH = 'output/result.json'
  * @param errors - violation lines from {@link validateResult}, or the read/parse failure.
  * @returns the exact model-visible text.
  */
-export function renderCorrectiveMessage(errors: readonly string[]): string {
+function renderCorrectiveMessage(errors: readonly string[]): string {
   return `${RESULT_PATH} 缺失或不符合契约：${errors.join('；')}。请修正后重写该文件。`
 }
 

@@ -13,7 +13,9 @@ function request(path: string, text: string | Uint8Array, options: Partial<Extra
     signal: new AbortController().signal, ...options }
 }
 
-function pdf(pages: readonly (string | null)[], chinese = false, images: Readonly<Record<number, string>> = {}): Uint8Array {
+function pdf(pages: readonly (string | null)[], chinese = false, images: Readonly<Record<number, string>> = {},
+  formMatrix?: string): Uint8Array {
+  const imageId = 4 + pages.length * 2 + Number(chinese)
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, index) => `${4 + index * 2} 0 R`).join(' ')}] >>`,
@@ -27,7 +29,7 @@ function pdf(pages: readonly (string | null)[], chinese = false, images: Readonl
       return `${index > 0 ? '0 -16 Td ' : ''}${encoded} Tj`
     }).join(' ')
     const image = images[index + 1]
-    const resources = image === undefined ? '' : ` /XObject << /Scan ${4 + pages.length * 2 + Number(chinese)} 0 R >>`
+    const resources = image === undefined ? '' : ` /XObject << /Scan ${imageId + Number(formMatrix !== undefined)} 0 R >>`
     const raster = image === undefined ? '' : `q ${image} cm /Scan Do Q `
     const content = raster + (text === null ? '0.5 g 10 10 50 50 re f' : `BT /F1 12 Tf 10 80 Td ${lines} ET`)
     objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 3 0 R >>${resources} >> /Contents ${5 + index * 2} 0 R >>`,
@@ -37,6 +39,10 @@ function pdf(pages: readonly (string | null)[], chinese = false, images: Readonl
   if (Object.keys(images).length > 0) {
     const pixels = '0000ff00ffffffff0000ff00ffffffff>'
     objects.push(`<< /Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length ${pixels.length} >>\nstream\n${pixels}\nendstream`)
+    if (formMatrix !== undefined) {
+      const content = '/Scan Do'
+      objects.push(`<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Matrix [${formMatrix}] /Resources << /XObject << /Scan ${imageId} 0 R >> >> /Length ${content.length} >>\nstream\n${content}\nendstream`)
+    }
   }
   let body = '%PDF-1.4\n'
   const locations = objects.map((object, index) => {
@@ -130,7 +136,8 @@ describe('knowledge original extraction', () => {
       3: '200 0 0 60 190 0',
     }))
     const extracted = await extractDocument(input)
-    expect(extracted).toMatchObject({ status: 'ready', text: expect.stringContaining('## Page 1\n\nSelectable header') })
+    expect(extracted.status).toBe('ready')
+    expect(extracted.text).toContain('## Page 1\n\nSelectable header')
     expect(extracted.error).toBe('Pages with substantial raster images require visual recognition alongside selectable text: 1.')
     expect(needsVisualSource({ extension: 'pdf', error: extracted.error! })).toBe(true)
     await withVisualSource(input, 'annex.pdf', imageLimits, 180, async (source) => {
@@ -138,6 +145,13 @@ describe('knowledge original extraction', () => {
       expect(await source.image(1, input.signal)).toMatchObject({ mediaType: 'image/png', name: 'annex.pdf · 1.png' })
     })
     expect((await extractDocument({ ...input, minImagePagePercent: 60 })).error).toBeUndefined()
+  })
+
+  it('detects large images positioned by a PDF form matrix', async () => {
+    const bytes = pdf(['Selectable text'], false, { 1: '1 0 0 1 0 0' }, '170 0 0 65 15 10')
+    const extracted = await extractDocument(request('form.pdf', bytes))
+    expect(extracted.text).toBe('## Page 1\n\nSelectable text')
+    expect(extracted.error).toBe('Pages with substantial raster images require visual recognition alongside selectable text: 1.')
   })
 
   it('renders the exact scanned pages of a mixed PDF as bounded PNG attachments', async () => {

@@ -10,6 +10,6 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
  * @param props - the sidebar's icon share: the requested edge and whether the panel is selected.
  * @returns the icon element.
  */
-export function CardsPanelIcon({ size }: PropsRuntime<'sidebar.panellist'>): ReactNode {
+export function CardsPanelIcon({ size }: Pick<PropsRuntime<'sidebar.panellist'>, 'size'>): ReactNode {
   return <IconListPenOutlineRegular size={size} />
 }

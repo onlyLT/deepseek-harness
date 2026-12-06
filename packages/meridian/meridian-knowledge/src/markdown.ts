@@ -41,9 +41,9 @@ function linkEdit(start: number, end: number, label: string): KnowledgeLinkEdit 
 }
 
 /**
- * Parse balanced Markdown destinations and Wiki targets without treating code as references.
+ * Parse balanced Markdown destinations and Wiki targets outside code. The index resolves targets and checks access.
  * @param content - Markdown including optional YAML properties.
- * @returns written local or external references; resolution and access checks belong to the index.
+ * @returns written local or external references, including body references when metadata is invalid.
  */
 export function knowledgeReferences(content: string): readonly KnowledgeReference[] {
   // CommonMark entities and YAML properties can supply references without a literal opening bracket.
@@ -90,22 +90,23 @@ export function knowledgeReferences(content: string): readonly KnowledgeReferenc
   }
   visit(tree)
   const properties = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(content)?.[1]
+  let parsed: unknown
   if (properties !== undefined) {
     try {
-      const parsed: unknown = parseYaml(properties)
-      if (typeof parsed === 'object' && parsed !== null) {
-        const record = parsed as Record<string, unknown>
-        for (const field of ['来源', '原文']) {
-          const value = record[field]
-          const values = typeof value === 'string' ? [value] : Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
-          for (const target of values) {
-            if (target.includes('[[')) wiki(target, 1)
-            else output.push({ target, line: 1 })
-          }
-        }
+      parsed = parseYaml(properties)
+    } catch (_invalidMetadata) {
+      // The index reports invalid metadata; body references remain usable.
+    }
+  }
+  if (typeof parsed === 'object' && parsed !== null) {
+    const record = parsed as Record<string, unknown>
+    for (const field of ['来源', '原文']) {
+      const value = record[field]
+      const values = typeof value === 'string' ? [value] : Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+      for (const target of values) {
+        if (target.includes('[[')) wiki(target, 1)
+        else output.push({ target, line: 1 })
       }
-    } catch (_error) {
-      // Invalid properties already have an indexing diagnostic; body references remain usable.
     }
   }
   return output

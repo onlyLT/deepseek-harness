@@ -1,6 +1,6 @@
 /** Agent-scoped input and output for organization of one source. */
 import type { Context } from '@deepseek-ai/cordis'
-import { AttachmentId, type AttachmentStore } from '@deepseek-ai/dsh-attachment'
+import { AttachmentId, imageAttachmentValueSchema, type AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { VisualSource } from './extract.ts'
 
@@ -72,20 +72,7 @@ export function registerUploadIngestionTools(ctx: Context, ingestion: UploadInge
       description: 'Read one image or scanned page of the current source. The valid one-based page numbers are listed in the organization request.',
       parameters: { page: { type: 'integer', required: true, description: 'Page number listed in the request.' } },
       output: {
-        schema: {
-          type: 'object', additionalProperties: false,
-          properties: {
-            attachmentId: { type: 'string', required: true },
-            mediaType: { type: 'string', enum: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], required: true },
-            bytes: { type: 'integer', required: true },
-            width: { type: 'integer', required: true },
-            height: { type: 'integer', required: true },
-            name: { type: 'string' },
-            originalDimensions: { type: 'object', additionalProperties: false, properties: {
-              width: { type: 'integer', required: true }, height: { type: 'integer', required: true },
-            } },
-          },
-        },
+        schema: imageAttachmentValueSchema(['image/png', 'image/jpeg', 'image/gif', 'image/webp']),
         render: ({ page }, result) => [{ type: 'text', text: `Source image, page ${page}.` },
           { type: 'image', attachment: { ...result, attachmentId: AttachmentId(result.attachmentId) } }],
       },

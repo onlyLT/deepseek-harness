@@ -68,6 +68,7 @@ kind: "package-reference"
 | 文件 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件入口、`MeridianCardService`（`meridianCards` Remote）、发起与回滚。 |
+| [`src/paths.ts`](src/paths.ts) | 卡片搜索根目录与运行目录的位置。 |
 | [`src/card-schema.ts`](src/card-schema.ts) | `card.json` 校验与列表行投影。 |
 | [`src/registry.ts`](src/registry.ts) | 有序根目录扫描。 |
 | [`src/assemble.ts`](src/assemble.ts) | 模板插值、skill 手势行、契约尾巴。 |

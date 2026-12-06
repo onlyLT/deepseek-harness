@@ -11,17 +11,15 @@ import type { CardDef, CardField, CardSummary, RunRecord, RunStatus } from '@dee
 import {
   Button, IconChevronLeftOutlineRegular, IconRefreshOutlineRegular, Input, Tag, relativeTime, type TagTone,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+import type { InjectFace, PropsLocale, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CardsFace, CardsState, CardsStoreHandle, FormFiles, FormValues } from './cards-store.ts'
 import { isFileField, missingRequired, readFileDrafts } from './form.ts'
 import type { MeridianCardsKey, NS } from './locales.ts'
 import css from './CardsPage.module.css'
 
-/** Full component props assembled by the main slot renderer. */
+/** Store, actions, and localized copy used by the Cards page. */
 export type CardsPageProps =
-  PropsRuntime<'main'>
-  & PropsLocale<typeof NS>
+  PropsLocale<typeof NS>
   & PropsStore<CardsStoreHandle>
   & InjectFace<CardsFace>
 

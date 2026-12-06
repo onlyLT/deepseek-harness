@@ -31,7 +31,8 @@ export class KnowledgeBatches {
     let text: string
     try { text = await readFile((await confinedKnowledgeFile(this.root, join(this.root, 'ingestion-batches.json'))).path, 'utf8') }
     catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return; throw error }
-    const value = schema.parse(JSON.parse(text) as unknown)
+    const input: unknown = JSON.parse(text)
+    const value = schema.parse(input)
     if (value.batches.length > this.maximum) throw new Error('Knowledge batch registry exceeds maxDocuments.')
     for (const item of value.batches) {
       const record = { ...item, id: item.id as KnowledgeBatchId, collectionId: item.collectionId as CollectionId,

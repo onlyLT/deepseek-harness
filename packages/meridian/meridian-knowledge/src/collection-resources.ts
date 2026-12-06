@@ -68,7 +68,8 @@ export class KnowledgeCollectionResources {
     let text: string
     try { text = await readFile((await confinedKnowledgeFile(this.root, path)).path, 'utf8') }
     catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined; throw error }
-    return this.revision(id, pointerSchema.parse(JSON.parse(text) as unknown).revision)
+    const input: unknown = JSON.parse(text)
+    return this.revision(id, pointerSchema.parse(input).revision)
   }
 
   /**
@@ -81,7 +82,8 @@ export class KnowledgeCollectionResources {
     z.uuid().parse(revision)
     const source = await confinedKnowledgeFile(this.root, join(this.directory(id), `${revision}.json`))
     if (source.bytes > this.maxCharacters * 6 + 131_072) throw new Error('Library rule revision exceeds its size limit.')
-    const value = managedRuleSchema.parse(JSON.parse(await readFile(source.path, 'utf8')) as unknown)
+    const input: unknown = JSON.parse(await readFile(source.path, 'utf8'))
+    const value = managedRuleSchema.parse(input)
     if (value.id !== id || value.revision !== revision || digest(value.content) !== value.sha256
       || value.content.length > this.maxCharacters) {
       throw new Error('Library rule revision identity, content hash or size does not match.')
