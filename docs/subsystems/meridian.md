@@ -28,6 +28,8 @@ A collection identifies a configured server directory or shared managed storage.
 
 `KnowledgeWikiWrite` records explicit source document ids beside managed Wiki content. `KnowledgeWikiRun` selects documents for an ordinary Agent Session and returns that Session's id. Automatic upload organization uses internal Sessions and publishes a cited managed Wiki through the same knowledge store and index. The [knowledge package](../../packages/meridian/meridian-knowledge/README.md) owns storage and extraction limits, and the [user guide](../user/guide/knowledge.md) owns the browser workflow.
 
+`KnowledgeHealthScope` selects a collection scope, a finding filter and a page offset. `KnowledgeHealthReport` returns scope-wide counts, the filtered page and the revision used by `KnowledgeHealthRepair`. A document-backed finding includes the document id and title where available.
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -98,8 +100,8 @@ Shared knowledge service with serialized metadata changes and confirmed permanen
 
 /**
  * Inspect current files and local references across the selected scope without changing library data.
- * @param request - optional live collection and findings offset.
- * @returns a current findings page and the revision required to approve repairs.
+ * @param request - optional live collection, findings filter and offset within that filter.
+ * @returns full-scope counts, a filtered page and the revision required to approve repairs.
  */
 @Remote healthCheck(request: KnowledgeHealthScope): Promise<KnowledgeHealthReport>
 

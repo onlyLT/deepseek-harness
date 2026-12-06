@@ -7,7 +7,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import MeridianKnowledge from '../src/index.ts'
 import type { Config } from '../src/index.ts'
-import type { CollectionId, KnowledgeId } from '../src/types.ts'
+import type { CollectionId, KnowledgeHealthMode, KnowledgeId } from '../src/types.ts'
 import { KnowledgeStore } from '../src/store.ts'
 
 const directories: string[] = []
@@ -100,6 +100,34 @@ describe('shared fiscal knowledge service', () => {
     expect(detail.links.some(item => item.collectionId === other)).toBe(true)
     expect(await readFile(first.path, 'utf8')).toContain('[旧材料](missing.md)')
     expect(await readFile(paths.wiki, 'utf8')).toBe(original)
+  })
+
+  it('pages filtered health findings against a single scope and revision', async () => {
+    const paths = await fixture()
+    await writeFile(paths.wiki, '---\ntitle: 导入综述\n---\n[[导入旧资料]]\n')
+    const { service } = await mount(paths, { maxSearchResults: 1 })
+    const source = service.search({ query: '', collectionId: collection, kind: 'source' }).items[0]!
+    const wiki = await service.writeWiki({ collectionId: collection, title: '维护资料', sourceIds: [source.id],
+      content: '[[旧资料甲]]\n\n[[旧资料乙]]' })
+
+    const all = await service.healthCheck({ collectionId: collection })
+    expect(all).toMatchObject({ totalFindings: 3, repairableFindings: 2, filteredFindings: 3, nextOffset: 1 })
+    const first = await service.healthCheck({ collectionId: collection, mode: 'repairable' })
+    expect(first).toMatchObject({ revision: all.revision, totalFindings: 3, repairableFindings: 2, filteredFindings: 2, nextOffset: 1,
+      findings: [{ documentId: wiki.id, title: '维护资料', target: '旧资料甲', repairable: true }] })
+    const second = await service.healthCheck({ collectionId: collection, mode: 'repairable', offset: first.nextOffset! })
+    expect(second).toMatchObject({ revision: all.revision, filteredFindings: 2, nextOffset: null,
+      findings: [{ documentId: wiki.id, title: '维护资料', target: '旧资料乙', repairable: true }] })
+    const review = await service.healthCheck({ collectionId: collection, mode: 'review' })
+    expect(review).toMatchObject({ revision: all.revision, totalFindings: 3, repairableFindings: 2, filteredFindings: 1, nextOffset: null,
+      findings: [{ title: '导入综述', target: '导入旧资料', repairable: false }] })
+    await expect(service.healthCheck({ collectionId: collection, mode: 'unknown' as KnowledgeHealthMode }))
+      .rejects.toThrow('Unknown knowledge health findings filter')
+
+    const repaired = await service.repairHealth({ collectionId: collection, revision: all.revision,
+      findingIds: [first.findings[0]!.id, second.findings[0]!.id] })
+    expect(repaired).toMatchObject({ totalFindings: 1, repairableFindings: 0, filteredFindings: 1, nextOffset: null,
+      findings: [{ title: '导入综述', target: '导入旧资料', repairable: false }] })
   })
 
   it('quarantines unclaimed managed payloads without touching removed documents or attributed source files', async () => {

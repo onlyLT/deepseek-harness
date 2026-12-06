@@ -12,6 +12,7 @@ interface DetailProps extends PropsLocale<'meridianKnowledge'> {
   readonly busy: boolean
   readonly select: (id: KnowledgeId) => void
   readonly close: () => void
+  readonly returnToHealth?: () => void
   readonly parse: (id: KnowledgeId) => void
   readonly classify: () => void
   readonly buildWiki: () => void
@@ -26,7 +27,7 @@ interface DetailProps extends PropsLocale<'meridianKnowledge'> {
  * @returns the detail pane.
  */
 export function DocumentDetail({
-  detail, busy, select, close, parse, classify, buildWiki, focusGraph, remove, organize, t,
+  detail, busy, select, close, returnToHealth, parse, classify, buildWiki, focusGraph, remove, organize, t,
 }: DetailProps): ReactNode {
   const document = detail.document
   const heading = useRef<HTMLHeadingElement>(null)
@@ -44,7 +45,10 @@ export function DocumentDetail({
   return <aside data-knowledge-detail className={css.detail} aria-label={t('documentDetail')} onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); close() } }}>
     <div className={css.detailHeader}>
       <div><Tag>{t(document.kind)}</Tag><h2 ref={heading} tabIndex={-1}>{document.title}</h2></div>
-      <Button size="sm" onClick={close}>{t('closeDetail')}</Button>
+      <div className={css.actions}>
+        {returnToHealth !== undefined && <Button size="sm" variant="outline" onClick={returnToHealth}>{t('healthResume')}</Button>}
+        <Button size="sm" onClick={close}>{t('closeDetail')}</Button>
+      </div>
     </div>
     <div className={css.actions}><Tag>{t(document.status)}</Tag>{document.readOnly && <Tag>{t('readOnly')}</Tag>}
       {document.category !== '' && <Tag>{document.category}</Tag>}{document.tags.map(tag => <Tag key={tag}>{tag}</Tag>)}

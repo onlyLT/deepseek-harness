@@ -28,6 +28,8 @@ Meridian 子系统提供卡片运行和共享财政知识库。卡片成为普�
 
 `KnowledgeWikiWrite` 在托管 Wiki 内容旁记录明确的来源资料 id。`KnowledgeWikiRun` 为普通 Agent Session 选择资料，并返回该 Session 的 id。上传自动整编使用内部 Session，通过同一知识库存储和索引发布带来源引用的托管 Wiki。[知识库包](../../packages/meridian/meridian-knowledge/README.zh.md)负责存储与解析限制，[用户指南](../user/guide/knowledge.zh.md)负责浏览器工作流。
 
+`KnowledgeHealthScope` 选择检查范围、问题筛选条件和分页偏移量。`KnowledgeHealthReport` 返回整个范围的计数、筛选后的分页结果，以及 `KnowledgeHealthRepair` 使用的报告版本。与资料关联的问题会提供可用的资料 id 和标题。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -98,8 +100,8 @@ Shared knowledge service with serialized metadata changes and confirmed permanen
 
 /**
  * Inspect current files and local references across the selected scope without changing library data.
- * @param request - optional live collection and findings offset.
- * @returns a current findings page and the revision required to approve repairs.
+ * @param request - optional live collection, findings filter and offset within that filter.
+ * @returns full-scope counts, a filtered page and the revision required to approve repairs.
  */
 @Remote healthCheck(request: KnowledgeHealthScope): Promise<KnowledgeHealthReport>
 

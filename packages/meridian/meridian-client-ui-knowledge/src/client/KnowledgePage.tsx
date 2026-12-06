@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Button, Checkbox, FileTypeIcon, IconTrashOutline16, IconSettingsOutline16, Input, Pill, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { CollectionId, KnowledgeCollection, KnowledgeDocument, KnowledgeId, KnowledgeKind, KnowledgeQueryMode, KnowledgeSearch, KnowledgeSearchHit } from '@deepseek-ai/dsh-meridian-knowledge/types'
+import type { CollectionId, KnowledgeCollection, KnowledgeDocument, KnowledgeHealthReport, KnowledgeId, KnowledgeKind, KnowledgeQueryMode, KnowledgeSearch, KnowledgeSearchHit } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import { PAGE_SIZE, type KnowledgeFace } from './controller.ts'
 import { DocumentDetail } from './DocumentDetail.tsx'
 import { HealthDialog } from './HealthDialog.tsx'
@@ -28,7 +28,10 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
   const [view, setView] = useState<'list' | 'graph' | 'organization'>('list')
   const [selection, setSelection] = useState<readonly KnowledgeDocument[]>([])
   const [uploadOpen, setUploadOpen] = useState(false)
-  const [healthOpen, setHealthOpen] = useState(false)
+  const [health, setHealth] = useState<{
+    readonly open: boolean
+    readonly initial: { readonly collectionId: CollectionId | undefined; readonly report: Promise<KnowledgeHealthReport> }
+  } | null>(null)
   const [collectionOpen, setCollectionOpen] = useState(false)
   const [trashOpen, setTrashOpen] = useState(false)
   const [guideId, setGuideId] = useState<CollectionId | null>(null)
@@ -39,6 +42,7 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
   useEffect(ensure, [ensure])
   const catalog = state.catalog
   const detail = state.detail
+  const returningFromDetail = health !== null && !health.open && detail !== null && !state.reading && view !== 'organization'
   const collections = catalog?.collections ?? []
   const totalDocuments = collections.reduce((sum, item) => sum + item.documents, 0)
   const readyDocuments = collections.reduce((sum, item) => sum + item.ready, 0)
@@ -89,6 +93,17 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
     setSelection(current => checked && document !== undefined ? [...current, document] : current.filter(item => item.id !== id))
   }
 
+  function showHealth(): void {
+    if (health !== null) {
+      setHealth({ ...health, open: true })
+      return
+    }
+    const { collectionId } = state.request
+    const report = props.scanHealth(collectionId === undefined ? {} : { collectionId })
+    void report.catch((_error: unknown) => undefined) // The dialog reads the original result after mounting.
+    setHealth({ open: true, initial: { collectionId, report } })
+  }
+
   const focusedTitle = state.graph?.nodes.find(node => node.id === state.graphFocus)?.title
   return <div className={css.page} data-knowledge>
     <header className={css.header}>
@@ -96,8 +111,8 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
         {catalog !== null && <p className={css.summary}>{t('summary', { documents: String(totalDocuments), ready: String(readyDocuments), pending: String(totalDocuments - readyDocuments) })}</p>}</div>
       <div className={css.actions}>
         <Button onClick={props.refresh} disabled={state.busy}>{t('refresh')}</Button>
-        <Button disabled={catalog === null || state.busy}
-          onClick={() => { setHealthOpen(true) }}>{t('healthCheck')}</Button>
+        {!returningFromDetail && <Button variant="outline" disabled={catalog === null || state.busy}
+          onClick={showHealth}>{t(health !== null && !health.open ? 'healthResume' : 'healthCheck')}</Button>}
         <Button variant="primary" disabled={catalog === null || collections.length === 0} onClick={() => { setUploadOpen(true) }}>{t('upload')}</Button>
       </div>
     </header>
@@ -216,6 +231,7 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
       {view !== 'organization' && (state.reading ? <aside className={css.detail}><p role="status">{t('loading')}</p></aside>
         : detail !== null && <DocumentDetail
           detail={detail} busy={state.busy} select={select} close={props.closeDetail} parse={props.parse}
+          {...(returningFromDetail ? { returnToHealth: showHealth } : {})}
           classify={() => { setClassification(detail.document) }} buildWiki={() => { setWikiIds([detail.document.id]) }}
           focusGraph={() => { props.closeDetail(); setView('graph'); loadGraph(detail.document.id) }}
           remove={() => { setDeletion({ kind: 'documents', documents: [detail.document] }) }}
@@ -225,8 +241,9 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
       catalog={catalog} initialCollection={state.request.collectionId} upload={props.uploadDocument}
       createBatch={props.createUploadBatch} finishBatch={props.finishUploadBatch} batchStarted={() => { props.closeDetail(); setView('organization') }}
       close={() => { setUploadOpen(false) }} failure={state.failure} t={t} />}
-    {healthOpen && <HealthDialog collections={collections} initialCollection={state.request.collectionId}
-      scan={props.scanHealth} repair={props.repairHealth} busy={state.busy} close={() => { setHealthOpen(false) }} t={t} />}
+    {health !== null && <HealthDialog collections={collections} initial={health.initial} open={health.open}
+      scan={props.scanHealth} repair={props.repairHealth} busy={state.busy} close={() => { setHealth(null) }}
+      openDocument={(id) => { setHealth({ ...health, open: false }); setView('list'); select(id) }} t={t} />}
     {collectionOpen && catalog !== null && <CollectionDialog
       catalog={catalog} busy={state.busy} create={props.createCollection} failure={state.failure} t={t}
       close={() => { setCollectionOpen(false) }} created={(id) => { setCollectionOpen(false); setQuery(''); setSelection([]); setView('list'); setGuideId(id) }} />}

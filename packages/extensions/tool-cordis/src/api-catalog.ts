@@ -1439,8 +1439,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote healthCheck(request: KnowledgeHealthScope): Promise<KnowledgeHealthReport>',
         description: 'Inspect current files and local references across the selected scope without changing library data.',
-        parameters: [{ name: 'request', description: 'optional live collection and findings offset.' }],
-        returns: 'a current findings page and the revision required to approve repairs.',
+        parameters: [{ name: 'request', description: 'optional live collection, findings filter and offset within that filter.' }],
+        returns: 'full-scope counts, a filtered page and the revision required to approve repairs.',
       },
       {
         signature: '@Remote repairHealth(request: KnowledgeHealthRepair): Promise<KnowledgeHealthReport>',
@@ -5479,11 +5479,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeHealthFinding',
-    declaration: 'export interface KnowledgeHealthFinding {\n    readonly id: KnowledgeHealthFindingId;\n    readonly kind: \'broken_link\' | \'missing_citation\' | \'missing_file\' | \'unreadable_document\' | \'orphan_file\';\n    readonly collectionId?: CollectionId;\n    readonly documentId?: KnowledgeId;\n    readonly path: string;\n    readonly target?: string;\n    readonly line?: number;\n    readonly reason?: NonNullable<KnowledgeRead[\'referenceIssues\']>[number][\'reason\'];\n    readonly status?: KnowledgeStatus;\n    readonly repairable: boolean;\n}',
+    declaration: 'export interface KnowledgeHealthFinding {\n    readonly id: KnowledgeHealthFindingId;\n    readonly kind: \'broken_link\' | \'missing_citation\' | \'missing_file\' | \'unreadable_document\' | \'orphan_file\';\n    readonly collectionId?: CollectionId;\n    readonly documentId?: KnowledgeId;\n    readonly title?: string;\n    readonly path: string;\n    readonly target?: string;\n    readonly line?: number;\n    readonly reason?: NonNullable<KnowledgeRead[\'referenceIssues\']>[number][\'reason\'];\n    readonly status?: KnowledgeStatus;\n    readonly repairable: boolean;\n}',
   },
   {
     name: 'KnowledgeHealthFindingId',
     declaration: 'export type KnowledgeHealthFindingId = Branded<\'KnowledgeHealthFindingId\'>;',
+  },
+  {
+    name: 'KnowledgeHealthMode',
+    declaration: 'export type KnowledgeHealthMode = \'all\' | \'repairable\' | \'review\';',
   },
   {
     name: 'KnowledgeHealthRepair',
@@ -5491,7 +5495,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeHealthReport',
-    declaration: 'export interface KnowledgeHealthReport {\n    readonly collectionId?: CollectionId;\n    readonly revision: KnowledgeHealthRevision;\n    readonly collections: number;\n    readonly documents: number;\n    readonly totalFindings: number;\n    readonly findings: readonly KnowledgeHealthFinding[];\n    readonly nextOffset: number | null;\n}',
+    declaration: 'export interface KnowledgeHealthReport {\n    readonly collectionId?: CollectionId;\n    readonly revision: KnowledgeHealthRevision;\n    readonly collections: number;\n    readonly documents: number;\n    readonly totalFindings: number;\n    readonly repairableFindings: number;\n    readonly filteredFindings: number;\n    readonly findings: readonly KnowledgeHealthFinding[];\n    readonly nextOffset: number | null;\n}',
   },
   {
     name: 'KnowledgeHealthRevision',
@@ -5499,7 +5503,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeHealthScope',
-    declaration: 'export interface KnowledgeHealthScope {\n    readonly collectionId?: CollectionId;\n    readonly offset?: number;\n}',
+    declaration: 'export interface KnowledgeHealthScope {\n    readonly collectionId?: CollectionId;\n    readonly mode?: KnowledgeHealthMode;\n    readonly offset?: number;\n}',
   },
   {
     name: 'KnowledgeId',

@@ -48,7 +48,7 @@ Use **Edit classification** to adjust a document's fiscal area and tags. These c
 <a id="check-library-health"></a>
 ## Check library health
 
-In **Knowledge**, select **Health check**, choose one library or **All collections**, and start the check. Review missing local links or citations, unavailable sources and extraction findings. Select the entries to clean up and confirm. DSH removes confirmed broken links from its managed Wiki pages and moves eligible orphaned artifacts to quarantine. Imported pages and original files stay available for manual review. Run another check after correcting findings that require editing a source file.
+In **Knowledge**, select **Health check** to check the current collection. Choose **All collections** or another collection to check that scope. Filter the report to see all findings, items DSH can clean up, or items that need manual review. Open a report entry's document to inspect it, then return to the same report. Select items across filters and pages, review the cleanup plan, and confirm the selected changes. DSH removes confirmed broken links from its managed Wiki pages and moves eligible orphaned artifacts to quarantine. Imported pages and original files stay available for manual review. Run another check after editing a source file.
 
 ## Delete and restore documents
 

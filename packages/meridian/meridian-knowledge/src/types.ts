@@ -465,9 +465,14 @@ export interface KnowledgeRead {
   readonly ingestion?: KnowledgeIngestion
 }
 
-/** Scan a live collection or the complete shared library, with a zero-based findings offset. */
+/** Select all findings, those eligible for cleanup, or those requiring manual review. */
+export type KnowledgeHealthMode = 'all' | 'repairable' | 'review'
+
+/** Scan a live collection or the complete shared library and page its filtered findings. */
 export interface KnowledgeHealthScope {
   readonly collectionId?: CollectionId
+  readonly mode?: KnowledgeHealthMode
+  /** Zero-based offset within the filtered findings. */
   readonly offset?: number
 }
 
@@ -477,6 +482,8 @@ export interface KnowledgeHealthFinding {
   readonly kind: 'broken_link' | 'missing_citation' | 'missing_file' | 'unreadable_document' | 'orphan_file'
   readonly collectionId?: CollectionId
   readonly documentId?: KnowledgeId
+  /** Display title when a document record identifies the finding. */
+  readonly title?: string
   readonly path: string
   readonly target?: string
   readonly line?: number
@@ -485,13 +492,17 @@ export interface KnowledgeHealthFinding {
   readonly repairable: boolean
 }
 
-/** Counts for the full scanned scope and a bounded page of its findings. */
+/** Full-scope counts and a bounded page of findings for the requested filter. */
 export interface KnowledgeHealthReport {
   readonly collectionId?: CollectionId
   readonly revision: KnowledgeHealthRevision
   readonly collections: number
   readonly documents: number
   readonly totalFindings: number
+  /** Number of findings eligible for cleanup across the full scanned scope. */
+  readonly repairableFindings: number
+  /** Number of findings matching the filter before pagination. */
+  readonly filteredFindings: number
   readonly findings: readonly KnowledgeHealthFinding[]
   readonly nextOffset: number | null
 }

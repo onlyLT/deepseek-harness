@@ -7,7 +7,7 @@ import { confinedKnowledgeFile } from './store.ts'
 import type { KnowledgeIndex } from './library-index.ts'
 import type { KnowledgeLinkEdit } from './markdown.ts'
 import type { CollectionId, KnowledgeCollectionDefinition, KnowledgeDocument, KnowledgeHealthFinding, KnowledgeHealthFindingId,
-  KnowledgeHealthReport, KnowledgeHealthRevision, KnowledgeHealthScope, KnowledgeId } from './types.ts'
+  KnowledgeHealthMode, KnowledgeHealthReport, KnowledgeHealthRevision, KnowledgeHealthScope, KnowledgeId } from './types.ts'
 
 interface FileVersion { readonly path: string; readonly version: string }
 type Repair = { kind: 'unlink'; edit: KnowledgeLinkEdit; document: KnowledgeDocument; version: string }
@@ -84,8 +84,10 @@ export async function scanKnowledgeHealth(scan: Scan): Promise<KnowledgeHealthPl
     findings.push({ finding: { ...finding, id: hash(`${key}:${ordinal}`) as KnowledgeHealthFindingId, repairable: repair !== undefined },
       ...(repair === undefined ? {} : { repair }) })
   }
-  const describe = (document: KnowledgeDocument): Pick<Finding, 'collectionId' | 'documentId' | 'path'> =>
-    ({ collectionId: document.collectionId, documentId: document.id, path: document.relativePath.slice(0, 400) })
+  const describe = (document: KnowledgeDocument): Pick<Finding, 'collectionId' | 'documentId' | 'title' | 'path'> => ({
+    collectionId: document.collectionId, documentId: document.id, title: document.title.slice(0, 400),
+    path: document.relativePath.slice(0, 400),
+  })
   const issues = live.referenceDiagnostics()
   let documents = 0
   for (const record of live.records()) {
@@ -151,18 +153,23 @@ export async function scanKnowledgeHealth(scan: Scan): Promise<KnowledgeHealthPl
 }
 
 /**
- * Return a bounded findings page with counts and a version pinned to the complete scan.
+ * Page filtered findings with counts and a version pinned to the complete scan.
  * @param plan - current report and internal actions.
- * @param offset - zero-based findings offset validated by the service.
+ * @param offset - validated zero-based offset within the filtered findings.
  * @param limit - maximum findings per page.
  * @param maxBytes - byte limit for the complete serialized report.
+ * @param mode - filter applied before paging.
  * @returns a report with an explicit continuation when findings remain.
  */
-export function knowledgeHealthPage(plan: KnowledgeHealthPlan, offset: number, limit: number, maxBytes: number): KnowledgeHealthReport {
+export function knowledgeHealthPage(
+  plan: KnowledgeHealthPlan, offset: number, limit: number, maxBytes: number, mode: KnowledgeHealthMode = 'all',
+): KnowledgeHealthReport {
   const { entries: findings, ...summary } = plan
-  const page = findings.slice(offset, offset + limit).map(entry => entry.finding)
-  const result = (): KnowledgeHealthReport => ({ ...summary, totalFindings: findings.length, findings: page,
-    nextOffset: offset + page.length < findings.length ? offset + page.length : null })
+  const repairableFindings = findings.reduce((count, entry) => count + Number(entry.finding.repairable), 0)
+  const filtered = mode === 'all' ? findings : findings.filter(entry => entry.finding.repairable === (mode === 'repairable'))
+  const page = filtered.slice(offset, offset + limit).map(entry => entry.finding)
+  const result = (): KnowledgeHealthReport => ({ ...summary, totalFindings: findings.length, repairableFindings,
+    filteredFindings: filtered.length, findings: page, nextOffset: offset + page.length < filtered.length ? offset + page.length : null })
   while (page.length > 1 && Buffer.byteLength(JSON.stringify(result())) > maxBytes) page.pop()
   if (Buffer.byteLength(JSON.stringify(result())) > maxBytes) throw new Error('One knowledge health finding exceeds maxResponseBytes.')
   return result()

@@ -75,9 +75,6 @@
 .largeModal { width: min(840px, 100%); max-height: calc(100dvh - 48px); }
 .rulePreview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; margin: 8px 0; padding: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font: inherit; font-size: 12px; line-height: 1.7; }
 .dialogContent { min-height: 0; overflow: auto; }
-.healthFindings { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.healthFindings li { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; overflow-wrap: anywhere; }
-.healthFindings strong { font-size: 13px; }
 .form { display: flex; flex-direction: column; gap: 14px; min-width: 0; width: 100%; }
 .form label { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .form label.confirmation { flex-direction: row; align-items: flex-start; }

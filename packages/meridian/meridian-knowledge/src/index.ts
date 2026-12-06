@@ -47,7 +47,7 @@ import type {
   KnowledgeBatch, KnowledgeBatchId, KnowledgeBatchProgress,
   KnowledgeUploadResult, KnowledgeOrganizationQuery, KnowledgeOrganizationPage, KnowledgeOrganizationPhase,
   KnowledgePurgeTarget, KnowledgePurgePreview, KnowledgePurgeRequest,
-  KnowledgeHealthScope, KnowledgeHealthReport, KnowledgeHealthRepair,
+  KnowledgeHealthMode, KnowledgeHealthScope, KnowledgeHealthReport, KnowledgeHealthRepair,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -152,6 +152,8 @@ function tagsOf(tags: readonly string[]): string[] {
   if (tags.length > 100 || tags.some(tag => tag.trim() === '' || tag.length > 200)) throw new Error('Knowledge tags must contain at most 100 nonempty values of at most 200 characters.')
   return [...new Set(tags.map(tag => tag.trim()))]
 }
+
+const knowledgeHealthModes = new Set<KnowledgeHealthMode>(['all', 'repairable', 'review'])
 
 /** Shared knowledge service with serialized metadata changes and confirmed permanent file deletion. */
 export class MeridianKnowledge extends TypertRemoteService {
@@ -269,16 +271,18 @@ export class MeridianKnowledge extends TypertRemoteService {
 
   /**
    * Inspect current files and local references across the selected scope without changing library data.
-   * @param request - optional live collection and findings offset.
-   * @returns a current findings page and the revision required to approve repairs.
+   * @param request - optional live collection, findings filter and offset within that filter.
+   * @returns full-scope counts, a filtered page and the revision required to approve repairs.
    */
   @Remote
   healthCheck(request: KnowledgeHealthScope): Promise<KnowledgeHealthReport> {
     return this.enqueue(async () => {
       const offset = request.offset ?? 0
       if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Knowledge health offset must be a non-negative integer.')
+      const { mode = 'all' } = request
+      if (!knowledgeHealthModes.has(mode)) throw new Error('Unknown knowledge health findings filter.')
       const { plan } = await this.prepareHealth(request)
-      return knowledgeHealthPage(plan, offset, this.config.maxSearchResults, this.config.maxResponseBytes)
+      return knowledgeHealthPage(plan, offset, this.config.maxSearchResults, this.config.maxResponseBytes, mode)
     }, false)
   }
 

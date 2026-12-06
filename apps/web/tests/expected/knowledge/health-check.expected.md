@@ -1,40 +1,41 @@
 - dialog "知识库体检":
   - heading "知识库体检" [level=2]
-  - button "取消":
+  - button "关闭体检":
     - img
   - text: 体检范围
   - combobox "体检范围":
     - option "全部知识库" [selected]
     - option "项目库"
     - option "政策库"
-  - paragraph: 检查本地引用、资料文件和整编产物。
-  - status: 已检查 2 个知识库、3 份资料，发现 2 个问题。
-  - paragraph: 清理会把失效的 Wiki 链接改为普通文本，或隔离无引用的整编产物。原始资料会保留。
+  - button "重新体检"
+  - status: 已检查 2 个知识库、3 份资料。
+  - group "筛选体检结果":
+    - button "全部问题 2 项" [pressed]: 全部问题
+    - button "可清理 1 项": 可清理
+    - button "需人工处理 1 项": 需人工处理
   - checkbox "选择清单中所有可清理项" [checked]
   - text: 选择清单中所有可清理项
   - list:
     - listitem:
       - checkbox "选择失效链接 wiki/<managed-page>.md 不存在的托管页面" [checked]
-      - text: 失效链接
-      - paragraph:
-        - text: 项目库 ·
-        - code: wiki/<managed-page>.md
-        - text: · 第 10 行
+      - strong: 体检测试 Wiki
+      - button "查看资料：体检测试 Wiki": 查看资料
+      - text: 失效链接 项目库 第 10 行
+      - code: wiki/<managed-page>.md
       - paragraph:
         - text: 目标
         - code: 不存在的托管页面
         - text: · 目标尚未收录
     - listitem:
-      - strong: 失效链接
-      - text: 需人工处理
-      - paragraph:
-        - text: 项目库 ·
-        - code: wiki/项目甲.md
-        - text: · 第 10 行
+      - strong: 项目甲
+      - button "查看资料：项目甲": 查看资料
+      - text: 失效链接 需人工处理 项目库 第 10 行
+      - code: wiki/项目甲.md
       - paragraph:
         - text: 目标
         - code: 不存在的原库页面
         - text: · 目标尚未收录
-  - button "取消"
-  - button "重新体检"
-  - button "确认清理"
+  - text: 已选择 1 项
+  - button "清空选择"
+  - button "关闭体检"
+  - button "查看清理方案"

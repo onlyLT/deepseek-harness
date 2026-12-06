@@ -182,7 +182,7 @@ it('initializes a library, lets the Agent propose rules and requires approval be
   expect(tripwire.pageErrors).toEqual([])
 })
 
-it('checks one library or all libraries and removes selected broken links from a managed Wiki', async () => {
+it('automatically checks the selected library and preserves repairs while reviewing other findings', async () => {
   if (scaffold === undefined) throw new Error('Knowledge test Host is not running.')
   const library = scaffold.ctx.meridianKnowledge
   const source = library.search({ query: '项目甲' }).items[0]!
@@ -197,19 +197,29 @@ it('checks one library or all libraries and removes selected broken links from a
   const dialog = page.getByRole('dialog', { name: '知识库体检', exact: true })
   const scope = dialog.getByLabel('体检范围', { exact: true })
   await expect.poll(() => scope.inputValue()).toBe('policies')
-  await dialog.getByRole('button', { name: '开始体检', exact: true }).click()
-  await dialog.getByRole('button', { name: '重新体检', exact: true }).waitFor()
+  await dialog.getByText(/未发现问题/u).waitFor()
   expect(await dialog.getByText('不存在的托管页面', { exact: true }).count()).toBe(0)
 
   await scope.selectOption({ label: '全部知识库' })
-  await dialog.getByRole('button', { name: '开始体检', exact: true }).click()
   await dialog.getByText('不存在的托管页面', { exact: true }).waitFor()
   await dialog.getByText('不存在的原库页面', { exact: true }).waitFor()
+  await dialog.getByRole('button', { name: /^可清理/ }).click()
+  await dialog.getByText('不存在的托管页面', { exact: true }).waitFor()
+  expect(await dialog.getByText('不存在的原库页面', { exact: true }).count()).toBe(0)
   await dialog.getByRole('checkbox', { name: '选择清单中所有可清理项', exact: true }).check()
+  await dialog.getByRole('button', { name: /^需人工处理/ }).click()
+  await dialog.getByText('不存在的原库页面', { exact: true }).waitFor()
+  await dialog.getByRole('button', { name: /^查看资料/ }).click()
+  await panel.locator('[data-knowledge-detail]').getByRole('heading', { name: '项目甲', exact: true, level: 2 }).waitFor()
+  await panel.getByRole('button', { name: '返回体检', exact: true }).click()
+  await dialog.getByRole('button', { name: /^全部问题/ }).click()
+  await dialog.getByText('不存在的托管页面', { exact: true }).waitFor()
   await compareOrRefreshGolden(join(dirname(EXPECTED), 'health-check.expected.md'),
     await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd, { replacements: [[wiki.relativePath, 'wiki/<managed-page>.md']] }), MODE)
+  await dialog.getByRole('button', { name: /^查看清理方案/ }).click()
+  expect((await library.read(wiki.id)).content).toContain('[[不存在的托管页面]]')
   await dialog.getByRole('button', { name: '确认清理', exact: true }).click()
-  await dialog.getByText('清理完成。', { exact: true }).waitFor()
+  await dialog.getByText('已清理 1 项。', { exact: true }).waitFor()
 
   const repaired = await library.read(wiki.id)
   expect(repaired.content).toContain('[[政策乙]]')
