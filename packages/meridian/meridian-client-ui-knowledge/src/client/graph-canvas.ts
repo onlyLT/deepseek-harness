@@ -122,7 +122,8 @@ function createGraph(host: HTMLDivElement): Core {
  * @param props - graph snapshot, focus, selection and pointer actions.
  * @returns the canvas target, availability and viewport controls.
  */
-export function useKnowledgeGraphCanvas({ graph, selected, focus, onSelect, onOpen }: Props): CanvasControls {
+export function useKnowledgeGraphCanvas(props: Props): CanvasControls {
+  const { graph, selected, focus, onSelect, onOpen } = props
   const [host, setHost] = useState<HTMLDivElement | null>(null)
   const [failed, setFailed] = useState(false)
   const instance = useRef<Core | null>(null)
