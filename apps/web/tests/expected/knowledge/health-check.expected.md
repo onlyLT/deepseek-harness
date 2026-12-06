@@ -1,7 +1,6 @@
 - dialog "知识库体检":
   - heading "知识库体检" [level=2]
-  - button "关闭体检":
-    - img
+  - button "关闭体检"
   - text: 体检范围
   - combobox "体检范围":
     - option "全部知识库" [selected]

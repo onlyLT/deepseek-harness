@@ -55,7 +55,7 @@
 .document { display: flex; align-items: flex-start; gap: 12px; padding: 18px 4px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
 .document[data-selected] { background: var(--dsw-alias-button-ghost-active-fill); }
 .rowCheckbox { flex: 0 0 auto; padding-top: 4px; }
-.rowCheckbox > span { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rowCheckbox > span:last-child { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .documentButton { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; border: 0; padding: 0; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; }
 .documentButton strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; line-height: 1.65; }
 .documentButton:hover strong, .textButton:hover { text-decoration: underline; }
