@@ -47,7 +47,9 @@ describe('shipped MCP resource composition', () => {
     try {
       const profile = loadProfile('dsh', name, installAnchor, home)
       const rows = composeEntries([...profile.layers.map(layer => layer.patches), profile.patches])
-      expect(rows.filter(row => row.name === '@deepseek-ai/dsh-mcp-manager')).toEqual(name === 'web' || name === 'sdk'
+      const hasManagerBundle = profile.layers.some(({ packageName }) =>
+        packageName === '@deepseek-ai/dsh-web-app' || packageName === '@deepseek-ai/dsh-sdk-app')
+      expect(rows.filter(row => row.name === '@deepseek-ai/dsh-mcp-manager')).toEqual(hasManagerBundle
         ? [{ id: 'mcp-manager', name: '@deepseek-ai/dsh-mcp-manager', inject: ['credentials'] }]
         : [])
     } finally {

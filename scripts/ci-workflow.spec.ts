@@ -768,6 +768,50 @@ describe('CI workflow', () => {
     expect(observational?.env).toMatchObject({ DSH_GATE_FAIL_FAST: '' })
   })
 
+  it.each([
+    {
+      file: 'ci.yml',
+      jobs: ['node-24', 'node-24-coverage', 'node-24-coverage-report', 'node-24-lint',
+        'node-24-build', 'node-24-consumers', 'node-24-web-snapshot'],
+      verdict: 'all-checks-passed',
+      variable: 'DSH_CI_FAILOVER_LINUX',
+      hosted: 'ubuntu-24.04',
+      enterprise: 'dsh-ubuntu-24-04-16core',
+      selfHosted: ['self-hosted', 'linux', 'x64', 'vm-backup'],
+    },
+    {
+      file: 'ci-windows.yml',
+      jobs: ['windows-publisher', 'windows-build', 'windows-coverage', 'windows-native-tests'],
+      verdict: 'windows-checks-passed',
+      variable: 'DSH_CI_FAILOVER_WINDOWS',
+      hosted: 'windows-2025',
+      enterprise: 'dsh-windows-2025-16core',
+      selfHosted: ['self-hosted', 'dsh-win-ci', 'windows'],
+    },
+  ])('uses standard runners in $file for Meridian fork pull requests', (route) => {
+    const workflow = loadWorkflow(`.github/workflows/${route.file}`)
+    const fork = 'onlyLT/deepseek-harness'
+    const upstream = 'deepseek-harness/deepseek-harness'
+    const meridian = 'meridian-v3'
+    const select = (job: string, repository: string, baseRef: string, mode = '', login = 'maintainer'): unknown => (
+      evaluateRunsOn(workflowJob(workflow, job)['runs-on'], {
+        vars: { [route.variable]: mode },
+        fromJSON: JSON.parse,
+        github: { repository, base_ref: baseRef, event: { pull_request: { user: { login } } } },
+      })
+    )
+    for (const job of route.jobs) {
+      const enterprise = job === 'node-24-coverage-report' ? 'dsh-ubuntu-24-04-8core' : route.enterprise
+      expect(select(job, fork, meridian), job).toBe(route.hosted)
+      expect(select(job, fork, 'master'), job).toBe(enterprise)
+      expect(select(job, upstream, meridian), job).toBe(enterprise)
+      expect(select(job, fork, meridian, 'blacksmith'), job).toMatch(/^blacksmith-/)
+      expect(select(job, fork, meridian, 'selfhosted'), job).toEqual(route.selfHosted)
+      expect(select(job, fork, meridian, 'selfhosted', 'dependabot[bot]'), job).toBe(route.hosted)
+    }
+    expect(select(route.verdict, fork, meridian)).toBe('ubuntu-latest')
+  })
+
   it('runs the darwin unit parity inventory at the coverage lanes\' test budget', () => {
     const coverage = workflowJob(loadWorkflow('.github/workflows/ci.yml'), 'node-24-coverage')
     if (!isRecord(coverage.env) || typeof coverage.env.DSH_COVERAGE_TEST_TIMEOUT_MS !== 'string') {

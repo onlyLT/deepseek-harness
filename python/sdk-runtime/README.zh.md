@@ -38,7 +38,7 @@ Office 技能把渲染、转换和重算交给 [Office 工具](../../packages/do
 
 仓库构建还会物化仅限开发的 `runtime/node/` 载体。它在系统 Node 24.22.3 或更高的 24.x 版本，或 Node 26.13.1 或更高版本上运行 `node runtime/node/runtime-bootstrap.mjs`。系统不会自动选择它，而且 wheel 包与 sdist 均不包含它。
 
-两种载体执行相同的 `dsh` 语法与随附 profile，包括独立的 `sdk-minimal` 配置树，以及包含前端产物的完整 `web` profile。私有 `dsh-python-runtime-closure` manifest（元数据清单）定义打包依赖闭包；不存在 Python 专用 Node 应用或检入的默认 `cordis.yml`。
+两种载体使用相同的 `dsh` 语法，均包含 `sdk`、`sdk-minimal` 和 `web` profile。通过独立的 [Meridian 部署](../../packages/bundle/meridian-app/README.zh.md#use-this-package) 使用 `meridian` profile。私有的 `dsh-python-runtime-closure` 清单定义打包依赖。
 
 ## Python 模块 API
 
