@@ -9,6 +9,7 @@
     - option "政策库"
   - button "重新体检"
   - status: 已检查 2 个知识库、3 份资料。
+  - paragraph: 检查本地资料、引用与托管文件。外部网址和页面锚点未检查。
   - group "筛选体检结果":
     - button "全部问题 2 项" [pressed]: 全部问题
     - button "可清理 1 项": 可清理

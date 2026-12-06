@@ -24,6 +24,7 @@ function bench() {
     parse: vi.fn(async () => success(document)),
     classify: vi.fn(async () => success(document)),
     runWiki: vi.fn(async () => success({ sessionId: 'knowledge-session' })),
+    askKnowledge: vi.fn(async () => success({ sessionId: 'question-session' })),
   }
   const openSession = vi.fn()
   const controller = new KnowledgeController({ remote: { meridianKnowledge: api }, uiWorkspace: { openSession } } as unknown as Context)
@@ -115,13 +116,52 @@ describe('knowledge controller', () => {
     expect(b.state().result.total).toBe(2)
     const olderRead = Promise.withResolvers<ReturnType<typeof success<KnowledgeRead>>>()
     b.api.read.mockReturnValueOnce(olderRead.promise)
-    b.face.select(documentId)
-    b.face.select(otherId)
+    b.face.select(documentId, { line: 2 })
+    b.face.select(otherId, { line: 7 })
     await vi.waitFor(() => { expect(b.state().reading).toBe(false) })
     olderRead.resolve(success({ ...detail, content: 'obsolete' }))
     await olderRead.promise
     expect(b.state().selectedId).toBe(otherId)
     expect(b.state().detail?.content).toBe('')
+    expect(b.state().location).toEqual({ line: 7 })
+    b.controller.dispose()
+  })
+
+  it('keeps evidence during a background read and clears its coordinates when text changes', async () => {
+    const b = bench()
+    const location = { line: 1 }
+    b.face.select(documentId, location)
+    await vi.waitFor(() => { expect(b.state().reading).toBe(false) })
+    const refresh = Promise.withResolvers<ReturnType<typeof success<KnowledgeRead>>>()
+    b.api.read.mockReturnValueOnce(refresh.promise)
+    b.face.refresh()
+    await vi.waitFor(() => { expect(b.api.read).toHaveBeenCalledTimes(2) })
+    expect(b.state()).toMatchObject({ detail, location, reading: false })
+    refresh.resolve(success({ ...detail, content: '更新后的正文' }))
+    await vi.waitFor(() => { expect(b.state().detail?.content).toBe('更新后的正文') })
+    expect(b.state().location).toBeNull()
+    b.controller.dispose()
+  })
+
+  it('clears results and detail when a new collection search fails', async () => {
+    const b = bench()
+    b.face.search({ query: '' })
+    b.face.select(documentId)
+    await vi.waitFor(() => { expect(b.state().result.items).toEqual([document, wiki]) })
+    b.api.search.mockRejectedValueOnce(new Error('search unavailable'))
+    b.face.search({ query: '', collectionId })
+    expect(b.state()).toMatchObject({ request: { collectionId }, result: { items: [], total: 0 }, detail: null })
+    await vi.waitFor(() => { expect(b.state().searchFailure).toBe('search unavailable') })
+    expect(b.state().result.items).toEqual([])
+    b.controller.dispose()
+  })
+
+  it('opens the ordinary chat returned by an explicitly scoped question', async () => {
+    const b = bench()
+    const request = { question: '申报需要哪些材料？', collectionId, documentIds: [documentId] }
+    await b.face.askKnowledge(request)
+    expect(b.api.askKnowledge).toHaveBeenCalledWith(request)
+    expect(b.openSession).toHaveBeenCalledWith('question-session')
     b.controller.dispose()
   })
 

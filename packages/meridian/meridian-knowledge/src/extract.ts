@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
-import type { PDFDocumentProxy, TextItem } from 'pdfjs-dist/types/src/display/api.js'
+import type { PDFDocumentProxy, PDFPageProxy, TextItem } from 'pdfjs-dist/types/src/display/api.js'
 import type { ImageAttachmentLimits, ImageMediaType, SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { OfficeSourceKey, OfficeToPdfRequest, OfficeToPdfResult } from '@deepseek-ai/dsh-office-to-pdf/types'
@@ -15,6 +15,7 @@ export interface ExtractRequest {
   readonly maxBytes: number
   readonly maxChars: number
   readonly maxPages: number
+  readonly minImagePagePercent: number
   readonly signal: AbortSignal
   readonly officeToPdf?: {
     /**
@@ -42,6 +43,7 @@ const visualMediaTypes = new Map<string, ImageMediaType>([
 ])
 const officeExtensions = new Set(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'])
 const scanWarning = 'Pages without selectable text'
+const imagePageWarning = 'Pages with substantial raster images'
 const emptyPdfWarning = 'No selectable PDF text was found'
 const hiddenElements = new Set(['script', 'style', 'noscript', 'template', 'iframe', 'object', 'embed', 'head'])
 const blockElements = new Set(['address', 'article', 'aside', 'blockquote', 'br', 'dd', 'div', 'dl', 'dt', 'figcaption', 'figure', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'tr', 'ul'])
@@ -107,7 +109,59 @@ async function withPdf<T>(bytes: Uint8Array, signal: AbortSignal, use: (pdf: PDF
   }
 }
 
-async function pdfPageText(pdf: PDFDocumentProxy, pageNumber: number, signal: AbortSignal, maxChars: number): Promise<string> {
+type PdfBox = [left: number, bottom: number, right: number, top: number]
+type PdfMatrix = [a: number, b: number, c: number, d: number, e: number, f: number]
+
+function boxArea([left, bottom, right, top]: PdfBox): number {
+  return (right - left) * (top - bottom)
+}
+
+async function hasSubstantialRaster(page: PDFPageProxy, minImagePagePercent: number, signal: AbortSignal): Promise<boolean> {
+  const { AnnotationMode, OPS, Util } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  signal.throwIfAborted()
+  const { fnArray, argsArray } = await page.getOperatorList({ annotationMode: AnnotationMode.DISABLE })
+  signal.throwIfAborted()
+  const pageBox = page.view as PdfBox
+  const minArea = boxArea(pageBox) * (minImagePagePercent / 100)
+  let matrix: PdfMatrix = [1, 0, 0, 1, 0, 0]
+  const saved: PdfMatrix[] = []
+  // PDF image operators paint a unit square in the current transformation.
+  function coversPage(imageMatrix: PdfMatrix): boolean {
+    const [a, b, c, d] = imageMatrix
+    if (Math.abs(a * d - b * c) < minArea) return false
+    const bounds = [Infinity, Infinity, -Infinity, -Infinity]
+    Util.axialAlignedBoundingBox([0, 0, 1, 1], imageMatrix, bounds)
+    const clipped = Util.intersect(pageBox, bounds) as PdfBox | null
+    return clipped !== null && boxArea(clipped) >= minArea
+  }
+  for (const [index, operation] of fnArray.entries()) {
+    const args = argsArray[index]
+    switch (operation) {
+      case OPS.save:
+      case OPS.paintFormXObjectBegin:
+        saved.push(matrix)
+        if (operation === OPS.paintFormXObjectBegin && args[0]) matrix = Util.transform(matrix, args[0]) as PdfMatrix
+        break
+      case OPS.restore:
+      case OPS.paintFormXObjectEnd:
+        matrix = saved.pop() ?? matrix
+        break
+      case OPS.transform:
+        matrix = Util.transform(matrix, args) as PdfMatrix
+        break
+      case OPS.paintImageXObject:
+      case OPS.paintInlineImageXObject:
+      case OPS.paintImageMaskXObject:
+        if (coversPage(matrix)) return true
+        break
+    }
+  }
+  return false
+}
+
+async function pdfPageEvidence(
+  pdf: PDFDocumentProxy, pageNumber: number, { signal, minImagePagePercent }: ExtractRequest, maxChars: number,
+): Promise<{ text: string; visual?: 'missing-text' | 'image' }> {
   signal.throwIfAborted()
   const page = await pdf.getPage(pageNumber)
   try {
@@ -116,11 +170,14 @@ async function pdfPageText(pdf: PDFDocumentProxy, pageNumber: number, signal: Ab
     let body = ''
     // PDF.js returns only text items when marked content is disabled.
     for (const item of content.items as TextItem[]) {
-      if (item.str.trim() === '' && body === '') continue
-      body += (item.str + (item.hasEOL ? '\n' : ' ')).slice(0, maxChars + 1 - body.length)
+      const value = body === '' ? item.str.trimStart() : item.str
+      if (value === '' && body === '') continue
+      body += (value + (item.hasEOL ? '\n' : ' ')).slice(0, maxChars + 1 - body.length)
       if (body.length > maxChars) break
     }
-    return body.trim()
+    const text = body.trim()
+    if (text === '') return { text, visual: 'missing-text' }
+    return await hasSubstantialRaster(page, minImagePagePercent, signal) ? { text, visual: 'image' } : { text }
   } finally { page.cleanup() }
 }
 
@@ -129,10 +186,12 @@ function pdfText(bytes: Uint8Array, request: ExtractRequest): Promise<ExtractRes
     let text = ''
     let truncated = pdf.numPages > request.maxPages
     const blankPages: number[] = []
+    const imagePages: number[] = []
     let hasText = false
     for (let n = 1; n <= Math.min(pdf.numPages, request.maxPages); n += 1) {
-      const body = await pdfPageText(pdf, n, request.signal, request.maxChars)
-      if (body === '') { blankPages.push(n); continue }
+      const { text: body, visual } = await pdfPageEvidence(pdf, n, request, request.maxChars)
+      if (visual === 'missing-text') { blankPages.push(n); continue }
+      if (visual === 'image') imagePages.push(n)
       hasText = true
       if (text.length >= request.maxChars) { truncated = true; continue }
       const next = bounded(`${text}${text ? '\n\n' : ''}## Page ${n}\n\n${body}`, request.maxChars)
@@ -141,9 +200,10 @@ function pdfText(bytes: Uint8Array, request: ExtractRequest): Promise<ExtractRes
     }
     if (!hasText) return { text, status: 'needs-ocr', truncated,
       error: `${emptyPdfWarning} within the extraction limits. Scanned pages require visual recognition.` }
-    return { text, status: 'ready', truncated, ...(blankPages.length === 0 ? {} : {
-      error: `${scanWarning} require visual recognition when scanned: ${blankPages.join(', ')}.`,
-    }) }
+    const warnings: string[] = []
+    if (blankPages.length > 0) warnings.push(`${scanWarning} require visual recognition when scanned: ${blankPages.join(', ')}.`)
+    if (imagePages.length > 0) warnings.push(`${imagePageWarning} require visual recognition alongside selectable text: ${imagePages.join(', ')}.`)
+    return { text, status: 'ready', truncated, ...warnings.length === 0 ? {} : { error: warnings.join(' ') } }
   })
 }
 
@@ -203,7 +263,8 @@ export async function extractDocument(request: ExtractRequest): Promise<ExtractR
 export function needsVisualSource(document: { extension: string; error?: string }): boolean {
   return visualMediaTypes.has(document.extension) || (
     (document.extension === 'pdf' || officeExtensions.has(document.extension)) &&
-    (document.error?.startsWith(scanWarning) === true || document.error?.startsWith(emptyPdfWarning) === true))
+    (document.error?.startsWith(scanWarning) === true || document.error?.startsWith(emptyPdfWarning) === true
+      || document.error?.startsWith(imagePageWarning) === true))
 }
 
 /** Visual pages opened for the lifetime of a single organization task. */
@@ -284,7 +345,7 @@ export async function withVisualSource<T>(
     const pages: number[] = []
     if (pdf.numPages > request.maxPages) throw new Error('Scanned PDF exceeds maxPdfPages; increase the configured limit before retrying.')
     for (let n = 1; n <= pdf.numPages; n += 1) {
-      if (await pdfPageText(pdf, n, request.signal, 1) === '') pages.push(n)
+      if ((await pdfPageEvidence(pdf, n, request, 1)).visual !== undefined) pages.push(n)
     }
     return use({ pages, image: (page, signal) => renderPage(pdf, page, displayName, limits, dpi, signal) })
   })

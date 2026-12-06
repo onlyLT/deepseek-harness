@@ -1,5 +1,5 @@
 /** Shared knowledge browsing and uploads through the real Web Loader, authenticated API, and disk store. */
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, rmdir, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,7 +11,7 @@ import {
   webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
 import { saveFailureShot, ZH_BROWSER_LOCALE } from './support.ts'
-import { KnowledgeImageModel, KnowledgeIngestionModel, KnowledgeRulesModel } from './fixtures/knowledge-ingestion-model.ts'
+import { KnowledgeImageModel, KnowledgeIngestionModel, KnowledgeQuestionModel, KnowledgeRulesModel } from './fixtures/knowledge-ingestion-model.ts'
 
 const EXPECTED = fileURLToPath(new URL('./expected/knowledge/details.expected.md', import.meta.url))
 const EVIDENCE_ROOT = fileURLToPath(new URL('../../../.playwright-mcp/knowledge/', import.meta.url))
@@ -211,6 +211,7 @@ it('automatically checks the selected library and preserves repairs while review
   await dialog.getByText('不存在的原库页面', { exact: true }).waitFor()
   await dialog.getByRole('button', { name: /^查看资料/ }).click()
   await panel.locator('[data-knowledge-detail]').getByRole('heading', { name: '项目甲', exact: true, level: 2 }).waitFor()
+  await panel.getByRole('region', { name: '原文定位' }).getByText('另见 [[不存在的原库页面]]。', { exact: true }).waitFor()
   await panel.getByRole('button', { name: '返回体检', exact: true }).click()
   await dialog.getByRole('button', { name: /^全部问题/ }).click()
   await dialog.getByText('不存在的托管页面', { exact: true }).waitFor()
@@ -326,13 +327,70 @@ it('permanently deletes only confirmed recycle-bin files and collections from lo
   expect(tripwire.pageErrors).toEqual([])
 })
 
+it('switches search fields, copies source evidence and asks from the selected policy', async () => {
+  if (scaffold === undefined) throw new Error('Knowledge test Host is not running.')
+  const host = scaffold.ctx
+  const [project] = host.meridianKnowledge.search({ query: '项目甲' }).items
+  const [policy] = host.meridianKnowledge.search({ query: '政策乙' }).items
+  if (project === undefined || policy === undefined) throw new Error('The knowledge question fixtures are missing.')
+  host.llm.registerAdapter(['knowledge-question-test'], new KnowledgeQuestionModel(policy.id, project.id))
+  await host.agentDefaultModel.saveSelection({ provider: 'knowledge-question-test', model: 'question' })
+
+  const panel = page.locator('[data-knowledge]')
+  const collections = panel.getByRole('navigation', { name: '知识库目录' })
+  await collections.getByRole('button', { name: /^项目库/ }).click()
+  await panel.getByRole('checkbox', { name: '选择 项目甲', exact: true }).check()
+  await collections.getByRole('button', { name: /^政策库/ }).click()
+  await panel.getByRole('checkbox', { name: '选择 政策乙', exact: true }).waitFor()
+  expect(await panel.getByRole('checkbox', { name: '选择 项目甲', exact: true }).count()).toBe(0)
+  const ask = panel.getByRole('button', { name: '问知识库', exact: true })
+  await ask.click()
+  await panel.getByText('本次提问将检索「政策库」', { exact: true }).waitFor()
+  await ask.click()
+
+  const fields = panel.getByLabel('检索范围', { exact: true })
+  const query = panel.getByRole('searchbox')
+  await fields.selectOption('title')
+  await query.fill('特殊依据词')
+  const submit = panel.getByRole('button', { name: '搜索', exact: true })
+  await submit.click()
+  await expect.poll(() => panel.locator('[data-knowledge-document]').count()).toBe(0)
+  await expect.poll(() => submit.isEnabled()).toBe(true)
+  await fields.selectOption('all')
+  await panel.getByRole('button', { name: '查看 政策乙', exact: true }).click()
+  const detail = panel.locator('[data-knowledge-detail]')
+  const evidence = detail.getByRole('region', { name: '原文定位' })
+  await evidence.getByText('特殊依据词：项目申报应附绩效目标。', { exact: true }).waitFor()
+  await evidence.getByText('第 8 行', { exact: true }).waitFor()
+  await mkdir(EVIDENCE_ROOT, { recursive: true })
+  const workbenchEvidence = await mkdtemp(join(EVIDENCE_ROOT, 'workbench-'))
+  await page.screenshot({ path: join(workbenchEvidence, 'source-passage.png'), animations: 'disabled' })
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await evidence.getByRole('button', { name: '复制引用', exact: true }).click()
+  await evidence.getByText('已复制', { exact: true }).waitFor()
+  expect((await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\r\n', '\n'))
+    .toContain('政策乙 · 第 8 行\nwiki/政策乙.md\n\n特殊依据词：项目申报应附绩效目标。')
+  await detail.getByRole('button', { name: '关闭资料详情', exact: true }).click()
+
+  await panel.getByRole('checkbox', { name: '选择 政策乙', exact: true }).check()
+  await ask.click()
+  await panel.getByText('本次提问使用已选的 1 份资料', { exact: true }).waitFor()
+  await panel.getByLabel('你的问题', { exact: true }).fill('申报要附什么材料？')
+  await compareOrRefreshGolden(join(dirname(EXPECTED), 'scoped-question.expected.md'),
+    await captureStableAria(page, '[data-knowledge]', scaffold.workspaceCwd), MODE)
+  await page.screenshot({ path: join(workbenchEvidence, 'scoped-question.png'), animations: 'disabled' })
+  await panel.getByRole('button', { name: '开始提问', exact: true }).click()
+  await page.getByText('项目申报应附绩效目标。依据《政策乙》第 8 行。', { exact: true }).waitFor()
+  expect(tripwire.pageErrors).toEqual([])
+})
+
 it('searches imported Wiki text and follows cross-collection references in both directions', async () => {
   const panel = page.locator('[data-knowledge]')
   await search(page, '特殊依据词')
   await expect.poll(() => panel.locator('[data-knowledge-document]').count()).toBe(1)
   await panel.getByRole('button', { name: '查看 政策乙', exact: true }).click()
   const detail = page.locator('[data-knowledge-detail]')
-  await detail.getByText('特殊依据词：项目申报应附绩效目标。', { exact: true }).waitFor()
+  await detail.getByRole('region', { name: '原文定位' }).getByText('特殊依据词：项目申报应附绩效目标。', { exact: true }).waitFor()
   await detail.getByRole('heading', { name: '引用此资料', exact: true }).waitFor()
   await detail.getByRole('button', { name: '项目甲', exact: true }).waitFor()
   if (scaffold === undefined) throw new Error('Knowledge test Host stopped unexpectedly.')
@@ -573,6 +631,41 @@ it('skips renamed local originals and duplicate batch uploads and shows every fi
   expect(tripwire.pageErrors).toEqual([])
 })
 
+it('keeps uploaded originals and retries their organization after a queue write failure', async () => {
+  const { ctx: host } = await bootWithAutomaticOrganization()
+  const foreign = host.meridianKnowledge.search({ query: '项目甲' }).items[0]!
+  host.llm.registerAdapter(['knowledge-queue-retry-test'], new KnowledgeIngestionModel(foreign.id))
+  await host.agentDefaultModel.saveSelection({ provider: 'knowledge-queue-retry-test', model: 'organization' })
+  const queue = join(dataDir, 'ingestions.json')
+  // A directory at the registry path blocks only replacement of the queue file in this store.
+  await mkdir(queue)
+  const names = ['批次原件甲', '批次原件乙']
+  await page.getByRole('button', { name: /^项目库/u }).click()
+  await page.getByRole('button', { name: '上传资料', exact: true }).click()
+  const upload = page.getByRole('dialog', { name: '上传原始资料', exact: true })
+  await upload.getByLabel('存入知识库', { exact: true }).selectOption('policies')
+  await upload.getByLabel('选择文件', { exact: true }).setInputFiles(names.map(name => ({
+    name: `${name}.txt`, mimeType: 'text/plain', buffer: Buffer.from(`${name}的虚构年度计划。\n`),
+  })))
+  await upload.getByRole('button', { name: '上传并整编', exact: true }).click()
+  for (const name of names) {
+    await upload.getByRole('status').getByText(`「${name}.txt」已保存，自动整编排队失败`, { exact: false }).waitFor()
+    expect(host.meridianKnowledge.search({ query: name, kind: 'source' }).items).toHaveLength(1)
+  }
+  expect(host.meridianKnowledge.batches({}).items[0]).toMatchObject({ uploadedFiles: 2, skippedFiles: 0, pending: 2 })
+  await rmdir(queue)
+  await upload.getByRole('button', { name: '前往整编中心重试', exact: true }).click()
+  await upload.waitFor({ state: 'hidden' })
+  const center = page.locator('[data-knowledge-organization]')
+  await center.getByRole('heading', { name: '整编中心', exact: true }).waitFor()
+  const batches = center.locator('[data-knowledge-batches]')
+  await batches.locator('summary').click()
+  await batches.getByRole('button', { name: '处理未完成项', exact: true }).click()
+  await expect.poll(() => host.meridianKnowledge.batches({}).items[0]?.completed).toBe(2)
+  expect(host.meridianKnowledge.batches({}).items[0]).toMatchObject({ uploadedFiles: 2, skippedFiles: 0, unfinishedUploads: 0 })
+  expect(tripwire.pageErrors).toEqual([])
+})
+
 it('automatically organizes an upload and adds a cited Wiki to search and the collection index', async () => {
   const { ctx: host, workspaceCwd } = await bootWithAutomaticOrganization()
   const foreign = host.meridianKnowledge.search({ query: '项目甲' }).items[0]!
@@ -682,7 +775,7 @@ it('shares parsed uploads across authenticated browsers and retains originals af
   await search(secondPage, '共享检索验证词')
   await expect.poll(() => secondPage.locator('[data-knowledge-document]').count()).toBe(1)
   await secondPage.locator('[data-knowledge-document]').getByRole('button').first().click()
-  await secondPage.locator('[data-knowledge-detail]').getByText(uploadText.trim(), { exact: true }).waitFor()
+  await secondPage.getByRole('region', { name: '原文定位' }).getByText(uploadText.trim(), { exact: true }).waitFor()
   await classifySelected(secondPage)
   const sourceHref = await secondPage.locator('[data-knowledge-detail]').getByRole('link', { name: '下载原文件', exact: true }).getAttribute('href')
   if (sourceHref === null || scaffold === undefined) throw new Error('Uploaded source has no authenticated download URL.')
@@ -730,7 +823,7 @@ it('shares parsed uploads across authenticated browsers and retains originals af
   await search(page, '共享检索验证词')
   await expect.poll(() => page.locator('[data-knowledge-document]').count()).toBe(1)
   await page.locator('[data-knowledge-document]').getByRole('button').first().click()
-  await page.locator('[data-knowledge-detail]').getByText(uploadText.trim(), { exact: true }).waitFor()
+  await page.getByRole('region', { name: '原文定位' }).getByText(uploadText.trim(), { exact: true }).waitFor()
   expect(await readFile(original, 'utf8')).toBe(uploadText)
   expect(await readFile(projectPath, 'utf8')).toBe(projectText)
   expect(await readFile(policyPath, 'utf8')).toBe(policyText)

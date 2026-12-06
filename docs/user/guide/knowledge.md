@@ -6,7 +6,9 @@ The Meridian sidebar's **Knowledge** page holds original files and Wiki pages fo
 
 ## Find and read documents
 
-Switch between **Document list**, **Knowledge graph** and **Organization center** at the top of the page. Choose a collection, enter a keyword, and select **Search**. Filters narrow results by original or Wiki, fiscal area, and file format. Open a result in the right-hand drawer to read its available text, inspect its sources and backlinks, or download the original file. Close the drawer with its button or Escape.
+Choose a collection from the sidebar or search across all collections. Use **Search scope** to switch between the full index and titles or filenames. Enter a keyword or a recorded policy number, then select **Search**. Filters narrow results by original or Wiki, fiscal area, and file format. The view selector opens the document list, knowledge graph, or organization center.
+
+Open a result in the right-hand drawer to see the matched passage with its page or line number when available. Use **Copy citation** to reuse the passage and its location. The drawer also shows available source text, links, backlinks, and the original download. When a current policy record supplies a document number, issuing authority, issue date, or statement of validity, the drawer shows those fields as recorded in the material. Verify a policy's current effect against the official publication before citing it as in force.
 
 Use **Sort by** in the document list to order by relevance, name, update time, file size or extraction status. Name, update time and size support both directions. Sorting covers every result in the current filters before pagination, and changing the order returns to the first page. Update time describes the document record, not a policy's issue date.
 
@@ -22,6 +24,10 @@ The status distinguishes a saved original from searchable text:
 An error in a Markdown page's YAML metadata does not discard its body. The page remains searchable with a warning; fix the metadata in its original directory and refresh the library to re-read it.
 
 Choose **All terms**, **Any term** or **Exact phrase** for multiword searches. Results show the matched line and section. Coverage includes every document in the current filters, including unavailable or warned text; a zero-match result with incomplete coverage does not mean that the library contains no relevant evidence.
+
+## Ask the knowledge library
+
+Select **Ask the knowledge base** and enter a question to start a chat using the current collection. With **All collections** selected, the question can use all shared collections. To restrict the question to specific documents, select their checkboxes first. Review the displayed scope before submitting. The Agent can read evidence in that scope and is instructed to cite document titles and available page or line numbers. Open the original to verify important quotations and figures.
 
 ## Configure collection guidance
 
@@ -41,14 +47,16 @@ Click **New collection** above the collection list, enter a unique name of up to
 
 Select **Upload documents**, choose a collection, and select one or more files. **Upload and organize** saves each original on the server, attempts text extraction, and queues eligible files. For multiple files, **Use subagents for batch organization** is checked by default. Each subagent handles one document within the server concurrency limit (default three). The center’s **Upload batches and progress** section shows admitted and duplicate-skipped files, progress and specific failures; **Process unfinished items** retries only unfinished eligible documents and preserves successful results. Partial uploads retain accepted files and show how many were not uploaded. Before admission, DSH compares original file contents across all live collections, including mounted local libraries. Identical files are skipped even after renaming, and the upload result identifies the existing collection and title. The same filename with different contents can be admitted. DSH records each new original’s upload time separately from its modification time. Cards and details show it; older missing times remain marked as unrecorded. The dialog shows the configured per-file limit. Check each resulting status before treating its content as searchable.
 
-DSH reads text, Markdown, CSV/TSV, JSON, XML, HTML, and selectable PDF text locally. For supported images and scanned PDF pages, it gives the configured vision-capable model image input. The resulting Wiki identifies model recognition as its source of interpretation. Word, Excel, and PowerPoint extraction uses the server's Office-to-PDF provider when available. Check extraction warnings and generated content against the original when exact wording matters.
+If an original is saved and its organization job cannot be queued, open **Organization center** to retry organization for that document. The other files in the upload can continue.
+
+DSH reads text, Markdown, CSV/TSV, JSON, XML, HTML, and selectable PDF text locally. It sends supported images and detected visual PDF pages to the configured vision-capable model. This includes pages where a large scanned image appears alongside selectable text. The resulting Wiki identifies content drawn from model recognition. For an older PDF with missing visual content, extract it again before retrying organization. Word, Excel, and PowerPoint extraction uses the server's Office-to-PDF provider when available. Check extraction warnings and generated content against the original when exact wording matters.
 
 Use **Edit classification** to adjust a document's fiscal area and tags. These changes belong to the shared library; they do not rewrite a mounted original.
 
 <a id="check-library-health"></a>
 ## Check library health
 
-In **Knowledge**, select **Health check** to check the current collection. Choose **All collections** or another collection to check that scope. Filter the report to see all findings, items DSH can clean up, or items that need manual review. Open a report entry's document to inspect it, then return to the same report. Select items across filters and pages, review the cleanup plan, and confirm the selected changes. DSH removes confirmed broken links from its managed Wiki pages and moves eligible orphaned artifacts to quarantine. Imported pages and original files stay available for manual review. Run another check after editing a source file.
+In **Knowledge**, select **Health check** to check the current collection. Choose **All collections** or another collection to check that scope. The report covers local documents, references, and managed files. It skips external websites and page anchors. Open a finding to inspect its document and location, then return to the same report. Select items across filters and pages, review the cleanup plan, and confirm the selected changes. DSH removes confirmed broken links from its managed Wiki pages and moves eligible orphaned artifacts to quarantine. The receipt shows completed changes and any items that need another attempt. Imported pages and original files stay available for manual review. Run another check after editing a source file.
 
 ## Delete and restore documents
 

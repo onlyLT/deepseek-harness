@@ -254,7 +254,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       const linksOffset = integer(args.links_offset ?? 0, 'links_offset', 0)
       const backlinksOffset = integer(args.backlinks_offset ?? 0, 'backlinks_offset', 0)
       const unresolvedOffset = integer(args.unresolved_offset ?? 0, 'unresolved_offset', 0)
-      const result = await library.read(documentId(args.id))
+      const result = await library.readForAgent(documentId(args.id), exec.agent?.session.id)
       exec.signal.throwIfAborted()
       const lines = result.content.split('\n')
       if (args.start_line !== undefined) {

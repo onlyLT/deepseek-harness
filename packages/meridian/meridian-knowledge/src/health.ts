@@ -28,7 +28,7 @@ interface Scan {
   readonly signal: AbortSignal
 }
 
-/** Complete diagnostics and private repair data retained only for the current operation. */
+/** Complete diagnostics and private repair data for one scan revision. */
 export interface KnowledgeHealthPlan {
   readonly collectionId?: CollectionId
   readonly revision: KnowledgeHealthRevision

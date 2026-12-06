@@ -1,4 +1,4 @@
-/** Shared fiscal sources, extracted text, cited Wiki pages, and ordinary Agent Wiki runs. */
+/** Shared fiscal sources, extracted text, cited Wiki pages, and logged knowledge Agent runs. */
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdir, open, realpath, rm, unlink } from 'node:fs/promises'
@@ -29,6 +29,7 @@ import { KnowledgeIngestions, type IngestionOutcome } from './ingestions.ts'
 import { ingestionLog } from './ingestion-log.ts'
 import { KnowledgeBatches } from './batches.ts'
 import { KnowledgePurge } from './purge.ts'
+import { composeKnowledgeQuestion, knowledgeQuestionPrompt, type KnowledgeQuestionScope } from './question.ts'
 import { knowledgeHealthPage, missingKnowledgeFile, quarantineKnowledgeFile, scanKnowledgeHealth,
   selectHealthRepairs, type KnowledgeHealthPlan } from './health.ts'
 import { KnowledgeFingerprints } from './duplicates.ts'
@@ -36,7 +37,7 @@ import { KnowledgeCollectionResources, starterRules } from './collection-resourc
 import { markdownBody } from './markdown.ts'
 import { confinedKnowledgeFile, isWithinKnowledgeRoot, KnowledgeStore, type KnowledgeRemovals, type StoredKnowledge } from './store.ts'
 import type {
-  CollectionId, KnowledgeCatalog, KnowledgeClassification, KnowledgeCollectionCreate, KnowledgeCollectionDefinition,
+  CollectionId, KnowledgeAsk, KnowledgeCatalog, KnowledgeClassification, KnowledgeCollectionCreate, KnowledgeCollectionDefinition,
   KnowledgeDocument, KnowledgeGraph, KnowledgeGraphQuery,
   KnowledgeId, KnowledgeRead, KnowledgeSearch, KnowledgeSearchResult, KnowledgeUpload, KnowledgeWikiRun,
   KnowledgeWikiRunResult, KnowledgeWikiWrite, KnowledgeTrash, KnowledgeCollectionGuide, KnowledgeCollectionSettings,
@@ -47,7 +48,7 @@ import type {
   KnowledgeBatch, KnowledgeBatchId, KnowledgeBatchProgress,
   KnowledgeUploadResult, KnowledgeOrganizationQuery, KnowledgeOrganizationPage, KnowledgeOrganizationPhase,
   KnowledgePurgeTarget, KnowledgePurgePreview, KnowledgePurgeRequest,
-  KnowledgeHealthMode, KnowledgeHealthScope, KnowledgeHealthReport, KnowledgeHealthRepair,
+  KnowledgeHealthMode, KnowledgeHealthScope, KnowledgeHealthReport, KnowledgeHealthRepair, KnowledgeHealthRepairResult,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -71,6 +72,8 @@ export interface Config {
   readonly maxTextCharacters: number
   /** Maximum PDF pages considered during one parse. */
   readonly maxPdfPages: number
+  /** Minimum page area percentage for one raster image to request recognition alongside selectable text. */
+  readonly pdfVisionMinImagePagePercent: number
   /** Preferred scan rendering resolution before attachment limits are applied. */
   readonly pdfVisionDpi: number
   /** Maximum combined source and owned document count. */
@@ -115,6 +118,7 @@ export const Config: z<Partial<Config>, Config> = z.object({
   maxUploadBytes: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(100 * 1024 * 1024),
   maxTextCharacters: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(500_000),
   maxPdfPages: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(500),
+  pdfVisionMinImagePagePercent: z.natural().min(1).max(100).default(25),
   pdfVisionDpi: z.natural().min(1).max(600).default(180),
   maxDocuments: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(30_000),
   maxSearchResults: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(100),
@@ -169,11 +173,13 @@ export class MeridianKnowledge extends TypertRemoteService {
   private readonly stored = new Map<KnowledgeId, StoredKnowledge>()
   private readonly lifetime = new AbortController()
   private operationTail: Promise<void> = Promise.resolve()
+  private healthPlan: KnowledgeHealthPlan | undefined
   private dataRoot = ''
   private resources!: KnowledgeCollectionResources
   private uploadBatches!: KnowledgeBatches
   private purge!: KnowledgePurge
   private readonly batchParents = new Map<KnowledgeBatchId, { handle: Promise<AgentHandle>; users: number }>()
+  private readonly questionDocuments = new Map<SessionId, (id: KnowledgeId) => boolean>()
   private readonly delegations = new Map<KnowledgeId, {
     parent: Agent
     started: (sessionId: SessionId) => Promise<void>
@@ -270,8 +276,8 @@ export class MeridianKnowledge extends TypertRemoteService {
   }
 
   /**
-   * Inspect current files and local references across the selected scope without changing library data.
-   * @param request - optional live collection, findings filter and offset within that filter.
+   * Inspect current files and local references, or page a retained scan for the supplied revision.
+   * @param request - optional live collection, observed revision, findings filter and offset.
    * @returns full-scope counts, a filtered page and the revision required to approve repairs.
    */
   @Remote
@@ -281,7 +287,13 @@ export class MeridianKnowledge extends TypertRemoteService {
       if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Knowledge health offset must be a non-negative integer.')
       const { mode = 'all' } = request
       if (!knowledgeHealthModes.has(mode)) throw new Error('Unknown knowledge health findings filter.')
-      const { plan } = await this.prepareHealth(request)
+      const retained = this.healthPlan
+      if (retained !== undefined && retained.revision === request.revision && retained.collectionId === request.collectionId) {
+        return knowledgeHealthPage(retained, offset, this.config.maxSearchResults, this.config.maxResponseBytes, mode)
+      }
+      const { plan, loaded, unavailable } = await this.prepareHealth(request)
+      if (unavailable.length === 0) this.publishRecords(loaded)
+      this.healthPlan = plan
       return knowledgeHealthPage(plan, offset, this.config.maxSearchResults, this.config.maxResponseBytes, mode)
     }, false)
   }
@@ -289,31 +301,74 @@ export class MeridianKnowledge extends TypertRemoteService {
   /**
    * Apply explicitly selected repairs from a current health report. Previous Wiki revisions and quarantined bytes are retained.
    * @param request - scope, observed revision and selected repairable findings.
-   * @returns the first page of findings remaining after a fresh scan.
+   * @returns committed cleanup counts, any quarantine path, and independent directory and report refresh outcomes.
    */
   @Remote
-  repairHealth(request: KnowledgeHealthRepair): Promise<KnowledgeHealthReport> {
+  repairHealth(request: KnowledgeHealthRepair): Promise<KnowledgeHealthRepairResult> {
     return this.enqueue(async () => {
       const { plan, live } = await this.prepareHealth(request)
       const { edits, files, quarantine } = selectHealthRepairs(plan, request.revision, request.findingIds)
+      this.healthPlan = undefined
+      let cleanedLinks = 0
+      let quarantinedFiles = 0
       for (const [id, changes] of edits) {
-        this.lifetime.signal.throwIfAborted()
-        const record = live.get(id)
-        if (record === undefined) throw new Error('Wiki page changed before repair; rescan the knowledge library.')
-        let content = record.content
-        for (const { start, end, replacement } of [...changes].sort((left, right) => right.start - left.start)) {
-          content = content.slice(0, start) + replacement + content.slice(end)
+        if (this.lifetime.signal.aborted) break
+        try {
+          const record = live.get(id)
+          if (record === undefined) throw new Error('Wiki page changed before repair; rescan the knowledge library.')
+          let content = record.content
+          for (const { start, end, replacement } of [...changes].sort((left, right) => right.start - left.start)) {
+            content = content.slice(0, start) + replacement + content.slice(end)
+          }
+          await this.saveWikiRevision(record.document, markdownBody(content).trim(), record.sourceIds)
+          cleanedLinks += changes.length
+        } catch (error) {
+          this.ctx.logger.warn('Knowledge health could not clean Wiki %s: %s', id, diagnostic(error))
         }
-        await this.saveWikiRevision(record.document, markdownBody(content).trim(), record.sourceIds)
       }
       for (const file of files) {
-        this.lifetime.signal.throwIfAborted()
-        await quarantineKnowledgeFile(this.dataRoot, file, quarantine)
+        if (this.lifetime.signal.aborted) break
+        try {
+          await quarantineKnowledgeFile(this.dataRoot, file, quarantine)
+          quarantinedFiles += 1
+        } catch (error) {
+          this.ctx.logger.warn('Knowledge health could not quarantine %s: %s', file.path, diagnostic(error))
+        }
       }
+      return this.healthRepairResult(request, cleanedLinks, quarantinedFiles, quarantine)
+    }, false)
+  }
+
+  private async healthRepairResult(request: KnowledgeHealthRepair, cleanedLinks: number, quarantinedFiles: number,
+    quarantine: string): Promise<KnowledgeHealthRepairResult> {
+    let plan: KnowledgeHealthPlan | undefined
+    try {
       const checked = await this.prepareHealth(request)
       if (checked.unavailable.length === 0) this.publishRecords(checked.loaded)
-      return knowledgeHealthPage(checked.plan, 0, this.config.maxSearchResults, this.config.maxResponseBytes)
-    })
+      plan = checked.plan
+    } catch (error) {
+      this.ctx.logger.warn('Knowledge health could not refresh the report: %s', diagnostic(error))
+    }
+    let indexUpdated = false
+    try {
+      await this.updateCollectionIndexes()
+      indexUpdated = true
+    } catch (error) {
+      this.ctx.logger.warn('Knowledge health could not refresh the collection directory: %s', diagnostic(error))
+    }
+    const receipt = { cleanedLinks, quarantinedFiles, notCleaned: request.findingIds.length - cleanedLinks - quarantinedFiles,
+      indexUpdated, ...(quarantinedFiles === 0 ? {} : { quarantinePath: `health-quarantine/${quarantine}` }) }
+    let report: KnowledgeHealthReport | null = null
+    if (plan !== undefined) {
+      const receiptBytes = Buffer.byteLength(JSON.stringify({ ...receipt, report: null })) - 'null'.length
+      try {
+        report = knowledgeHealthPage(plan, 0, this.config.maxSearchResults, this.config.maxResponseBytes - receiptBytes)
+        this.healthPlan = plan
+      } catch (error) {
+        this.ctx.logger.warn('Knowledge health could not return the refreshed report: %s', diagnostic(error))
+      }
+    }
+    return { ...receipt, report }
   }
 
   private async prepareHealth(scope: KnowledgeHealthScope): Promise<{
@@ -518,16 +573,17 @@ export class MeridianKnowledge extends TypertRemoteService {
   }
 
   /**
-   * Search filenames, titles, categories, tags, and admitted full text.
+   * Search titles and filenames, or include categories, tags, policy numbers and admitted full text.
    * @param request - query, filters, result order, and bounded pagination.
    * @returns matching document metadata and total count.
    */
   @Remote
   search(request: KnowledgeSearch): KnowledgeSearchResult {
     if (request.collectionId !== undefined) this.requireCollection(request.collectionId)
+    const policyMatches = request.field === 'title' ? undefined : this.organization.matchingPolicyNumbers(request.query, request.collectionId)
     return this.index.search({ ...request, mode: request.mode ?? 'all' }, this.responseBytes(request.maxBytes),
-      document => ({ ...document, curationState: this.organization.state(document.id),
-        ...this.progress(document.id) }))
+      document => ({ ...document, ...this.organization.metadata(document.id), ...this.progress(document.id) }),
+      policyMatches)
   }
 
   /**
@@ -642,7 +698,7 @@ export class MeridianKnowledge extends TypertRemoteService {
   generateCollectionRules(id: CollectionId, signal: AbortSignal): Promise<KnowledgeWikiRunResult> {
     return this.enqueue(async () => {
       this.requireCollection(id)
-      const handle = await this.startKnowledgeRun(rulesPrompt(id), AbortSignal.any([signal, this.lifetime.signal]), undefined, id)
+      const handle = await this.startKnowledgeRun(rulesPrompt(id), AbortSignal.any([signal, this.lifetime.signal]), { ruleCollection: id })
       return { sessionId: handle.agent.session.id }
     })
   }
@@ -811,12 +867,27 @@ export class MeridianKnowledge extends TypertRemoteService {
   /**
    * Read extracted text and resolved Wiki references without calling a model.
    * @param id - indexed document identity.
-   * @returns text, metadata, outgoing references, and backlinks.
+   * @returns text, current policy metadata when available, outgoing references, and backlinks.
    */
   @Remote
   read(id: KnowledgeId): Promise<KnowledgeRead> {
-    return Promise.resolve({ ...this.index.read(id),
-      ...this.progress(id) })
+    const detail = this.index.read(id)
+    const { policy } = this.organization.metadata(id)
+    return Promise.resolve({ ...detail, ...this.progress(id), ...(policy === undefined ? {} : { policy }) })
+  }
+
+  /**
+   * Read knowledge for an Agent, limiting link results to the question's registered source scope.
+   * @param id - indexed document identity, already permitted by the Agent's tool policy.
+   * @param sessionId - live Session identity when the call belongs to an Agent.
+   * @returns the source body and in-scope reference metadata.
+   */
+  async readForAgent(id: KnowledgeId, sessionId: SessionId | undefined): Promise<KnowledgeRead> {
+    const permits = sessionId === undefined ? undefined : this.questionDocuments.get(sessionId)
+    const result = await this.read(id)
+    if (permits === undefined) return result
+    return { ...result, links: result.links.filter(document => permits(document.id)),
+      backlinks: result.backlinks.filter(document => permits(document.id)) }
   }
 
   /**
@@ -827,7 +898,9 @@ export class MeridianKnowledge extends TypertRemoteService {
   @Remote
   graph(request: KnowledgeGraphQuery): KnowledgeGraph {
     if (request.collectionId !== undefined) this.requireCollection(request.collectionId)
-    return this.index.graph(request)
+    const policyMatches = request.field === 'title' || request.query === undefined
+      ? undefined : this.organization.matchingPolicyNumbers(request.query, request.collectionId)
+    return this.index.graph(request, policyMatches)
   }
 
   /**
@@ -933,7 +1006,7 @@ export class MeridianKnowledge extends TypertRemoteService {
   /**
    * Preserve one original upload, extract available text, and queue organization for supported sources.
    * @param request - collection, leaf filename, and canonical base64 bytes.
-   * @returns added metadata or an existing byte-identical document; duplicates create no file or organization task.
+   * @returns added metadata with any queue admission error, or the existing document for a byte-identical duplicate.
    */
   @Remote
   upload(request: KnowledgeUpload): Promise<KnowledgeUploadResult> {
@@ -968,11 +1041,12 @@ export class MeridianKnowledge extends TypertRemoteService {
       const record = await this.extracted({ document, path: file.path, content: '', sourceIds: [] }, bytes)
       await this.commit(record, file.fileRelative)
       if (request.batchId !== undefined) await this.uploadBatches.add(request.batchId, id)
+      const result: KnowledgeUploadResult = { ...record.document, disposition: 'added' }
       if (this.config.autoOrganizeUploads && this.canOrganize(record.document)) {
         try { await this.scheduleOrganization(id) }
-        catch (error) { throw new Error(`Original saved, but automatic organization could not be queued: ${diagnostic(error)}`) }
+        catch (error) { return { ...result, organizationError: diagnostic(error).slice(0, Math.floor(this.config.maxResponseBytes / 32)) } }
       }
-      return { ...record.document, disposition: 'added' }
+      return result
     })
   }
 
@@ -1072,6 +1146,37 @@ export class MeridianKnowledge extends TypertRemoteService {
   }
 
   /**
+   * Start a logged Agent question with read-only knowledge tools scoped to the requested sources.
+   * @param request - nonempty question and optional library or selected live documents.
+   * @param signal - caller cancellation before the chat has accepted its first message.
+   * @returns the normal chat identity that owns the answer and tool evidence.
+   */
+  @Remote
+  askKnowledge(request: KnowledgeAsk, signal: AbortSignal): Promise<{ sessionId: SessionId }> {
+    return this.enqueue(async () => {
+      const question = request.question.trim()
+      if (question.length === 0 || question.length > 10_000) throw new Error('Enter a knowledge question of 1 to 10000 characters.')
+      const collection = request.collectionId === undefined ? undefined : this.requireCollection(request.collectionId)
+      const ids = request.documentIds
+      if (ids !== undefined && (ids.length === 0 || ids.length > this.config.maxWikiSources)) {
+        throw new Error(`Select 1 to ${this.config.maxWikiSources} knowledge documents.`)
+      }
+      const documents = ids === undefined ? undefined : [...new Set(ids)].map(id => this.requireDocument(id).document)
+      if (collection !== undefined && documents?.some(document => document.collectionId !== collection.id)) {
+        throw new Error('All selected documents must belong to the selected knowledge collection.')
+      }
+      const scope: KnowledgeQuestionScope = {
+        ...(collection === undefined ? {} : { collection }),
+        ...(documents === undefined ? {} : { documents }),
+      }
+      const upstream = AbortSignal.any([signal, this.lifetime.signal])
+      upstream.throwIfAborted()
+      const handle = await this.startKnowledgeRun(knowledgeQuestionPrompt(question, scope), upstream, { question: scope })
+      return { sessionId: handle.agent.session.id }
+    })
+  }
+
+  /**
    * Read bounded task-log excerpts for a live library document without opening a chat.
    * @param request - document identity and event-offset pagination; arbitrary Session ids are not accepted.
    * @param signal - cancellation for the persisted log read.
@@ -1095,16 +1200,20 @@ export class MeridianKnowledge extends TypertRemoteService {
     return ingestionLog(ingestion, events, offset, limit, this.config.maxResponseBytes)
   }
 
-  private async startKnowledgeRun(prompt: string, upstream: AbortSignal,
+  private async startKnowledgeRun(prompt: string, upstream: AbortSignal, {
+    organization, ruleCollection, question,
+  }: {
     organization?: {
       id: KnowledgeId
       started: (sessionId: SessionId) => Promise<void>
       settlement: UploadIngestion
       selection: ModelSelection
-    },
-    ruleCollection?: CollectionId,
-  ): Promise<AgentHandle> {
-    const presets = organization === undefined && ruleCollection === undefined ? this.ctx.get('agentPresets') : undefined
+    }
+    ruleCollection?: CollectionId
+    question?: KnowledgeQuestionScope
+  } = {}): Promise<AgentHandle> {
+    const presets = organization === undefined && ruleCollection === undefined && question === undefined
+      ? this.ctx.get('agentPresets') : undefined
     const presetId = presets === undefined ? undefined : (await presets.resolve(undefined)).id
     const { provider, model } = organization?.selection ?? this.ctx.agentDefaultModel.currentSelection()
     upstream.throwIfAborted()
@@ -1122,6 +1231,13 @@ export class MeridianKnowledge extends TypertRemoteService {
         setup: async (agentCtx) => {
           if (presets !== undefined) await presets.mount(agentCtx, presetId)
           if (organization !== undefined) this.composeOrganization(agentCtx, organization.id, organization.settlement, sessionId)
+          if (question !== undefined) {
+            const permits = composeKnowledgeQuestion(agentCtx, question, id => this.index.get(id)?.document.collectionId)
+            if (permits !== undefined) agentCtx.effect(() => {
+              this.questionDocuments.set(sessionId, permits)
+              return () => { this.questionDocuments.delete(sessionId) }
+            }, 'Filter knowledge question references')
+          }
           if (ruleCollection !== undefined) {
             const tools = agentCtx.get('tools')
             if (tools === undefined) throw new Error('Library rule proposals require the knowledge tools plugin.')
@@ -1138,7 +1254,9 @@ export class MeridianKnowledge extends TypertRemoteService {
         } })
       if (workspace !== undefined) { await workspace.attachSession(sessionId); attached = true }
       upstream.throwIfAborted()
-      try { this.ctx.get('sessionTitle')?.rename(handle.agent.session, ruleCollection !== undefined ? '知识库 · 生成规程草稿' : organization === undefined ? '知识库 · 构建 Wiki' : '知识库 · 自动整编') }
+      const title = question !== undefined ? '知识库 · 问答' : ruleCollection !== undefined ? '知识库 · 生成规程草稿'
+        : organization === undefined ? '知识库 · 构建 Wiki' : '知识库 · 自动整编'
+      try { this.ctx.get('sessionTitle')?.rename(handle.agent.session, title) }
       catch (error) { this.ctx.logger.warn(`Knowledge chat title could not be set: ${diagnostic(error)}`) }
       await organization?.started(sessionId)
       handle.agent.followup(createUserMessage({ content: [{ type: 'text', text: prompt }],
@@ -1252,7 +1370,7 @@ export class MeridianKnowledge extends TypertRemoteService {
 
   private async runOwnedIngestion(id: KnowledgeId, prompt: string, signal: AbortSignal,
     started: (sessionId: SessionId) => Promise<void>, settlement: UploadIngestion, selection: ModelSelection): Promise<void> {
-    const handle = await this.startKnowledgeRun(prompt, signal, { id, started, settlement, selection })
+    const handle = await this.startKnowledgeRun(prompt, signal, { organization: { id, started, settlement, selection } })
     const abort = () => { void handle.dispose().catch((error: unknown) => { this.ctx.logger.warn(diagnostic(error)) }) }
     signal.addEventListener('abort', abort, { once: true })
     if (signal.aborted) abort()
@@ -1379,6 +1497,7 @@ export class MeridianKnowledge extends TypertRemoteService {
   private enqueue<T>(operation: () => Promise<T>, updateIndexes = true): Promise<T> {
     const pending = this.operationTail.then(async () => {
       this.lifetime.signal.throwIfAborted()
+      if (updateIndexes) this.healthPlan = undefined
       const result = await operation()
       if (updateIndexes) await this.updateCollectionIndexes()
       return result
@@ -1478,7 +1597,8 @@ export class MeridianKnowledge extends TypertRemoteService {
   private extractionRequest(path: string, bytes: Uint8Array, signal: AbortSignal): ExtractRequest {
     const officeToPdf = this.ctx.get('officeToPdf')
     return { path, bytes, signal, maxBytes: this.config.maxUploadBytes, maxChars: this.config.maxTextCharacters,
-      maxPages: this.config.maxPdfPages, ...officeToPdf === undefined ? {} : { officeToPdf } }
+      maxPages: this.config.maxPdfPages, minImagePagePercent: this.config.pdfVisionMinImagePagePercent,
+      ...officeToPdf === undefined ? {} : { officeToPdf } }
   }
 
   private async sourceBytes(id: KnowledgeId, signal = this.lifetime.signal): Promise<Uint8Array> {

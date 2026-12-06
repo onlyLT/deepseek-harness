@@ -42,7 +42,8 @@ New collections accept a name and purpose and receive an inactive starter rule d
 | `maxUploadBytes` | `104857600` | Byte limit for one upload or extraction read |
 | `maxTextCharacters` | `500000` | Maximum admitted text per document |
 | `maxPdfPages` | `500` | Maximum pages examined in one PDF extraction |
-| `pdfVisionDpi` | `180` | Target resolution for scanned pages, subject to attachment limits |
+| `pdfVisionMinImagePagePercent` | `25` | Minimum page area covered by one raster image to request recognition alongside selectable text |
+| `pdfVisionDpi` | `180` | Target resolution for visual recognition, subject to attachment limits |
 | `maxDocuments` | `30000` | Maximum indexed document count |
 | `maxSearchResults` | `100` | Maximum result count per search page |
 | `maxGraphNodes` | `600` | Maximum nodes in one graph response |
@@ -52,7 +53,9 @@ The [generated configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 Document and collection deletion is reversible: a versioned `removals.json` registry excludes entries from live library reads while retaining originals and managed revisions. Collection removal also excludes its configured root from scans. Restoration validates the source index before saving the changed registry; independently removed documents stay in the recycle bin when their collection is restored. Recycle-bin permanent deletion requires a current file preview, exact name and irreversible-deletion acknowledgement. It unlinks the selected originals, all managed Wiki revisions, extraction records and organization revisions; collection deletion includes independently trashed children and managed collection resources. It retains source directories, unindexed files, referenced documents and chat logs. Changed files, symlinks, junctions and overlapping source libraries are rejected. A versioned `purges.json` ledger blocks restoration during partial failure and retains completed exclusion identities across restart; retry requires another preview and confirmation. Recycle-bin purges require separate confirmation.
 
-Health checks rescan live libraries, resolve local links across collections and list missing links, citations, documents, extraction problems and orphaned managed artifacts. The scope's counts and revision describe the complete report. Filters and offsets select entries from that report. Repair requires the current report revision and the selected finding ids. It converts broken links in managed Wiki pages to display text and retains prior revisions. Eligible unclaimed files move into `health-quarantine/` under `dataDir` with their relative paths preserved. Unattributed files require a whole-library check. Imported pages, originals, recycle-bin entries, external URLs and fragment anchors are outside automatic repair.
+Health checks rescan live libraries, resolve local links across collections and list missing links, citations, documents, extraction problems and orphaned managed artifacts. The scope's counts and revision describe the complete report. Filters and offsets can reuse the retained scan by supplying its revision. An explicit rescan omits the revision to check disk changes.
+
+Cleanup always rescans before applying the selected finding ids. It converts broken links in managed Wiki pages to display text, retains prior revisions, and moves eligible unclaimed files into `health-quarantine/` under `dataDir` with their relative paths preserved. Unattributed files require a whole-library check. The receipt reports committed and unfinished counts, the quarantine path when files moved, and the outcomes of updating the directory and rescanning. Imported pages, originals and recycle-bin entries remain available for manual review. The scan resolves local document targets and skips external URLs and page anchors.
 
 ### Collection guidance and fiscal organization
 
@@ -72,11 +75,13 @@ Uploads compare original SHA-256 digests against all live collections, including
 
 Uploaded originals retain a separate server admission `uploadedAt` through extraction, classification, organization and restoration. Duplicate admission returns the existing timestamp. Imports, generated Wiki pages and older records can lack this field; the UI names that absence and never substitutes modification time.
 
+A failure to queue automatic organization after admission returns the saved original with an `organizationError` diagnostic. The file retains its batch slot and remains available for a later organization retry.
+
 ### Extraction and references
 
-Text, Markdown, CSV/TSV, JSON, XML, YAML, and HTML can be read directly. PDF extraction reads selectable text and preserves page labels. Word, Excel, and PowerPoint use `officeToPdf` when available. Background organization uses the Harness attachment service to send supported images and rendered scanned pages to the configured vision model. Unsupported files remain downloadable. Extraction limits and missing selectable text are reported on the original.
+Text, Markdown, CSV/TSV, JSON, XML, YAML, and HTML can be read directly. PDF extraction preserves selectable text and page labels. A page with a large raster image can require recognition alongside selectable text. Word, Excel, and PowerPoint use `officeToPdf` when available. Background organization uses Harness attachments to send supported images and rendered pages to the configured vision model. Extraction limits and recognition needs appear on the original. Reparse an older upload to check its pages with the current detector. Unsupported files remain downloadable.
 
-Search matches titles, classification, tags, relative paths, and admitted text. Wiki links and explicit source ids produce outgoing references, backlinks, and graph edges. Source references that cannot be resolved inside the indexed collections grant no filesystem access. Imported YAML metadata errors do not discard an otherwise readable body.
+Search matches titles, filenames, classification, tags, relative paths, admitted text, and complete document numbers from current policy curation. The Web title field limits matching to titles and filenames. Document number lookup allows alternate year brackets and whitespace. Document details show the document number, issuer, issue date, and validity description recorded in current completed policy curation. These fields appear in search results when they fit the response budget. Wiki links and explicit source ids produce outgoing references, backlinks, and graph edges. Source references that cannot be resolved inside the indexed collections grant no filesystem access. Imported YAML metadata errors do not discard an otherwise readable body.
 
 `./tools` registers retrieval, extraction, classification, and Wiki-writing tools. Its `readCharacters` setting defaults to `12000` UTF-16 characters per read, and `referenceItems` defaults to `20` items per reference list. Text, outgoing references, backlinks, and unresolved references have independent offsets. `maxResultBytes` defaults to `65536` UTF-8 bytes for the complete canonical result, including metadata. Search pages shrink to fit the complete byte budget and return `nextCursor` and `nextOffset`; cursors expire after an index update. Read and outline windows shrink as needed. A single result that cannot fit fails explicitly.
 
@@ -194,6 +199,20 @@ Only an explicitly requested proposal chat uses the configured model; starter dr
 #### KV Cache effect
 
 Each proposal uses an ordinary persistent Session; the initial request and tool results are logged.
+
+### Scoped questions
+
+#### What the model sees
+
+The initial question opens a regular Session. Its logged user message carries the selected source IDs and the question. Knowledge tool execution is read-only for the question and verifies each requested document or collection against the selected scope. The model receives titles, retrieved passages, and available page and line positions through the tool results and is asked to cite them. The model can retrieve all collections when no scope is requested. A restored Session uses the ordinary chat tool configuration.
+
+#### Token effect
+
+The initial message adds the question, scope and citation instructions. Document text enters model context when the Agent reads it through a tool.
+
+#### KV Cache effect
+
+Through the turn, tool results append to the question prefix. Different source scopes or questions can change that prefix.
 
 ### Wiki requests
 

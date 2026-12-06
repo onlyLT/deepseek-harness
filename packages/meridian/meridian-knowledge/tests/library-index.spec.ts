@@ -94,7 +94,24 @@ describe('shared knowledge source index', () => {
     expect(index.search({ query: '采购 讲课费', mode: 'any' }).total).toBe(2)
     expect(index.search({ query: '当地标准', mode: 'phrase' }).items[0]?.match).toMatchObject({ line: 2, column: 6, heading: '劳务标准' })
     expect(index.search({ query: '没有这个词' })).toMatchObject({ outcome: 'incomplete', coverage: { documents: 3, ready: 2, unparsed: 1 } })
+    expect(index.search({ query: '没有这个词', field: 'title' }).outcome).toBe('no_match')
     expect(index.search({ query: '没有这个词', extension: 'md' }).outcome).toBe('no_match')
+  })
+
+  it('limits title search and its graph to titles or filenames', () => {
+    const index = new KnowledgeIndex(10, 10)
+    const named = record('named', 'sample/样例规程.md', '# 样例规程\n适用范围见正文。')
+    const titled = record('titled', 'sample/原件.pdf', '# 样例附录')
+    const body = record('body', '样例规程/正文.md', '参照样例规程。')
+    index.replace([named, body, { ...titled, document: { ...titled.document, title: '样例附录' } }])
+    const query = { query: '样例', field: 'title' as const, limit: 1 }
+    const first = index.search(query)
+    expect(first.total).toBe(2)
+    expect(first.items[0]?.match).toBeUndefined()
+    expect(index.search({ ...query, cursor: first.nextCursor! }).items[0]?.match).toBeUndefined()
+    expect(() => index.search({ ...query, field: 'all', cursor: first.nextCursor! })).toThrow('another query')
+    expect(index.search({ ...query, field: 'all' }).total).toBe(3)
+    expect(index.graph({ query: '样例', field: 'title' }).nodes.map(item => item.id).sort()).toEqual(['named', 'titled'])
   })
 
   it('fits search pages to UTF-8 bytes without skipping results and rejects stale or mismatched cursors', () => {
@@ -117,6 +134,16 @@ describe('shared knowledge source index', () => {
     expect(() => index.search({ query: '别的词', cursor: first.nextCursor! })).toThrow('another query')
     index.upsert(record('new', '新资料.md', '支出'))
     expect(() => index.search({ query: '支出', cursor: first.nextCursor! })).toThrow('expired')
+  })
+
+  it('keeps a document searchable when its policy metadata exceeds the search byte budget', () => {
+    const index = new KnowledgeIndex(10, 10)
+    index.replace([record('policy', '规程.md', '资料正文')])
+    const result = index.search({ query: '资料' }, 1024,
+      document => ({ ...document, policy: { validity: '适用范围'.repeat(1000) } }))
+    expect(result.items[0]?.id).toBe('policy')
+    expect(result.items[0]?.policy).toBeUndefined()
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(1024)
   })
 
   it('continues grep after empty scan pages and returns line, section and PDF page positions', async () => {

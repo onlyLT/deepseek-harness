@@ -9,10 +9,11 @@ const imageLimits = { maxImageBytes: 1_048_576, maxImagesPerMessage: 1, maxMessa
 
 function request(path: string, text: string | Uint8Array, options: Partial<ExtractRequest> = {}): ExtractRequest {
   return { path, bytes: typeof text === 'string' ? new TextEncoder().encode(text) : text,
-    maxBytes: 1024 * 1024, maxChars: 1000, maxPages: 10, signal: new AbortController().signal, ...options }
+    maxBytes: 1024 * 1024, maxChars: 1000, maxPages: 10, minImagePagePercent: 25,
+    signal: new AbortController().signal, ...options }
 }
 
-function pdf(pages: readonly (string | null)[], chinese = false): Uint8Array {
+function pdf(pages: readonly (string | null)[], chinese = false, images: Readonly<Record<number, string>> = {}): Uint8Array {
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, index) => `${4 + index * 2} 0 R`).join(' ')}] >>`,
@@ -25,11 +26,18 @@ function pdf(pages: readonly (string | null)[], chinese = false): Uint8Array {
       const encoded = chinese ? `<${Buffer.from(line, 'utf16le').swap16().toString('hex')}>` : `(${line})`
       return `${index > 0 ? '0 -16 Td ' : ''}${encoded} Tj`
     }).join(' ')
-    const content = text === null ? '0.5 g 10 10 50 50 re f' : `BT /F1 12 Tf 10 80 Td ${lines} ET`
-    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + index * 2} 0 R >>`,
+    const image = images[index + 1]
+    const resources = image === undefined ? '' : ` /XObject << /Scan ${4 + pages.length * 2 + Number(chinese)} 0 R >>`
+    const raster = image === undefined ? '' : `q ${image} cm /Scan Do Q `
+    const content = raster + (text === null ? '0.5 g 10 10 50 50 re f' : `BT /F1 12 Tf 10 80 Td ${lines} ET`)
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 3 0 R >>${resources} >> /Contents ${5 + index * 2} 0 R >>`,
       `<< /Length ${content.length} >>\nstream\n${content}\nendstream`)
   }
   if (chinese) objects.push('<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> /DW 1000 >>')
+  if (Object.keys(images).length > 0) {
+    const pixels = '0000ff00ffffffff0000ff00ffffffff>'
+    objects.push(`<< /Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length ${pixels.length} >>\nstream\n${pixels}\nendstream`)
+  }
   let body = '%PDF-1.4\n'
   const locations = objects.map((object, index) => {
     const offset = body.length
@@ -113,6 +121,23 @@ describe('knowledge original extraction', () => {
     const mixed = await extractDocument(request('mixed.pdf', pdf([null, 'Known text'])))
     expect(mixed).toMatchObject({ status: 'ready', text: '## Page 2\n\nKnown text' })
     expect(mixed.error).toContain(': 1.')
+  })
+
+  it('keeps searchable captions and renders pages with large raster content alongside text', async () => {
+    const input = request('annex.pdf', pdf(['Selectable header', 'Selectable body', 'Selectable body'], false, {
+      1: '170 0 0 65 15 10',
+      2: '16 0 0 16 10 90',
+      3: '200 0 0 60 190 0',
+    }))
+    const extracted = await extractDocument(input)
+    expect(extracted).toMatchObject({ status: 'ready', text: expect.stringContaining('## Page 1\n\nSelectable header') })
+    expect(extracted.error).toBe('Pages with substantial raster images require visual recognition alongside selectable text: 1.')
+    expect(needsVisualSource({ extension: 'pdf', error: extracted.error! })).toBe(true)
+    await withVisualSource(input, 'annex.pdf', imageLimits, 180, async (source) => {
+      expect(source.pages).toEqual([1])
+      expect(await source.image(1, input.signal)).toMatchObject({ mediaType: 'image/png', name: 'annex.pdf · 1.png' })
+    })
+    expect((await extractDocument({ ...input, minImagePagePercent: 60 })).error).toBeUndefined()
   })
 
   it('renders the exact scanned pages of a mixed PDF as bounded PNG attachments', async () => {

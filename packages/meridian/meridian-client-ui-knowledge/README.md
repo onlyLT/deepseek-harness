@@ -36,6 +36,10 @@ The page has no plugin configuration fields. Collection roots, extraction limits
 
 ### Find and organize documents
 
+**Full text and document numbers** searches the current collection, or all collections when the sidebar has no collection selected. Choose **Titles or filenames** to restrict matches to document names. The **Filters** control reports active filters and can clear them without changing the query or the collection. A collection change clears the document selection.
+
+**Ask the knowledge base** opens a new chat for the question. Its source scope is the selected documents if any, or the current collection choice. The question asks the agent for citations from that scope.
+
 The list's **Sort by** control orders the complete filtered result by relevance, name, update time, file size or extraction status before pagination. Changing the order returns to the first page and preserves the current query and filters. The [knowledge service](../meridian-knowledge/README.md) defines ordering and tie handling.
 
 Choose **New collection** above the collection list to create a shared library. Enter a unique name of up to 100 characters; the page selects the saved collection and clears the previous document filters. You can upload documents immediately. Empty collections remain available after refresh and restart.
@@ -46,13 +50,15 @@ Use the persistent **Document list**, **Knowledge graph** and **Organization cen
 
 Select one or more documents and choose **Build Wiki with agent** to add optional organization instructions. The Host starts a normal logged chat and the page opens that chat. Return to Knowledge and use **Refresh** to rescan source folders and read changes made by other users or agents.
 
-**Health check** starts when opened and checks the selected collection or all collections. The report retains selections across filters and pages for the same report revision. Returning from a finding's document restores the report and its selections. Review the selected actions before confirming cleanup. The page refreshes its library results after cleanup. See the [user guide](../../../docs/user/guide/knowledge.md#check-library-health) for which files can be changed.
+**Health check** starts when opened and checks the selected collection or all collections. Filtering, paging, and returning from a finding's document keep the selections tied to that report revision. Review the selected actions before confirming cleanup. The receipt shows what completed, where any files were quarantined, and whether the report and directory refreshed. See the [user guide](../../../docs/user/guide/knowledge.md#check-library-health) for which files can be changed.
 
 Document details and the selected-row toolbar offer deletion with a filename list and shared-user acknowledgement. Each collection has a trash button that additionally requires its full name. Entries move to **Recycle bin**, which provides explicit restoration; originals are retained. Restore a removed parent collection before restoring its individually removed documents. **Delete permanently** opens an exact local-file preview. Type the complete filename or collection name and acknowledge that deletion cannot be undone. **Reload deletion preview** clears confirmation and rereads paths; changed files require another confirmation. Incomplete deletions remain visible for retry with restoration disabled. See the [user guide](../../../docs/user/guide/knowledge.md) for retained files.
 
 **Settings** manages draft rules, exact-version approval, purpose and templates. **Organization results** displays Agent-organized fields, evidence and validation issues without requiring individual human approval. The automatic directory tracks document changes and links to document details; originals and existing indexes remain unchanged. See the [user guide](../../../docs/user/guide/knowledge.md).
 
 ### Explore references
+
+Opening a full-text search hit or a health finding with a line number focuses the passage in the document drawer. **Copy citation** includes the title, document number when recorded, file path, PDF page when available, and the exact lines of extracted text. If the browser denies clipboard access, select the citation in the field shown below the passage. Policies with a current completed organization record display the available document number, issuing authority, issue date and recorded validity. Check the issuing authority's current publications before applying a policy.
 
 The graph's edges are resolved Wiki links or explicit source citations. Drag nodes or the canvas, scroll to zoom, use the zoom and fit controls, or select a document from the keyboard-accessible list beneath the canvas. Large graphs reveal titles on hover, selection or zoom; focused graphs show titles immediately. The selected document can open a focused graph containing its direct references and backlinks. A visible notice identifies a graph that omitted nodes because of the Host's limit.
 
@@ -92,7 +98,7 @@ No runtime invariant companion is published: this package presents Host snapshot
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as this browser page registers no model-facing tools or prompt sections. The Host knowledge plugin owns the user message and tools used by a Wiki-building chat.
+None, as this browser page registers no model-facing tools or prompt sections. The Host knowledge plugin owns the user message and tools used by knowledge questions and Wiki-building chats.
 
 #### KV Cache effect
 

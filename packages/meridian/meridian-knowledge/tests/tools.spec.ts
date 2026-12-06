@@ -21,15 +21,17 @@ const DOCUMENT: KnowledgeDocument = {
 }
 
 function stubLibrary() {
+  const read = vi.fn(async (_id: KnowledgeId): Promise<KnowledgeRead> => ({
+    document: DOCUMENT, content: '第一条财政支出。第二条适用条件。', links: [], backlinks: [], unresolvedLinks: [],
+  }))
   return {
     catalog: vi.fn(() => ({
       collections: [{ id: COLLECTION, name: '政策库', documents: 1, sources: 0, wikiPages: 1, ready: 1 }],
       uploadBytes: 1024, documentTextCharacters: 1000,
     })),
     search: vi.fn((_query: KnowledgeSearch) => ({ items: [DOCUMENT], total: 1 })),
-    read: vi.fn(async (_id: KnowledgeId): Promise<KnowledgeRead> => ({
-      document: DOCUMENT, content: '第一条财政支出。第二条适用条件。', links: [], backlinks: [], unresolvedLinks: [],
-    })),
+    read,
+    readForAgent: (id: KnowledgeId) => read(id),
     parse: vi.fn(async (_id: KnowledgeId) => DOCUMENT),
     classify: vi.fn(async (request: KnowledgeClassification) => ({
       ...DOCUMENT, category: request.category, tags: request.tags,

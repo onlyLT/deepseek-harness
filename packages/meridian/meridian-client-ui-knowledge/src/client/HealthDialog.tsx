@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Button, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import type { CollectionId, KnowledgeCollection, KnowledgeHealthFinding, KnowledgeHealthFindingId, KnowledgeHealthReport,
-  KnowledgeHealthScope, KnowledgeId } from '@deepseek-ai/dsh-meridian-knowledge/types'
+import type { CollectionId, KnowledgeCollection, KnowledgeHealthFinding, KnowledgeHealthFindingId, KnowledgeHealthRepairResult,
+  KnowledgeHealthReport, KnowledgeHealthScope } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { KnowledgeFace } from './controller.ts'
 import css from './HealthDialog.module.css'
 import pageCss from './KnowledgePage.module.css'
@@ -48,9 +48,10 @@ function viewOf(report: KnowledgeHealthReport, mode: Mode, offsets: readonly num
     && report.nextOffset === null && report.findings.length === report.totalFindings }
 }
 
-function scanRequest(collectionId: CollectionId | undefined, mode: Mode, offset: number): KnowledgeHealthScope {
+function scanRequest(collectionId: CollectionId | undefined, mode: Mode, offset: number,
+  revision?: KnowledgeHealthReport['revision']): KnowledgeHealthScope {
   return { ...(collectionId === undefined ? {} : { collectionId }), ...(mode === 'all' ? {} : { mode }),
-    ...(offset === 0 ? {} : { offset }) }
+    ...(offset === 0 ? {} : { offset }), ...(revision === undefined ? {} : { revision }) }
 }
 
 function findingTitle(item: KnowledgeHealthFinding): string {
@@ -93,7 +94,7 @@ function FindingRow({ item, name, selected, disabled, select, openDocument, t }:
   readonly selected: boolean
   readonly disabled: boolean
   readonly select: (checked: boolean) => void
-  readonly openDocument: ((id: KnowledgeId) => void) | undefined
+  readonly openDocument: KnowledgeFace['select'] | undefined
   readonly t: Text
 }) {
   const title = findingTitle(item)
@@ -107,7 +108,9 @@ function FindingRow({ item, name, selected, disabled, select, openDocument, t }:
         onChange={(event) => { select(event.target.checked) }} />}
       <strong>{title}</strong>
       {canOpen && <Button size="sm" variant="outline" className={css.openFinding} disabled={disabled}
-        aria-label={t('healthOpenFinding', { title })} onClick={() => { openDocument(documentId) }}>{t('healthViewDocument')}</Button>}
+        aria-label={t('healthOpenFinding', { title })} onClick={() => {
+          openDocument(documentId, item.line === undefined ? undefined : { line: item.line })
+        }}>{t('healthViewDocument')}</Button>}
     </div>
     <div className={css.findingMeta}>
       <Tag tone={item.repairable ? 'info' : 'warning'}>{kind}</Tag>
@@ -167,7 +170,7 @@ export function HealthDialog({ collections, initial, scan, repair, busy, close, 
   readonly busy: boolean
   readonly close: () => void
   readonly open?: boolean
-  readonly openDocument?: (id: KnowledgeId) => void
+  readonly openDocument?: KnowledgeFace['select']
 }): ReactNode {
   const [collectionId, setCollectionId] = useState(initial.collectionId)
   const [view, setView] = useState<View | null>(null)
@@ -175,7 +178,7 @@ export function HealthDialog({ collections, initial, scan, repair, busy, close, 
   const [pending, setPending] = useState<Operation | null>('scan')
   const [failure, setFailure] = useState<string | null>(null)
   const [reviewing, setReviewing] = useState(false)
-  const [repaired, setRepaired] = useState(0)
+  const [receipt, setReceipt] = useState<KnowledgeHealthRepairResult | null>(null)
   const [reportChanged, setReportChanged] = useState(false)
   const workspace = useRef<HTMLDivElement>(null)
   const reviewHeading = useRef<HTMLHeadingElement>(null)
@@ -221,17 +224,16 @@ export function HealthDialog({ collections, initial, scan, repair, busy, close, 
     if (restart) {
       setView(null)
       setSelected(new Map())
-      setRepaired(0)
+      if (scope !== collectionId) setReceipt(null)
       setReportChanged(false)
     }
     try {
       const nextOffset = offsets.at(-1) ?? 0
-      let next = await scan(scanRequest(scope, nextMode, nextOffset))
+      let next = await scan(scanRequest(scope, nextMode, nextOffset, restart ? undefined : report?.revision))
       if (!restart && report !== undefined && next.revision !== report.revision) {
         setSelected(new Map())
         setReportChanged(true)
-        setRepaired(0)
-        if (nextOffset > 0) next = await scan(scanRequest(scope, nextMode, 0))
+        if (nextOffset > 0) next = await scan(scanRequest(scope, nextMode, 0, next.revision))
         offsets = [0]
       }
       setView(viewOf(next, nextMode, offsets))
@@ -269,11 +271,10 @@ export function HealthDialog({ collections, initial, scan, repair, busy, close, 
     try {
       const { collectionId: scope, revision } = report
       const result = await repair({ ...(scope === undefined ? {} : { collectionId: scope }), revision, findingIds: [...selected.keys()] })
-      setRepaired(selected.size)
-      setView(viewOf(result, 'all', [0]))
+      setReceipt(result)
+      setView(result.report === null ? null : viewOf(result.report, 'all', [0]))
     } catch (reason) {
       setView(null)
-      setRepaired(0)
       setFailure(reason instanceof Error ? reason.message : String(reason))
     } finally {
       setReportChanged(false)
@@ -316,14 +317,15 @@ export function HealthDialog({ collections, initial, scan, repair, busy, close, 
         <progress aria-hidden="true" />{t(operationLabels[pending])}
       </p>}
       {failure !== null && <p role="alert" className={css.error}>{t('error', { message: failure })}</p>}
+      {!reviewing && receipt !== null && <CleanupReceipt receipt={receipt} reportAvailable={report !== undefined} t={t} />}
       {reviewing
         ? <CleanupReview selected={selected} heading={reviewHeading} t={t} />
         : report !== undefined && <>
           <div className={css.summary} role="status">
-            {repaired > 0 && <strong>{t('healthRepaired', { count: String(repaired) })}</strong>}
             {reportChanged && <strong>{t('healthReportChanged')}</strong>}
             <span>{t('healthCoverage', { collections: String(report.collections), documents: String(report.documents) })}</span>
           </div>
+          <p className={css.muted}>{t('healthCoverageScope')}</p>
           {report.totalFindings === 0
             ? <p className={css.empty} data-state="clean">{t('healthClean')}</p>
             : <>
@@ -366,4 +368,25 @@ export function HealthDialog({ collections, initial, scan, repair, busy, close, 
         </>}
     </div>
   </Modal>
+}
+
+function CleanupReceipt({ receipt, reportAvailable, t }: {
+  readonly receipt: KnowledgeHealthRepairResult
+  readonly reportAvailable: boolean
+  readonly t: Text
+}) {
+  const completed = receipt.cleanedLinks + receipt.quarantinedFiles
+  return <>
+    {completed > 0 && <p className={css.summary} role="status">
+      <strong>{t('healthRepaired', { count: String(completed) })}</strong>
+    </p>}
+    {receipt.notCleaned > 0 && <p className={css.error} role="alert">
+      {t('healthIncompleteCleanup', { count: String(receipt.notCleaned) })}
+    </p>}
+    {receipt.quarantinePath !== undefined && <p className={css.muted}>
+      {t('healthQuarantineLocation')} <code className={css.path}>{receipt.quarantinePath}</code>
+    </p>}
+    {!receipt.indexUpdated && <p className={css.error} role="alert">{t('healthDirectoryStale')}</p>}
+    {!reportAvailable && receipt.report === null && <p className={css.error} role="alert">{t('healthReportUnavailable')}</p>}
+  </>
 }

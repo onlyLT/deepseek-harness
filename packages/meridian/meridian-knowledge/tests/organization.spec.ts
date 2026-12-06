@@ -155,6 +155,43 @@ describe('knowledge organization', () => {
     const image = await service.upload({ collectionId: collection, name: '扫描.png', data: Buffer.from('image').toString('base64') })
     expect(service.curation(image.id).state).toBe('unavailable')
   })
+
+  it('finds current policy records by complete document number and drops stale policy fields', async () => {
+    const files = await paths()
+    const documentNumber = '样例财〔2099〕17号'
+    const line = `样例机关发布 ${documentNumber}，于2099年3月1日印发并注明试行。`
+    await writeFile(files.original, `# 样例办法\n${line}\n`)
+    await writeFile(join(files.source, '附件.md'), `# 样例附件\n${line}\n`)
+    const { service } = await mount(files)
+    const guide = await service.openCollection(collection)
+    await service.saveCollectionSettings({ ...guide.settings, profile: 'policy' })
+    const items = service.search({ query: '样例', field: 'title' }).items
+    const request = { query: '样例财 【２０９９】 １７号', collectionId: collection, limit: 1 }
+    const policy = { documentNumber, issuer: '样例机关', issueDate: '2099年3月1日', validity: '试行' }
+    const fields = [...Object.entries(policy).map(([key, value]) => ({ key, value })),
+      { key: 'budgetClauses', value: '相关条款参阅附件。' }, { key: 'sourceLocation', value: '第2行' },
+      { key: 'documentType', value: '政策依据' }]
+    for (const { id } of items) {
+      const draft = await service.saveCuration({ id, fields, evidence: [{ id, line: 2, endLine: 2, quote: line }],
+        calculations: [], note: '' })
+      expect(service.search({ ...request, limit: 10 }).items.some(item => item.id === id)).toBe(false)
+      expect((await service.read(id)).policy).toBeUndefined()
+      await service.completeCuration({ id, revision: draft.record!.revision })
+    }
+    const first = service.search(request)
+    expect(first.total).toBe(2)
+    expect(first.items[0]?.policy).toEqual(policy)
+    expect(service.search({ ...request, field: 'title' }).total).toBe(0)
+    expect(service.graph(request).nodes).toHaveLength(1)
+    const id = first.items[0]!.id
+    expect((await service.read(id)).policy).toEqual(policy)
+    await service.saveCuration({ id, revision: service.curation(id).record!.revision, fields,
+      evidence: [{ id, line: 2, endLine: 2, quote: line }], calculations: [], note: '' })
+    expect(() => service.search({ ...request, cursor: first.nextCursor! })).toThrow('another query')
+    expect(service.search(request).total).toBe(1)
+    expect((await service.read(id)).policy).toBeUndefined()
+  })
+
   it('approves only exact root rule bytes and preserves approvals across restart', async () => {
     const files = await paths()
     const first = await mount(files)

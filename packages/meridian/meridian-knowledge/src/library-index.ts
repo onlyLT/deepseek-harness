@@ -209,7 +209,7 @@ export class KnowledgeIndex {
   private revision = 0
   private readonly collectionNames = new Map<string, CollectionId>()
   private readonly documents = new Map<KnowledgeId, IndexedKnowledge>()
-  private readonly searchable = new Map<KnowledgeId, { title: string; metadata: string; content: string }>()
+  private readonly searchable = new Map<KnowledgeId, { title: string; name: string; metadata: string; content: string }>()
   private references: {
     readonly edges: readonly KnowledgeGraphEdge[]
     readonly unresolved: ReadonlyMap<KnowledgeId, readonly string[]>
@@ -239,7 +239,7 @@ export class KnowledgeIndex {
     this.revision += 1
     const { document } = record
     this.documents.set(document.id, record)
-    this.searchable.set(document.id, { title: normalized(document.title),
+    this.searchable.set(document.id, { title: normalized(document.title), name: normalized(document.name),
       metadata: normalized([document.name, document.relativePath, document.category, ...document.tags].join('\n')),
       content: normalized(record.content) })
     this.references = undefined
@@ -292,30 +292,36 @@ export class KnowledgeIndex {
       failed: records.filter(record => record.document.status === 'failed').length }
   }
 
-  /** Search title, classification, filename, and complete admitted text using all query terms.
+  /** Search titles and filenames, or all indexed fields and admitted text.
    * @param request - optional collection/kind filters and bounded page.
    * @param maxBytes - complete UTF-8 response budget, when configured.
    * @param project - additional document metadata included before the byte budget is applied.
+   * @param policyMatches - current documents whose policy number equals the complete query.
    * @returns ranked matching metadata and the total before pagination.
    */
   search(
     request: KnowledgeSearch, maxBytes?: number, project?: (document: KnowledgeDocument) => KnowledgeSearchHit,
+    policyMatches?: ReadonlySet<KnowledgeId>,
   ): KnowledgeSearchResult {
     const limit = pageLimit(request.limit, this.maxSearchResults)
-    const signature = this.signature('search', request)
+    const signature = this.signature('search', request, policyMatches)
     const offset = request.cursor === undefined ? request.offset ?? 0 : this.cursorOffset(request.cursor, signature)
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('offset must be a non-negative integer.')
     if (request.cursor !== undefined && request.offset !== undefined) throw new Error('Use cursor or offset, not both.')
-    const found = this.matches(request)
-    const terms = this.terms(request)
-    const items = found.slice(offset, offset + limit).map((record) => {
+    const found = this.matches(request, policyMatches)
+    const patterns = request.field === 'title' ? [] : this.terms(request)
+      .map(term => RE2JS.compile(RE2JS.quote(term), RE2JS.CASE_INSENSITIVE))
+    const items = found.slice(offset, offset + limit).map<KnowledgeSearchHit>((record) => {
       const document = project === undefined ? record.document : project(record.document)
-      const positions = terms.map((term) => {
-        const match = RE2JS.compile(RE2JS.quote(term), RE2JS.CASE_INSENSITIVE).matcher(record.content)
-        return match.find() ? match.start() : -1
-      }).filter(position => position >= 0)
-      return positions.length === 0 ? document : { ...document,
-        match: knowledgeLocation(record.content, Math.min(...positions), terms[0]?.length ?? 1) }
+      let location: { offset: number; length: number } | undefined
+      for (const pattern of patterns) {
+        const match = pattern.matcher(record.content)
+        if (match.find() && (location === undefined || match.start() < location.offset)) {
+          location = { offset: match.start(), length: match.end() - match.start() }
+        }
+      }
+      return location === undefined ? document : { ...document,
+        match: knowledgeLocation(record.content, location.offset, location.length) }
     })
     const coverage = this.coverage(request)
     const page = (): KnowledgeSearchResult => {
@@ -323,9 +329,15 @@ export class KnowledgeIndex {
       return { items, total: found.length, nextOffset,
         nextCursor: nextOffset < found.length ? this.cursor(signature, nextOffset) : null,
         truncated: nextOffset < found.length, coverage,
-        outcome: found.length > 0 ? 'matches' : coverage.unparsed + coverage.unsupported + coverage.failed + coverage.warned > 0 ? 'incomplete' : 'no_match' }
+        outcome: found.length > 0 ? 'matches'
+          : request.field !== 'title' && coverage.unparsed + coverage.unsupported + coverage.failed + coverage.warned > 0 ? 'incomplete'
+            : 'no_match' }
     }
     while (maxBytes !== undefined && Buffer.byteLength(JSON.stringify(page())) > maxBytes && items.length > 1) items.pop()
+    if (maxBytes !== undefined && Buffer.byteLength(JSON.stringify(page())) > maxBytes && items[0]?.policy !== undefined) {
+      const { policy: _policy, ...document } = items[0]
+      items[0] = document
+    }
     if (maxBytes !== undefined && Buffer.byteLength(JSON.stringify(page())) > maxBytes) throw new Error('One search result exceeds the response budget; increase maxResponseBytes.')
     return page()
   }
@@ -414,9 +426,10 @@ export class KnowledgeIndex {
     return page()
   }
 
-  private signature(kind: string, request: KnowledgeSearch | KnowledgeGrep): string {
+  private signature(kind: string, request: KnowledgeSearch | KnowledgeGrep, policyMatches?: ReadonlySet<KnowledgeId>): string {
     const { cursor: _cursor, offset: _offset, limit: _limit, maxBytes: _bytes, ...fields } = request as KnowledgeSearch
-    return createHash('sha256').update(JSON.stringify([kind, Object.entries(fields).sort(([a], [b]) => a.localeCompare(b))])).digest('hex')
+    return createHash('sha256').update(JSON.stringify([kind, Object.entries(fields).sort(([a], [b]) => a.localeCompare(b)),
+      policyMatches === undefined ? [] : [...policyMatches].sort()])).digest('hex')
   }
 
   private cursor(signature: string, offset: number): KnowledgeCursor {
@@ -465,9 +478,10 @@ export class KnowledgeIndex {
 
   /** Project a bounded graph of actual references; a focused page is always included before its filtered neighbors.
    * @param request - optional focus identity, collection and text filters, and node bound.
+   * @param policyMatches - current documents whose policy number equals the complete query.
    * @returns actual links and a truncation flag when matching documents were omitted.
    */
-  graph(request: KnowledgeGraphQuery): KnowledgeGraph {
+  graph(request: KnowledgeGraphQuery, policyMatches?: ReadonlySet<KnowledgeId>): KnowledgeGraph {
     const limit = pageLimit(request.limit, this.maxGraphNodes)
     const edges = this.edges()
     const degree = new Map<KnowledgeId, number>()
@@ -477,10 +491,11 @@ export class KnowledgeIndex {
     }
     let found = this.matches({ query: request.query ?? '',
       ...(request.mode === undefined ? {} : { mode: request.mode }),
+      ...(request.field === undefined ? {} : { field: request.field }),
       ...(request.collectionId === undefined ? {} : { collectionId: request.collectionId }),
       ...(request.kind === undefined ? {} : { kind: request.kind }),
       ...(request.category === undefined ? {} : { category: request.category }),
-      ...(request.extension === undefined ? {} : { extension: request.extension }) })
+      ...(request.extension === undefined ? {} : { extension: request.extension }) }, policyMatches)
     if (request.query === undefined || request.query.trim() === '') {
       found.sort((left, right) => (degree.get(right.document.id) ?? 0) - (degree.get(left.document.id) ?? 0)
         || Number(right.document.kind === 'wiki') - Number(left.document.kind === 'wiki'))
@@ -505,23 +520,26 @@ export class KnowledgeIndex {
     }
   }
 
-  private matches(request: KnowledgeSearch): IndexedKnowledge[] {
+  private matches(request: KnowledgeSearch, policyMatches?: ReadonlySet<KnowledgeId>): IndexedKnowledge[] {
+    if (request.field !== undefined && request.field !== 'all' && request.field !== 'title') throw new Error('Unknown knowledge search field.')
+    const titleOnly = request.field === 'title'
     const terms = this.terms(request)
     const found: { record: IndexedKnowledge; score: number }[] = []
-    for (const record of this.documents.values()) {
+    for (const record of this.filtered(request)) {
       const { document } = record
-      if (request.collectionId !== undefined && document.collectionId !== request.collectionId) continue
-      if (request.kind !== undefined && document.kind !== request.kind) continue
-      if (request.category !== undefined && document.category !== request.category) continue
-      if (request.extension !== undefined && document.extension !== request.extension.replace(/^\./u, '').toLowerCase()) continue
-      const text = this.searchable.get(document.id) as { title: string; metadata: string; content: string }
+      if (!titleOnly && policyMatches?.has(document.id)) {
+        found.push({ record, score: 5 * terms.length })
+        continue
+      }
+      const text = this.searchable.get(document.id)
+      if (text === undefined) throw new Error(`Search fields are missing for knowledge document: ${document.id}`)
       let score = 0
       let matches = true
       let matched = 0
       for (const term of terms) {
         if (text.title.includes(term)) { score += 4; matched += 1 }
-        else if (text.metadata.includes(term)) { score += 2; matched += 1 }
-        else if (text.content.includes(term)) { score += 1; matched += 1 }
+        else if ((titleOnly ? text.name : text.metadata).includes(term)) { score += 2; matched += 1 }
+        else if (!titleOnly && text.content.includes(term)) { score += 1; matched += 1 }
         else if (request.mode !== 'any') { matches = false; break }
       }
       if (matches && (request.mode !== 'any' || terms.length === 0 || matched > 0)) found.push({ record, score })

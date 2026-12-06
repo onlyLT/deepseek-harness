@@ -106,9 +106,11 @@ export interface KnowledgeDocument {
   readonly importedStatus?: string
 }
 
-/** Upload outcome; a duplicate returns the existing document without changing or organizing it. */
+/** Upload outcome. A duplicate returns the existing document without changing or organizing it. */
 export interface KnowledgeUploadResult extends KnowledgeDocument {
   readonly disposition: 'added' | 'duplicate'
+  /** Diagnostic when an admitted original needs an explicit retry of automatic organization. */
+  readonly organizationError?: string
 }
 
 /** Organization states used by the cross-library work list. */
@@ -242,6 +244,8 @@ export interface KnowledgeSearch {
   readonly limit?: number
   readonly offset?: number
   readonly mode?: KnowledgeQueryMode
+  /** Search all indexed fields by default, or restrict matches to titles and filenames. */
+  readonly field?: 'all' | 'title'
   /** Defaults to relevance, with title order when the query is empty. */
   readonly sort?: KnowledgeSort
   readonly cursor?: KnowledgeCursor
@@ -258,9 +262,18 @@ export interface KnowledgeLocation {
   readonly excerpt: string
 }
 
+/** Values recorded during current policy organization, without an independent validity determination. */
+export interface KnowledgePolicyMetadata {
+  readonly documentNumber?: string
+  readonly issuer?: string
+  readonly issueDate?: string
+  readonly validity?: string
+}
+
 /** Document metadata plus its first located keyword match. */
 export interface KnowledgeSearchHit extends KnowledgeDocument {
   readonly match?: KnowledgeLocation
+  readonly policy?: KnowledgePolicyMetadata
   readonly curationState?: KnowledgeCurationState
   readonly ingestion?: KnowledgeIngestion
 }
@@ -287,7 +300,7 @@ export interface KnowledgeSearchResult {
 }
 
 /** Controlled text search over live indexed documents; removed documents are never candidates. */
-export interface KnowledgeGrep extends Omit<KnowledgeSearch, 'query' | 'offset' | 'mode' | 'sort'> {
+export interface KnowledgeGrep extends Omit<KnowledgeSearch, 'query' | 'offset' | 'mode' | 'field' | 'sort'> {
   readonly pattern: string
   readonly regex?: boolean
   readonly caseSensitive?: boolean
@@ -457,6 +470,7 @@ export interface KnowledgeCurationReview {
 /** Text and resolved outgoing/incoming references for one document. */
 export interface KnowledgeRead {
   readonly document: KnowledgeDocument
+  readonly policy?: KnowledgePolicyMetadata
   readonly content: string
   readonly links: readonly KnowledgeDocument[]
   readonly backlinks: readonly KnowledgeDocument[]
@@ -472,6 +486,8 @@ export type KnowledgeHealthMode = 'all' | 'repairable' | 'review'
 export interface KnowledgeHealthScope {
   readonly collectionId?: CollectionId
   readonly mode?: KnowledgeHealthMode
+  /** Reuse this observed scan when available. Omit to inspect the filesystem again. */
+  readonly revision?: KnowledgeHealthRevision
   /** Zero-based offset within the filtered findings. */
   readonly offset?: number
 }
@@ -514,6 +530,18 @@ export interface KnowledgeHealthRepair {
   readonly findingIds: readonly KnowledgeHealthFindingId[]
 }
 
+/** Committed changes and the independent outcomes of refreshing the directory and report. */
+export interface KnowledgeHealthRepairResult {
+  readonly cleanedLinks: number
+  readonly quarantinedFiles: number
+  readonly notCleaned: number
+  /** Recovery directory relative to the server's knowledge data directory. */
+  readonly quarantinePath?: string
+  readonly indexUpdated: boolean
+  /** Fresh first page, or null when the post-cleanup scan could not be returned. */
+  readonly report: KnowledgeHealthReport | null
+}
+
 /** Scope for a bounded visualization of actual document references. */
 export interface KnowledgeGraphQuery {
   readonly collectionId?: CollectionId
@@ -524,6 +552,7 @@ export interface KnowledgeGraphQuery {
   readonly limit?: number
   readonly focus?: KnowledgeId
   readonly mode?: KnowledgeQueryMode
+  readonly field?: KnowledgeSearch['field']
 }
 
 /** Visual node retaining the document identity used by read(). */
@@ -579,6 +608,13 @@ export interface KnowledgeWikiWrite {
 export interface KnowledgeWikiRun {
   readonly documentIds: readonly KnowledgeId[]
   readonly instruction?: string
+}
+
+/** A source-grounded question scoped to selected documents, a collection, or all collections. */
+export interface KnowledgeAsk {
+  readonly question: string
+  readonly collectionId?: CollectionId
+  readonly documentIds?: readonly KnowledgeId[]
 }
 
 /** The normal chat that owns the model work and its logged tool calls. */

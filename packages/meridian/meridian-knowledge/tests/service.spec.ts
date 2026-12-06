@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink,
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import MeridianKnowledge from '../src/index.ts'
 import type { Config } from '../src/index.ts'
@@ -61,6 +62,13 @@ async function mount(paths: Awaited<ReturnType<typeof fixture>>, config: Partial
   return { ...host, service: host.ctx.meridianKnowledge }
 }
 
+function questionTools(ctx: Context) {
+  const tools = { presentAs: vi.fn(), restrict: vi.fn(),
+    guard: vi.fn<(policy: (execution: Pick<ToolExecution, 'name' | 'arguments'>) => string | undefined) => void>() }
+  ctx.provide('tools', tools)
+  return tools
+}
+
 describe('shared fiscal knowledge service', () => {
   it('repairs only selected local links in managed Wiki while retaining original and previous revision bytes', async () => {
     const paths = await fixture()
@@ -92,7 +100,8 @@ describe('shared fiscal knowledge service', () => {
     const current = await service.healthCheck({ collectionId: collection })
     const repaired = await service.repairHealth({ collectionId: collection, revision: current.revision,
       findingIds: current.findings.filter(item => item.repairable).map(item => item.id) })
-    expect(repaired.findings.filter(item => item.kind === 'broken_link').map(item => item.target)).toEqual(['失效的导入链接'])
+    expect(repaired).toMatchObject({ cleanedLinks: 2, quarantinedFiles: 0, notCleaned: 0, indexUpdated: true })
+    expect(repaired.report?.findings.filter(item => item.kind === 'broken_link').map(item => item.target)).toEqual(['失效的导入链接'])
     const detail = await service.read(wiki.id)
     expect(detail.content).toContain('旧材料。可读别名。')
     expect(detail.content).toContain('[[另一知识库]]')
@@ -112,22 +121,52 @@ describe('shared fiscal knowledge service', () => {
 
     const all = await service.healthCheck({ collectionId: collection })
     expect(all).toMatchObject({ totalFindings: 3, repairableFindings: 2, filteredFindings: 3, nextOffset: 1 })
-    const first = await service.healthCheck({ collectionId: collection, mode: 'repairable' })
+    const first = await service.healthCheck({ collectionId: collection, revision: all.revision, mode: 'repairable' })
     expect(first).toMatchObject({ revision: all.revision, totalFindings: 3, repairableFindings: 2, filteredFindings: 2, nextOffset: 1,
       findings: [{ documentId: wiki.id, title: '维护资料', target: '旧资料甲', repairable: true }] })
-    const second = await service.healthCheck({ collectionId: collection, mode: 'repairable', offset: first.nextOffset! })
+    await writeFile(paths.wiki, '---\ntitle: 导入综述\n---\n[[导入旧资料]]\n[[新增失效链接]]\n')
+    const second = await service.healthCheck({ collectionId: collection, revision: all.revision, mode: 'repairable', offset: first.nextOffset! })
     expect(second).toMatchObject({ revision: all.revision, filteredFindings: 2, nextOffset: null,
       findings: [{ documentId: wiki.id, title: '维护资料', target: '旧资料乙', repairable: true }] })
-    const review = await service.healthCheck({ collectionId: collection, mode: 'review' })
+    const review = await service.healthCheck({ collectionId: collection, revision: all.revision, mode: 'review' })
     expect(review).toMatchObject({ revision: all.revision, totalFindings: 3, repairableFindings: 2, filteredFindings: 1, nextOffset: null,
       findings: [{ title: '导入综述', target: '导入旧资料', repairable: false }] })
     await expect(service.healthCheck({ collectionId: collection, mode: 'unknown' as KnowledgeHealthMode }))
       .rejects.toThrow('Unknown knowledge health findings filter')
 
-    const repaired = await service.repairHealth({ collectionId: collection, revision: all.revision,
-      findingIds: [first.findings[0]!.id, second.findings[0]!.id] })
-    expect(repaired).toMatchObject({ totalFindings: 1, repairableFindings: 0, filteredFindings: 1, nextOffset: null,
+    const findingIds = [first.findings[0]!.id, second.findings[0]!.id]
+    await expect(service.repairHealth({ collectionId: collection, revision: all.revision, findingIds })).rejects.toThrow('findings changed')
+    const rescanned = await service.healthCheck({ collectionId: collection })
+    expect(rescanned).toMatchObject({ totalFindings: 4, repairableFindings: 2 })
+    const repaired = await service.repairHealth({ collectionId: collection, revision: rescanned.revision, findingIds })
+    expect(repaired.report).toMatchObject({ totalFindings: 2, repairableFindings: 0, filteredFindings: 2, nextOffset: 1,
       findings: [{ title: '导入综述', target: '导入旧资料', repairable: false }] })
+  })
+
+  it('reports committed repairs even when quarantining an orphan and updating the directory fail', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths)
+    const source = service.search({ query: '', collectionId: collection, kind: 'source' }).items[0]!
+    const wiki = await service.writeWiki({ collectionId: collection, title: '待清理的页面', sourceIds: [source.id], content: '[[旧材料]]' })
+    const orphan = join(paths.dataDir, 'files', `doc-${randomUUID()}`, randomUUID(), 'orphan.txt')
+    await mkdir(dirname(orphan), { recursive: true })
+    await writeFile(orphan, '需保留的文件')
+    const quarantine = join(paths.dataDir, 'health-quarantine')
+    await writeFile(quarantine, '占用隔离路径')
+    const resources = join(paths.dataDir, 'collection-resources')
+    const [library] = await readdir(resources)
+    const directory = join(resources, library!, 'index.md')
+    await unlink(directory)
+    await mkdir(directory)
+
+    const before = await service.healthCheck({})
+    const receipt = await service.repairHealth({ revision: before.revision, findingIds: before.findings.map(item => item.id) })
+    expect(receipt).toMatchObject({ cleanedLinks: 1, quarantinedFiles: 0, notCleaned: 1, indexUpdated: false,
+      report: { findings: [{ kind: 'orphan_file', repairable: true }] } })
+    expect(receipt.quarantinePath).toBeUndefined()
+    expect((await service.read(wiki.id)).content).toContain('旧材料')
+    expect((await service.read(wiki.id)).content).not.toContain('[[旧材料]]')
+    expect(await readFile(orphan, 'utf8')).toBe('需保留的文件')
   })
 
   it('quarantines unclaimed managed payloads without touching removed documents or attributed source files', async () => {
@@ -147,10 +186,12 @@ describe('shared fiscal knowledge service', () => {
     await expect(service.repairHealth({ revision: report.revision, findingIds: [report.findings[0]!.id] })).rejects.toThrow('findings changed')
     const current = await service.healthCheck({})
     const after = await service.repairHealth({ revision: current.revision, findingIds: [current.findings[0]!.id] })
-    expect(after.totalFindings).toBe(0)
+    expect(after).toMatchObject({ cleanedLinks: 0, quarantinedFiles: 1, notCleaned: 0, indexUpdated: true,
+      report: { totalFindings: 0 } })
     await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
     const quarantine = join(paths.dataDir, 'health-quarantine')
     const [batch] = await readdir(quarantine)
+    expect(after.quarantinePath).toBe(`health-quarantine/${batch}`)
     expect(await readFile(join(quarantine, batch!, relative), 'utf8')).toBe('新版本的孤立文件')
     expect(await readFile(retained.path, 'utf8')).toBe('原件')
   })
@@ -176,7 +217,7 @@ describe('shared fiscal knowledge service', () => {
     expect(second).toMatchObject({ revision: first.revision, totalFindings: 2, nextOffset: null })
     const overlay = [...first.findings, ...second.findings].find(item => item.kind === 'orphan_file')!
     const result = await service.repairHealth({ collectionId: collection, revision: second.revision, findingIds: [overlay.id] })
-    expect(result.findings).toEqual([expect.objectContaining({ kind: 'broken_link', repairable: false })])
+    expect(result.report?.findings).toEqual([expect.objectContaining({ kind: 'broken_link', repairable: false })])
     const quarantine = join(paths.dataDir, 'health-quarantine')
     const [batch] = await readdir(quarantine)
     expect(await readFile(join(quarantine, batch!, overlay.path), 'utf8')).toContain('财政支出标准按适用年度执行。')
@@ -323,6 +364,30 @@ describe('shared fiscal knowledge service', () => {
     expect(service.batches({}).items[0]).toMatchObject({ uploadedFiles: 1, skippedFiles: 1, unfinishedUploads: 0 })
     await service.finishUploadBatch(batch.id)
     await expect(service.upload({ collectionId: custom.id, name: '再次.txt', data, batchId: batch.id })).rejects.toThrow('does not accept')
+  })
+
+  it('admits the rest of a batch when automatic organization cannot queue one saved original', async () => {
+    const paths = await fixture()
+    const { service } = await mount(paths, { autoOrganizeUploads: true })
+    const batch = await service.createUploadBatch({ collectionId: collection, totalFiles: 2, parallel: false })
+    const upload = (name: string, contents: string) => service.upload({ collectionId: collection, name,
+      data: Buffer.from(contents).toString('base64'), batchId: batch.id })
+    const failure = vi.spyOn(KnowledgeStore.prototype, 'saveIngestions').mockRejectedValueOnce(new Error('Storage unavailable'))
+    const first = await upload('第一份.txt', '财政检查示例。').finally(() => { failure.mockRestore() })
+    expect(first).toMatchObject({ disposition: 'added', organizationError: 'Storage unavailable' })
+    expect(await readFile((await service.sourceFile(first.id)).path, 'utf8')).toBe('财政检查示例。')
+    expect(service.curation(first.id).ingestion).toBeUndefined()
+    expect((await service.readCollectionIndex({ id: collection })).content).toContain(first.title)
+
+    const second = await upload('第二份.txt', '项目验收示例。')
+    expect(second.disposition).toBe('added')
+    expect(second.organizationError).toBeUndefined()
+    await service.finishUploadBatch(batch.id)
+    expect(service.batches({}).items[0]).toMatchObject({ uploadedFiles: 2, skippedFiles: 0, unfinishedUploads: 0 })
+
+    await service.retryBatch(batch.id)
+    expect(service.curation(first.id).ingestion).toMatchObject({ id: first.id, batchId: batch.id })
+    expect(service.batches({}).items[0]).toMatchObject({ uploadedFiles: 2, skippedFiles: 0, unfinishedUploads: 0 })
   })
 
   it('serializes concurrent duplicate admission and rechecks changed original bytes', async () => {
@@ -719,6 +784,67 @@ describe('shared fiscal knowledge service', () => {
     expect(prompt).toContain('按政府采购领域整理')
     expect(prompt).not.toContain('财政支出标准按适用年度执行')
     expect(host.dispose).not.toHaveBeenCalled()
+  })
+
+  it('answers from selected sources with only scoped reads, outlines and references', async () => {
+    const paths = await fixture()
+    const host = await mount(paths)
+    const source = host.service.search({ query: '', kind: 'source' }).items[0]!
+    const wiki = host.service.search({ query: '', kind: 'wiki' }).items[0]!
+    const tools = questionTools(host.ctx)
+
+    const result = await host.service.askKnowledge({
+      question: '这份文件对适用年度有什么要求？', collectionId: collection, documentIds: [source.id],
+    }, new AbortController().signal)
+    expect(host.attachSession).toHaveBeenCalledWith(result.sessionId)
+    expect(tools.presentAs).toHaveBeenCalledWith('native')
+    expect(tools.restrict).toHaveBeenCalledWith({ allow: ['knowledge_read', 'knowledge_outline'] })
+    const guard = tools.guard.mock.calls[0]![0]
+    expect(guard({ name: 'knowledge_read', arguments: { id: source.id } })).toBeUndefined()
+    expect(guard({ name: 'knowledge_outline', arguments: { id: wiki.id } })).toContain('source scope')
+    expect(guard({ name: 'knowledge_search', arguments: { query: '' } })).toContain('read-only knowledge tools')
+    expect(guard({ name: 'knowledge_write_wiki', arguments: {} })).toContain('read-only knowledge tools')
+    expect((await host.service.readForAgent(source.id, result.sessionId)).backlinks).toEqual([])
+    expect((await host.service.readForAgent(source.id, undefined)).backlinks).toEqual([expect.objectContaining({ id: wiki.id })])
+    const message = host.followup.mock.calls[0]?.[0] as { source: { kind: string }; content: { text: string }[] }
+    expect(message.source.kind).toBe('user')
+    expect(message.content[0]?.text).toContain(source.id)
+    expect(message.content[0]?.text).toContain('页码或行号')
+    expect(message.content[0]?.text).toContain('这份文件对适用年度有什么要求？')
+    await host.ctx.fiber.dispose()
+    expect((await host.service.readForAgent(source.id, result.sessionId)).backlinks).toEqual([expect.objectContaining({ id: wiki.id })])
+  })
+
+  it('requires exact collection filters and prevents direct reads from another collection', async () => {
+    const paths = await fixture()
+    const host = await mount(paths)
+    const tools = questionTools(host.ctx)
+    const external = await host.service.createCollection({ name: '其他资料' })
+    const otherSource = await host.service.upload({
+      collectionId: external.id, name: '其他年度.txt', data: Buffer.from('财政年度').toString('base64'),
+    })
+    const source = host.service.search({ query: '', collectionId: collection, kind: 'source' }).items[0]!
+    await host.service.askKnowledge({ question: '适用年度？', collectionId: collection }, new AbortController().signal)
+    const guard = tools.guard.mock.calls[0]![0]
+    expect(guard({ name: 'knowledge_search', arguments: { query: '财政年度', collection_id: collection } })).toBeUndefined()
+    expect(guard({ name: 'knowledge_search', arguments: { query: '财政年度' } })).toContain('collection_id')
+    expect(guard({ name: 'knowledge_index', arguments: { collection_id: external.id } })).toContain('collection_id')
+    expect(guard({ name: 'knowledge_read', arguments: { id: source.id } })).toBeUndefined()
+    expect(guard({ name: 'knowledge_read', arguments: { id: otherSource.id } })).toContain('source scope')
+  })
+
+  it('rejects questions with an empty or mismatched source selection before creating a chat', async () => {
+    const paths = await fixture()
+    const host = await mount(paths)
+    const other = await host.service.createCollection({ name: '其他资料' })
+    const source = host.service.search({ query: '', collectionId: collection, kind: 'source' }).items[0]!
+    const signal = new AbortController().signal
+    await expect(host.service.askKnowledge({ question: '  ', collectionId: collection }, signal)).rejects.toThrow('Enter a knowledge question')
+    await expect(host.service.askKnowledge({ question: '适用年度？', documentIds: [] }, signal)).rejects.toThrow('Select 1')
+    await expect(host.service.askKnowledge({
+      question: '适用年度？', collectionId: other.id, documentIds: [source.id],
+    }, signal)).rejects.toThrow('must belong to the selected knowledge collection')
+    expect(host.create).not.toHaveBeenCalled()
   })
 
   it('does not create a chat for cancelled or unknown selections', async () => {

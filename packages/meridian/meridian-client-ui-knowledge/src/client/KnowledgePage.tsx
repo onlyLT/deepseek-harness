@@ -1,6 +1,6 @@
 /** Shared fiscal collections, paginated full-text results, source details and an optional reference graph. */
-import { useEffect, useState, type ReactNode } from 'react'
-import { Button, Checkbox, FileTypeIcon, IconTrashOutline16, IconSettingsOutline16, Input, Pill, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Button, Checkbox, FileTypeIcon, IconSearchOutline16, IconSettingsOutline16, IconTrashOutline16, Input, Pill, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { CollectionId, KnowledgeCollection, KnowledgeDocument, KnowledgeHealthReport, KnowledgeId, KnowledgeKind, KnowledgeQueryMode, KnowledgeSearch, KnowledgeSearchHit } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import { PAGE_SIZE, type KnowledgeFace } from './controller.ts'
@@ -26,7 +26,17 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
   const state = props.useKnowledge(value => value)
   const [query, setQuery] = useState(state.request.query)
   const [view, setView] = useState<'list' | 'graph' | 'organization'>('list')
-  const [selection, setSelection] = useState<readonly KnowledgeDocument[]>([])
+  const { collectionId } = state.request
+  const [chosen, setChosen] = useState<{ collectionId: CollectionId | undefined; documents: readonly KnowledgeDocument[] }>({
+    collectionId, documents: [],
+  })
+  const selection = chosen.collectionId === collectionId ? chosen.documents : []
+  const [askOpen, setAskOpen] = useState(false)
+  const [question, setQuestion] = useState('')
+  const [asking, setAsking] = useState(false)
+  const [askFailure, setAskFailure] = useState<string | null>(null)
+  const askForm = useId()
+  const askInput = useRef<HTMLTextAreaElement>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
   const [health, setHealth] = useState<{
     readonly open: boolean
@@ -38,14 +48,27 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
   const [curationDocument, setCurationDocument] = useState<KnowledgeDocument | null>(null)
   const [deletion, setDeletion] = useState<{ kind: 'documents'; documents: readonly KnowledgeDocument[] } | { kind: 'collection'; collection: KnowledgeCollection } | null>(null)
   const [classification, setClassification] = useState<KnowledgeDocument | null>(null)
+  const classificationTrigger = useRef<HTMLButtonElement | null>(null)
   const [wikiIds, setWikiIds] = useState<readonly KnowledgeId[] | null>(null)
   useEffect(ensure, [ensure])
+  useEffect(() => { if (askOpen) askInput.current?.focus() }, [askOpen])
+  useEffect(() => {
+    if (classification !== null || state.busy) return
+    classificationTrigger.current?.focus()
+    classificationTrigger.current = null
+  }, [classification, state.busy])
+  if (chosen.collectionId !== collectionId) setChosen({ collectionId, documents: [] })
   const catalog = state.catalog
   const detail = state.detail
   const returningFromDetail = health !== null && !health.open && detail !== null && !state.reading && view !== 'organization'
   const collections = catalog?.collections ?? []
   const totalDocuments = collections.reduce((sum, item) => sum + item.documents, 0)
   const readyDocuments = collections.reduce((sum, item) => sum + item.ready, 0)
+  const activeCollection = collections.find(item => item.id === collectionId)
+  const scopeName = activeCollection?.name ?? t('allCollections')
+  const scopeDocuments = activeCollection?.documents ?? totalDocuments
+  const activeFilters = Number(state.request.kind !== undefined) + Number(state.request.category !== undefined)
+    + Number(state.request.extension !== undefined) + Number(state.request.mode !== undefined && state.request.mode !== 'all')
   const offset = state.request.offset ?? 0
   const nextOffset = state.result.nextOffset ?? offset + PAGE_SIZE
   const hasNext = nextOffset < state.result.total
@@ -69,17 +92,20 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
     if (view === 'graph') loadGraph()
   }
 
-  function filter(field: 'collectionId' | 'kind' | 'extension' | 'category' | 'mode', value: string): void {
-    const next = { ...state.request, offset: 0 }
+  function filter(field: 'collectionId' | 'kind' | 'extension' | 'category' | 'mode' | 'field', value: string): void {
+    const { cursor: _cursor, ...previous } = state.request
+    const next = { ...previous, offset: 0 }
     if (field === 'collectionId') {
-      props.closeDetail()
       if (value === '') delete next.collectionId
       else next.collectionId = value as CollectionId
+      if (next.collectionId === collectionId) return
     } else if (field === 'kind') {
       if (value === '') delete next.kind
       else next.kind = value as KnowledgeKind
     } else if (field === 'mode') {
       next.mode = value as KnowledgeQueryMode
+    } else if (field === 'field') {
+      next.field = value as NonNullable<KnowledgeSearch['field']>
     } else if (field === 'extension') {
       if (value === '') delete next.extension
       else next.extension = value
@@ -90,7 +116,37 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
 
   function toggle(id: KnowledgeId, checked: boolean): void {
     const document = state.result.items.find(item => item.id === id)
-    setSelection(current => checked && document !== undefined ? [...current, document] : current.filter(item => item.id !== id))
+    const rest = selection.filter(item => item.id !== id)
+    setChosen({ collectionId, documents: checked && document !== undefined ? [...rest, document] : rest })
+  }
+
+  function searchFor(value: string): void {
+    const { cursor: _cursor, ...next } = state.request
+    request({ ...next, query: value, offset: 0 })
+  }
+
+  function clearFilters(): void {
+    const { cursor: _cursor, kind: _kind, category: _category, extension: _extension, mode: _mode, ...next } = state.request
+    request({ ...next, offset: 0 })
+  }
+
+  async function submitQuestion(): Promise<void> {
+    if (asking || question.trim() === '') return
+    setAsking(true)
+    setAskFailure(null)
+    try {
+      await props.askKnowledge({
+        question: question.trim(),
+        ...(collectionId === undefined ? {} : { collectionId }),
+        ...(selection.length === 0 ? {} : { documentIds: selection.map(item => item.id) }),
+      })
+      setAskOpen(false)
+      setQuestion('')
+    } catch (error) {
+      setAskFailure(error instanceof Error ? error.message : String(error))
+    } finally {
+      setAsking(false)
+    }
   }
 
   function showHealth(): void {
@@ -98,7 +154,6 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
       setHealth({ ...health, open: true })
       return
     }
-    const { collectionId } = state.request
     const report = props.scanHealth(collectionId === undefined ? {} : { collectionId })
     void report.catch((_error: unknown) => undefined) // The dialog reads the original result after mounting.
     setHealth({ open: true, initial: { collectionId, report } })
@@ -149,25 +204,63 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
           actions={props} collections={collections}
           {...(state.request.collectionId === undefined ? {} : { collectionId: state.request.collectionId })}
           pollMs={catalog.ingestionPollMs} t={t} /> : <>
-          <form className={css.search} onSubmit={(event) => { event.preventDefault(); request({ ...state.request, query, offset: 0 }) }}>
-            <Input type="search" aria-label={t('search')} placeholder={t('search')} value={query} onChange={(event) => { setQuery(event.target.value) }} />
-            {query !== '' && <Button onClick={() => { setQuery(''); request({ ...state.request, query: '', offset: 0 }) }}>{t('clearSearch')}</Button>}
-            <Button type="submit" variant="primary" disabled={state.searching}>{t('searchAction')}</Button>
-          </form>
-          <div className={css.filters}>
-            <label>{t('kind')}<select aria-label={t('kind')} className={css.select} value={state.request.kind ?? ''} onChange={(event) => { filter('kind', event.target.value) }}>
-              <option value="">{t('allKinds')}</option><option value="source">{t('source')}</option><option value="wiki">{t('wiki')}</option>
-            </select></label>
-            <label>{t('category')}<select aria-label={t('category')} className={css.select} value={state.request.category ?? ''} onChange={(event) => { filter('category', event.target.value) }}>
-              <option value="">{t('allCategories')}</option>{catalog?.categories.map(category => <option key={category} value={category}>{category}</option>)}
-            </select></label>
-            <label>{t('extension')}<select aria-label={t('extension')} className={css.select} value={state.request.extension ?? ''} onChange={(event) => { filter('extension', event.target.value) }}>
-              <option value="">{t('allExtensions')}</option>{catalog?.extensions.map(extension => <option key={extension} value={extension}>{extension}</option>)}
-            </select></label>
-            <label>{t('queryMode')}<select aria-label={t('queryMode')} className={css.select} value={state.request.mode ?? 'all'} onChange={(event) => { filter('mode', event.target.value) }}>
-              <option value="all">{t('queryAll')}</option><option value="any">{t('queryAny')}</option><option value="phrase">{t('queryPhrase')}</option>
-            </select></label>
-          </div>
+          <section className={css.workbench} aria-label={t('searchWorkspace')}>
+            <div className={css.scopeHeader}>
+              <h2 className={css.scopeTitle}>{scopeName}</h2>
+              <Button variant="outline" aria-expanded={askOpen} aria-controls={askForm}
+                disabled={catalog === null || scopeDocuments === 0 || asking}
+                onClick={() => { setAskFailure(null); setAskOpen(!askOpen) }}>{t('askKnowledge')}</Button>
+            </div>
+            <div id={askForm} hidden={!askOpen}>
+              <form className={css.askForm} onSubmit={(event) => { event.preventDefault(); void submitQuestion() }}>
+                <p className={css.askScope}>{selection.length === 0 ? t('askCollectionScope', { name: scopeName })
+                  : t('askSelectionScope', { count: String(selection.length) })}</p>
+                <label htmlFor={`${askForm}-question`}>{t('askQuestion')}</label>
+                <textarea className={css.textarea} id={`${askForm}-question`} ref={askInput} rows={3} maxLength={10000} required disabled={asking}
+                  placeholder={t('askQuestionPlaceholder')} value={question} onChange={(event) => { setQuestion(event.target.value) }} />
+                {askFailure !== null && <p className={css.error} role="alert">{t('askFailure', { message: askFailure })}</p>}
+                <div className={css.actions}>
+                  <Button type="submit" variant="primary" disabled={asking || question.trim() === '' || scopeDocuments === 0}>
+                    {t(asking ? 'askStarting' : 'askSubmit')}
+                  </Button>
+                  <Button disabled={asking} onClick={() => { setAskOpen(false) }}>{t('cancel')}</Button>
+                </div>
+              </form>
+            </div>
+            <form className={css.search} onSubmit={(event) => { event.preventDefault(); searchFor(query) }}>
+              <select aria-label={t('searchField')} className={`${css.select} ${css.searchField}`} value={state.request.field ?? 'all'}
+                onChange={(event) => { filter('field', event.target.value) }}>
+                <option value="all">{t('searchFieldAll')}</option>
+                <option value="title">{t('searchFieldTitle')}</option>
+              </select>
+              <Input type="search" icon={<IconSearchOutline16 />} aria-label={t(state.request.field === 'title' ? 'searchTitle' : 'search')}
+                placeholder={t(state.request.field === 'title' ? 'searchTitle' : 'searchPlaceholder')} value={query} onChange={(event) => { setQuery(event.target.value) }} />
+              {(query !== '' || state.request.query !== '') && <Button onClick={() => { setQuery(''); searchFor('') }}>{t('clearSearch')}</Button>}
+              <Button type="submit" variant="primary">{t('searchAction')}</Button>
+            </form>
+            <details className={css.searchFilters}>
+              <summary>{activeFilters === 0 ? t('searchFilters') : t('searchFiltersActive', { count: String(activeFilters) })}</summary>
+              <div className={css.filters}>
+                <label>{t('kind')}<select aria-label={t('kind')} className={css.select} value={state.request.kind ?? ''} onChange={(event) => { filter('kind', event.target.value) }}>
+                  <option value="">{t('allKinds')}</option><option value="source">{t('source')}</option><option value="wiki">{t('wiki')}</option>
+                </select></label>
+                <label>{t('category')}<select aria-label={t('category')} className={css.select} value={state.request.category ?? ''} onChange={(event) => { filter('category', event.target.value) }}>
+                  <option value="">{t('allCategories')}</option>{catalog?.categories.map(category => <option key={category} value={category}>{category}</option>)}
+                </select></label>
+                <label>{t('extension')}<select aria-label={t('extension')} className={css.select} value={state.request.extension ?? ''} onChange={(event) => { filter('extension', event.target.value) }}>
+                  <option value="">{t('allExtensions')}</option>{catalog?.extensions.map(extension => <option key={extension} value={extension}>{extension}</option>)}
+                </select></label>
+                <label>{t('queryMode')}<select aria-label={t('queryMode')} className={css.select} value={state.request.mode ?? 'all'} onChange={(event) => { filter('mode', event.target.value) }}>
+                  <option value="all">{t('queryAll')}</option><option value="any">{t('queryAny')}</option><option value="phrase">{t('queryPhrase')}</option>
+                </select></label>
+              </div>
+              {activeFilters > 0 && <Button size="sm" onClick={clearFilters}>{t('searchClearFilters')}</Button>}
+            </details>
+          </section>
+          {state.searchFailure !== null && <div className={css.searchFailure} role="alert">
+            <p className={css.error}>{t('searchFailure', { message: state.searchFailure })}</p>
+            <Button size="sm" onClick={() => { request(state.request) }}>{t('retry')}</Button>
+          </div>}
           {state.result.coverage !== undefined && <details className={css.coverageDetails}><summary>{t('coverageDetails')}</summary><p className={css.muted}>{t('searchCoverage', {
             total: String(state.result.coverage.documents),
             ready: String(state.result.coverage.ready), unparsed: String(state.result.coverage.unparsed),
@@ -176,7 +269,8 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
           })}</p></details>}
           {state.result.outcome === 'incomplete' && <p className={css.notice}>{t('incompleteSearch')}</p>}
           <div className={css.toolbar}>
-            <h2 className={css.sectionTitle}>{collections.find(item => item.id === state.request.collectionId)?.name ?? t('allCollections')}</h2>
+            <span className={css.muted} role="status">{state.searching ? t('loading') : state.searchFailure === null
+              ? t('resultCount', { count: String(state.result.total) }) : null}</span>
             {view === 'list' && <label className={css.sort}>{t('sort')}<select aria-label={t('sort')} className={css.select} value={state.request.sort ?? 'relevance'} onChange={(event) => {
               const { cursor: _cursor, ...next } = state.request
               request({ ...next, sort: event.target.value as NonNullable<KnowledgeSearch['sort']>, offset: 0 })
@@ -187,30 +281,54 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
               <option value="size_desc">{t('sortSizeDesc')}</option><option value="size_asc">{t('sortSizeAsc')}</option>
               <option value="status">{t('sortStatus')}</option>
             </select></label>}
-            <span className={css.muted}>{t('resultCount', { count: String(state.result.total) })}</span>
           </div>
           {selection.length > 0 && <div className={css.selection}>
-            <Button size="sm" variant="primary" disabled={state.busy} onClick={() => { setWikiIds(selection.map(item => item.id)) }}>{t('buildWikiSelected', { count: String(selection.length) })}</Button>
+            <details className={css.selectionDetails}><summary>{t('selectedCount', { count: String(selection.length) })}</summary>
+              <ul>{selection.map(item => <li key={item.id}>{item.title}</li>)}</ul>
+            </details>
+            <Button size="sm" variant="primary" disabled={asking} onClick={() => {
+              setAskFailure(null)
+              if (askOpen) askInput.current?.focus()
+              else setAskOpen(true)
+            }}>{t('askSelection')}</Button>
+            <Button size="sm" variant="outline" disabled={state.busy} onClick={() => { setWikiIds(selection.map(item => item.id)) }}>{t('buildWikiSelected', { count: String(selection.length) })}</Button>
             <Button size="sm" disabled={state.busy} onClick={() => { setDeletion({ kind: 'documents', documents: selection }) }}>{t('deleteSelected', { count: String(selection.length) })}</Button>
-            <Button size="sm" onClick={() => { setSelection([]) }}>{t('clearSelection')}</Button>
+            <Button size="sm" onClick={() => { setChosen({ collectionId, documents: [] }) }}>{t('clearSelection')}</Button>
           </div>}
           {view === 'list' ? <div aria-busy={state.searching}>
-            {state.result.items.length === 0 && !state.searching && <p className={css.empty}>{t(totalDocuments === 0 ? 'noDocuments' : 'noMatches')}</p>}
+            {state.result.items.length === 0 && !state.searching && state.searchFailure === null && <p className={css.empty}>
+              {t(scopeDocuments === 0 ? 'noDocuments' : 'noMatches')}
+            </p>}
             <ul className={css.documentList}>{state.result.items.map(document => <li
               data-knowledge-document key={document.id} className={css.document}
               data-selected={state.selectedId === document.id || undefined}>
               <Checkbox checked={selection.some(item => item.id === document.id)} onChange={(checked) => { toggle(document.id, checked) }} label={t('chooseForWiki', { title: document.title })} className={css.rowCheckbox} />
               <FileTypeIcon path={document.name} size={28} />
-              <button type="button" className={css.documentButton} aria-label={t('openDocument', { title: document.title })} onClick={() => { select(document.id) }}>
+              <button type="button" className={css.documentButton} aria-label={t('openDocument', { title: document.title })} onClick={() => {
+                if (document.match === undefined) select(document.id)
+                else select(document.id, document.match)
+              }}>
                 <strong>{document.title}</strong>
                 <span className={css.documentMeta}>
                   {collections.find(item => item.id === document.collectionId)?.name}
                   <span>{document.category}</span><span>{document.extension}</span>
                 </span>
+                {document.policy !== undefined && <span className={css.policyMeta}>
+                  {document.policy.documentNumber !== undefined && <span>{document.policy.documentNumber}</span>}
+                  {document.policy.issuer !== undefined && <span>{document.policy.issuer}</span>}
+                  {document.policy.issueDate !== undefined && <span>{document.policy.issueDate}</span>}
+                </span>}
                 {document.uploadedAt !== undefined && <span className={css.documentMeta}><UploadTime document={document} t={t} /></span>}
                 {(document.match !== undefined || !document.excerpt.startsWith('---')) && (document.match?.excerpt ?? document.excerpt) !== ''
                   && <span className={css.excerpt}>{document.match?.excerpt ?? document.excerpt}</span>}
-                {document.match !== undefined && <span className={css.documentMeta}>{t('sourceLines', { start: String(document.match.line), end: String(document.match.endLine) })}{document.match.heading === undefined ? '' : ` · ${document.match.heading}`}</span>}
+                {document.match?.page !== undefined && <span className={css.documentMeta}>
+                  {t('page', { page: String(document.match.page) })}
+                </span>}
+                {document.match !== undefined && document.match.page === undefined && <span className={css.documentMeta}>
+                  {document.match.line === document.match.endLine ? t('sourceLine', { line: String(document.match.line) })
+                    : t('sourceLines', { start: String(document.match.line), end: String(document.match.endLine) })}
+                  {document.match.heading === undefined ? '' : ` · ${document.match.heading}`}
+                </span>}
               </button>
               <div className={css.badges}><Tag>{t(document.kind)}</Tag><Tag tone={document.status === 'ready' ? 'success' : document.status === 'failed' ? 'danger' : 'warning'}>{t(document.status)}</Tag>
                 {organizationBadge(document)}
@@ -230,23 +348,28 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
       </main>
       {view !== 'organization' && (state.reading ? <aside className={css.detail}><p role="status">{t('loading')}</p></aside>
         : detail !== null && <DocumentDetail
-          detail={detail} busy={state.busy} select={select} close={props.closeDetail} parse={props.parse}
+          detail={detail} location={state.location} busy={state.busy} select={select} close={props.closeDetail} parse={props.parse}
           {...(returningFromDetail ? { returnToHealth: showHealth } : {})}
-          classify={() => { setClassification(detail.document) }} buildWiki={() => { setWikiIds([detail.document.id]) }}
+          classify={(trigger) => { classificationTrigger.current = trigger; setClassification(detail.document) }}
+          buildWiki={() => { setWikiIds([detail.document.id]) }}
           focusGraph={() => { props.closeDetail(); setView('graph'); loadGraph(detail.document.id) }}
           remove={() => { setDeletion({ kind: 'documents', documents: [detail.document] }) }}
           organize={() => { setCurationDocument(detail.document) }} t={t} />)}
     </div>
     {uploadOpen && catalog !== null && <UploadDialog
       catalog={catalog} initialCollection={state.request.collectionId} upload={props.uploadDocument}
-      createBatch={props.createUploadBatch} finishBatch={props.finishUploadBatch} batchStarted={() => { props.closeDetail(); setView('organization') }}
+      createBatch={props.createUploadBatch} finishBatch={props.finishUploadBatch} openOrganization={(id) => {
+        props.closeDetail()
+        filter('collectionId', id)
+        setView('organization')
+      }}
       close={() => { setUploadOpen(false) }} failure={state.failure} t={t} />}
     {health !== null && <HealthDialog collections={collections} initial={health.initial} open={health.open}
       scan={props.scanHealth} repair={props.repairHealth} busy={state.busy} close={() => { setHealth(null) }}
-      openDocument={(id) => { setHealth({ ...health, open: false }); setView('list'); select(id) }} t={t} />}
+      openDocument={(id, location) => { setHealth({ ...health, open: false }); setView('list'); select(id, location) }} t={t} />}
     {collectionOpen && catalog !== null && <CollectionDialog
       catalog={catalog} busy={state.busy} create={props.createCollection} failure={state.failure} t={t}
-      close={() => { setCollectionOpen(false) }} created={(id) => { setCollectionOpen(false); setQuery(''); setSelection([]); setView('list'); setGuideId(id) }} />}
+      close={() => { setCollectionOpen(false) }} created={(id) => { setCollectionOpen(false); setQuery(''); setView('list'); setGuideId(id) }} />}
     {deletion !== null && <DeleteDialog
       names={deletion.kind === 'collection' ? [deletion.collection.name] : deletion.documents.map(item => item.name)}
       collection={deletion.kind === 'collection'} count={deletion.kind === 'collection' ? deletion.collection.documents : deletion.documents.length}
@@ -254,7 +377,7 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
       remove={async () => {
         const ok = deletion.kind === 'collection' ? await props.deleteCollection(deletion.collection.id)
           : await props.deleteDocuments(deletion.documents.map(item => item.id))
-        if (ok) { setDeletion(null); setSelection([]); if (deletion.kind === 'collection') { setQuery(''); setView('list') } }
+        if (ok) { setDeletion(null); setChosen({ collectionId, documents: [] }); if (deletion.kind === 'collection') { setQuery(''); setView('list') } }
       }} />}
     {trashOpen && <TrashDialog trash={state.trash} loading={state.trashLoading} busy={state.busy} failure={state.failure} t={t}
       restoreDocuments={props.restoreDocuments} restoreCollection={props.restoreCollection}
@@ -266,7 +389,8 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
       t={t} close={() => { setCurationDocument(null) }} />}
     {classification !== null && <ClassificationDialog
       document={classification} busy={state.busy} save={props.classify}
-      close={() => { setClassification(null) }} failure={state.failure} t={t} />}
+      close={() => { setClassification(null) }}
+      failure={state.failure} t={t} />}
     {wikiIds !== null && <WikiDialog
       ids={wikiIds} busy={state.busy} run={props.buildWiki} close={() => { setWikiIds(null) }} failure={state.failure} t={t} />}
   </div>

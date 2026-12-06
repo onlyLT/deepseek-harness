@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { KnowledgeCursor, KnowledgeBatchId, KnowledgeUploadResult, KnowledgeOrganizationPage, KnowledgeCuration, KnowledgeIngestionLog } from '@deepseek-ai/dsh-meridian-knowledge/types'
-import type { KnowledgeHealthFinding, KnowledgeHealthRepair, KnowledgeHealthReport, KnowledgeHealthScope } from '@deepseek-ai/dsh-meridian-knowledge/types'
+import type { KnowledgeHealthFinding, KnowledgeHealthRepair, KnowledgeHealthRepairResult, KnowledgeHealthReport, KnowledgeHealthScope } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { KnowledgeState } from '../src/client/controller.ts'
 import { KnowledgePage, type KnowledgePageProps } from '../src/client/KnowledgePage.tsx'
 import { KnowledgePanelIcon } from '../src/client/KnowledgePanelIcon.tsx'
@@ -26,19 +26,22 @@ const orphanFile: KnowledgeHealthFinding = { id: 'orphan-file' as KnowledgeHealt
 function bench(overrides: Partial<KnowledgeState> = {}) {
   const state = createSnapshotStore<KnowledgeState>({
     status: 'ready', catalog, request: { query: '', offset: 0, limit: 40 },
-    result: { items: [document, wiki], total: 2 }, searching: false, selectedId: null, detail: null,
+    result: { items: [document, wiki], total: 2 }, searching: false, searchFailure: null, selectedId: null, location: null, detail: null,
     reading: false, graph: null, graphLoading: false, graphFocus: null, busy: false, failure: null,
     trash: null, trashLoading: false, pageOffsets: [], ...overrides,
   })
   const callbacks = {
     ensure: vi.fn(), refresh: vi.fn(), search: vi.fn(), select: vi.fn(), closeDetail: vi.fn(), loadGraph: vi.fn(),
     scanHealth: vi.fn(async (_scope: KnowledgeHealthScope) => healthy),
-    repairHealth: vi.fn(async (_request: KnowledgeHealthRepair) => healthy),
+    repairHealth: vi.fn(async (_request: KnowledgeHealthRepair): Promise<KnowledgeHealthRepairResult> => ({
+      cleanedLinks: 1, quarantinedFiles: 0, notCleaned: 0, indexUpdated: true, report: healthy,
+    })),
     createCollection: vi.fn(async () => 'collection-new' as typeof collectionId | null),
     openCollection: vi.fn(async () => ({ collection:catalog.collections[0],settings:{ id:collectionId,purpose:'',profile:'general',tags:[],rules:[] },rules:[],indexes:[],fields:[],coverage:{} })),
     deleteDocuments: vi.fn(async () => true), deleteCollection: vi.fn(async () => true), loadTrash: vi.fn(),
     restoreDocuments: vi.fn(async () => true), restoreCollection: vi.fn(async () => true),
     uploadDocument: vi.fn(async (): Promise<KnowledgeUploadResult | null> => ({ ...document, disposition: 'added' })), parse: vi.fn(), classify: vi.fn(async () => true), buildWiki: vi.fn(async () => true),
+    askKnowledge: vi.fn(async () => {}),
     createUploadBatch: vi.fn(async () => ({ id: batchId })), finishUploadBatch: vi.fn(async () => {}),
     organizationTasks: vi.fn(async (): Promise<KnowledgeOrganizationPage> => ({
       items: [{ document, phase: 'pending', state: 'unorganized' }], total: 1, nextOffset: null,
@@ -58,7 +61,7 @@ describe('knowledge page', () => {
   it('starts checking the selected collection immediately and waits for cleanup confirmation', async () => {
     const b = bench({ request: { query: '', limit: 40, collectionId } })
     const scan = Promise.withResolvers<KnowledgeHealthReport>()
-    const pending = Promise.withResolvers<KnowledgeHealthReport>()
+    const pending = Promise.withResolvers<KnowledgeHealthRepairResult>()
     const revision = 'current-report' as KnowledgeHealthReport['revision']
     b.callbacks.scanHealth.mockReturnValueOnce(scan.promise)
     b.callbacks.repairHealth.mockReturnValueOnce(pending.promise)
@@ -88,7 +91,8 @@ describe('knowledge page', () => {
     expect(b.callbacks.repairHealth).toHaveBeenCalledOnce()
     expect(b.callbacks.repairHealth).toHaveBeenCalledWith({ collectionId, revision, findingIds: [brokenLink.id] })
     expect(dialog.getByText(/正在清理/u)).toBeTruthy()
-    pending.resolve({ ...healthy, collectionId, totalFindings: 1, filteredFindings: 1, findings: [missingFile] })
+    pending.resolve({ cleanedLinks: 1, quarantinedFiles: 0, notCleaned: 0, indexUpdated: true,
+      report: { ...healthy, collectionId, totalFindings: 1, filteredFindings: 1, findings: [missingFile] } })
     expect(await dialog.findByText('已清理 1 项。')).toBeTruthy()
     expect(dialog.queryByText('missing.md')).toBeNull()
     expect(dialog.getByText('资料文件缺失')).toBeTruthy()
@@ -101,25 +105,50 @@ describe('knowledge page', () => {
       .mockResolvedValueOnce({ ...report, filteredFindings: 2, findings: [brokenLink], nextOffset: 1 })
       .mockResolvedValueOnce({ ...report, filteredFindings: 2, findings: [orphanFile] })
       .mockResolvedValueOnce({ ...report, filteredFindings: 1, findings: [missingFile] })
+    b.callbacks.repairHealth.mockResolvedValueOnce({ cleanedLinks: 1, quarantinedFiles: 1, notCleaned: 0, indexUpdated: true,
+      quarantinePath: 'health-quarantine/batch', report: healthy })
     fireEvent.click(screen.getByRole('button', { name: '体检' }))
     const dialog = within(screen.getByRole('dialog', { name: '知识库体检' }))
     expect(b.callbacks.scanHealth).toHaveBeenCalledWith({})
     expect(dialog.getByRole<HTMLSelectElement>('combobox', { name: '体检范围' }).value).toBe('')
     await dialog.findByText('资料文件缺失')
     fireEvent.click(dialog.getByRole('button', { name: '可清理 2 项' }))
-    expect(b.callbacks.scanHealth).toHaveBeenLastCalledWith({ mode: 'repairable' })
+    expect(b.callbacks.scanHealth).toHaveBeenLastCalledWith({ mode: 'repairable', revision: report.revision })
     fireEvent.click(await dialog.findByRole('checkbox', { name: /missing\.md/u }))
     expect(dialog.getByRole('button', { name: '可清理 2 项' }).getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(dialog.getByRole('button', { name: '下一页' }))
-    expect(b.callbacks.scanHealth).toHaveBeenLastCalledWith({ mode: 'repairable', offset: 1 })
+    expect(b.callbacks.scanHealth).toHaveBeenLastCalledWith({ mode: 'repairable', offset: 1, revision: report.revision })
     fireEvent.click(await dialog.findByRole('checkbox', { name: /old-preview\.md/u }))
     fireEvent.click(dialog.getByRole('button', { name: '需人工处理 1 项' }))
-    expect(b.callbacks.scanHealth).toHaveBeenLastCalledWith({ mode: 'review' })
+    expect(b.callbacks.scanHealth).toHaveBeenLastCalledWith({ mode: 'review', revision: report.revision })
     expect(await dialog.findByText('资料文件缺失')).toBeTruthy()
     fireEvent.click(dialog.getByRole('button', { name: '查看清理方案' }))
     fireEvent.click(dialog.getByRole('button', { name: '确认清理' }))
     expect(b.callbacks.repairHealth).toHaveBeenCalledWith({ revision: report.revision, findingIds: [brokenLink.id, orphanFile.id] })
     await dialog.findByText('已清理 2 项。')
+    expect(dialog.getByText('health-quarantine/batch')).toBeTruthy()
+  })
+
+  it('shows partial cleanup and preserves the receipt when the report needs another scan', async () => {
+    const b = bench()
+    b.callbacks.scanHealth.mockResolvedValueOnce({ ...healthy, totalFindings: 2, repairableFindings: 2,
+      filteredFindings: 2, findings: [brokenLink, orphanFile] })
+    b.callbacks.repairHealth.mockResolvedValueOnce({
+      cleanedLinks: 1, quarantinedFiles: 0, notCleaned: 1, indexUpdated: false, report: null,
+    })
+    fireEvent.click(screen.getByRole('button', { name: '体检' }))
+    const dialog = within(screen.getByRole('dialog', { name: '知识库体检' }))
+    fireEvent.click(await dialog.findByRole('checkbox', { name: '选择清单中所有可清理项' }))
+    fireEvent.click(dialog.getByRole('button', { name: '查看清理方案' }))
+    fireEvent.click(dialog.getByRole('button', { name: '确认清理' }))
+    expect(await dialog.findByText('已清理 1 项。')).toBeTruthy()
+    expect(dialog.getByText(/有 1 项未清理/u)).toBeTruthy()
+    expect(dialog.getByText(/检索目录更新失败/u)).toBeTruthy()
+    expect(dialog.getByText(/请重新体检以获取最新报告/u)).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: '重新体检' }))
+    await dialog.findByText('本次体检未发现问题。')
+    expect(dialog.getByText('已清理 1 项。')).toBeTruthy()
+    expect(dialog.queryByText(/请重新体检以获取最新报告/u)).toBeNull()
   })
 
   it('clears selection when a filter finds a newer revision and scans immediately on a scope change', async () => {
@@ -153,7 +182,7 @@ describe('knowledge page', () => {
     const dialog = within(screen.getByRole('dialog', { name: '知识库体检' }))
     fireEvent.click(await dialog.findByRole('checkbox', { name: /missing\.md/u }))
     fireEvent.click(dialog.getByRole('button', { name: `查看资料：${wiki.title}` }))
-    expect(b.callbacks.select).toHaveBeenCalledWith(otherId)
+    expect(b.callbacks.select).toHaveBeenCalledWith(otherId, { line: 3 })
     expect(screen.queryByRole('dialog', { name: '知识库体检' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '返回体检' }))
     const restored = within(screen.getByRole('dialog', { name: '知识库体检' }))
@@ -362,6 +391,47 @@ describe('knowledge page', () => {
     fireEvent.click(within(wikiDialog).getByRole('button', { name: '开始整理' }))
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
     expect(b.callbacks.buildWiki).toHaveBeenCalledWith({ documentIds: [documentId], instruction: '提取申报流程' })
+  })
+
+  it('opens a search match at the extracted passage and gives a selectable citation when clipboard access fails', async () => {
+    const file = { ...document, status: 'ready' } as const
+    const content = '# 附件\n## Page 5\n示例条款一。\n示例条款二。\n附注。'
+    const match = { page: 5, heading: 'Page 5', line: 3, endLine: 4, column: 1, excerpt: content }
+    const revised = { ...detail, document: file, content, policy: { documentNumber: '示财〔2099〕12号', issuer: '示例财政局' } }
+    const b = bench({ result: { items: [{ ...file, match }], total: 1 } })
+    fireEvent.click(screen.getByRole('button', { name: '查看 支出标准' }))
+    expect(b.callbacks.select).toHaveBeenCalledWith(documentId, match)
+    act(() => { b.state.set({ ...b.state.getSnapshot(), selectedId: documentId, location: match, detail: revised }) })
+
+    const evidence = within(screen.getByRole('region', { name: '原文定位' }))
+    expect(evidence.getByText('第 5 页 · 第 3–4 行')).toBeTruthy()
+    expect(evidence.getByText(/示例条款一/u).textContent).toBe('示例条款一。\n示例条款二。')
+    expect(globalThis.document.activeElement).toBe(evidence.getByRole('heading'))
+    expect(screen.getByText('示例财政局')).toBeTruthy()
+    expect(screen.getByText('未提取或原文未载明')).toBeTruthy()
+
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'))
+    const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const expected = '支出标准 · 示财〔2099〕12号 · 第 5 页 · 第 3–4 行\nraw/支出标准.pdf\n\n示例条款一。\n示例条款二。'
+    try {
+      fireEvent.click(evidence.getByRole('button', { name: '复制引用' }))
+      expect((await evidence.findByRole('status')).textContent).toBe('已复制')
+      expect(writeText).toHaveBeenCalledWith(expected)
+      fireEvent.click(evidence.getByRole('button', { name: '复制引用' }))
+      const manual = await evidence.findByRole<HTMLTextAreaElement>('textbox')
+      expect(manual.value).toBe(expected)
+      expect(manual.selectionEnd).toBe(expected.length)
+      fireEvent.click(evidence.getByRole('button', { name: '阅读全文' }))
+      expect(globalThis.document.activeElement).toBe(screen.getByRole('region', { name: '阅读全文' }))
+
+      act(() => { b.state.set({ ...b.state.getSnapshot(), detail: { ...revised, content: content.replace('示例条款一', '修改后的条款') } }) })
+      expect(evidence.queryByRole('button', { name: '复制引用' })).toBeNull()
+      expect(evidence.getByText('这个位置在当前正文中已不可用。请重新检索或体检。')).toBeTruthy()
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(navigator, 'clipboard')
+      else Object.defineProperty(navigator, 'clipboard', original)
+    }
   })
 
   it('renders safe Markdown and presents extraction failures without hiding the original', () => {

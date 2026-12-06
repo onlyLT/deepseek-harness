@@ -10,8 +10,15 @@ import { confinedKnowledgeFile, type KnowledgeStore } from './store.ts'
 import type {
   CollectionId, KnowledgeCollection, KnowledgeCollectionGuide, KnowledgeCollectionSettings, KnowledgeCuration,
   KnowledgeCurationDraft, KnowledgeCurationRecord, KnowledgeCurationReview, KnowledgeId, KnowledgeRule,
-  KnowledgeRuleDraft,
+  KnowledgeRuleDraft, KnowledgeSearchHit,
 } from './types.ts'
+
+const policyFields = ['documentNumber', 'issuer', 'issueDate', 'validity'] as const
+
+function normalizedPolicyNumber(value: string): string {
+  return value.normalize('NFKC').toLowerCase().replaceAll(/\s+/gu, '')
+    .replaceAll(/[〔【(\[](\d{4})[〕】)\]]/gu, '[$1]')
+}
 
 /** Organization mutations are serialized by the owning MeridianKnowledge service. */
 export class KnowledgeOrganization {
@@ -147,6 +154,48 @@ export class KnowledgeOrganization {
     const state = validateCuration(document, this.curations.get(id), this.resolveSettings(document.document.collectionId),
       key => this.index.get(key)).state
     return state === 'organized' && this.changedRules.has(document.document.collectionId) ? 'draft' : state
+  }
+
+  /**
+   * Project current policy fields without computing curation suggestions or reading originals.
+   * @param id - live document identity.
+   * @returns workflow state and nonempty policy fields from a completed, current curation.
+   */
+  metadata(id: KnowledgeId): Pick<KnowledgeSearchHit, 'curationState' | 'policy'> {
+    const curationState = this.state(id)
+    const record = this.curations.get(id)
+    if (record?.profile !== 'policy' || (curationState !== 'organized' && curationState !== 'reviewed')
+      || this.changedRules.has(this.source(id).document.collectionId)) return { curationState }
+    const fields = new Map(record.fields.map(field => [field.key, field.value.trim()]))
+    const policy: Partial<Record<typeof policyFields[number], string>> = {}
+    for (const key of policyFields) {
+      const value = fields.get(key)
+      if (value) policy[key] = value
+    }
+    return Object.keys(policy).length === 0 ? { curationState } : { curationState, policy }
+  }
+
+  /**
+   * Match a complete document number, allowing alternate year brackets and spacing.
+   * @param query - raw search text.
+   * @param collectionId - optional collection scope.
+   * @returns live policy identities with a current matching document number.
+   */
+  matchingPolicyNumbers(query: string, collectionId?: CollectionId): ReadonlySet<KnowledgeId> {
+    const number = normalizedPolicyNumber(query)
+    const matches = new Set<KnowledgeId>()
+    if (number === '') return matches
+    for (const [id, record] of this.curations) {
+      if (record.profile !== 'policy' || (record.state !== 'reviewed' && record.state !== 'organized')) continue
+      const document = this.index.get(id)?.document
+      if (document === undefined || (collectionId !== undefined && document.collectionId !== collectionId)) continue
+      const candidate = record.fields.find(field => field.key === 'documentNumber')
+      if (candidate !== undefined && normalizedPolicyNumber(candidate.value) === number
+        && this.metadata(id).policy?.documentNumber !== undefined) {
+        matches.add(id)
+      }
+    }
+    return matches
   }
 
   /**

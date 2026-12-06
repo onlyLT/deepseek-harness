@@ -1775,6 +1775,8 @@ export interface Config {
   readonly maxTextCharacters: number
   /** Maximum PDF pages considered during one parse. */
   readonly maxPdfPages: number
+  /** Minimum page area percentage for one raster image to request recognition alongside selectable text. */
+  readonly pdfVisionMinImagePagePercent: number
   /** Preferred scan rendering resolution before attachment limits are applied. */
   readonly pdfVisionDpi: number
   /** Maximum combined source and owned document count. */
@@ -1810,7 +1812,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/meridian/meridian-knowledge/src/index.ts:56`](../packages/meridian/meridian-knowledge/src/index.ts)
+Source: [`packages/meridian/meridian-knowledge/src/index.ts:57`](../packages/meridian/meridian-knowledge/src/index.ts)
 
 <a id="deepseek-aidsh-meridian-skills"></a>
 

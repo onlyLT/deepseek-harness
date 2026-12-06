@@ -1,0 +1,81 @@
+- banner:
+  - heading "财政共享知识库" [level=1]
+  - paragraph: 原始资料、可溯源的 Wiki 与知识关联，供所有用户和智能体共享使用。
+  - paragraph: 2 份资料 · 2 份可检索正文 · 0 份正文未就绪
+  - button "刷新"
+  - button "体检"
+  - button "上传资料"
+- navigation "知识库视图":
+  - button "资料列表" [pressed]
+  - button "知识图谱"
+  - button "整编中心"
+- region "整编进度":
+  - button "整编进度"
+  - text: 已整编 0 / 0 份资料
+  - progressbar "整编进度"
+  - text: Agent 正在整编：0 · 等待 Agent 整编：0 · 整编失败，可重试：0
+- navigation "知识库目录":
+  - text: 知识库目录
+  - button "新建知识库"
+  - button "回收站"
+  - button "全部知识库 2":
+    - strong: 全部知识库
+    - text: "2"
+  - button "项目库 1 0 份原文 · 1 篇 Wiki":
+    - strong: 项目库
+    - text: 1 0 份原文 · 1 篇 Wiki
+  - button "设置知识库「项目库」":
+    - img
+  - button "删除知识库「项目库」":
+    - img
+  - button "政策库 1 0 份原文 · 1 篇 Wiki" [pressed]:
+    - strong: 政策库
+    - text: 1 0 份原文 · 1 篇 Wiki
+  - button "设置知识库「政策库」":
+    - img
+  - button "删除知识库「政策库」":
+    - img
+- main:
+  - region "资料检索":
+    - heading "政策库" [level=2]
+    - button "问知识库" [expanded]
+    - paragraph: 本次提问使用已选的 1 份资料
+    - text: 你的问题
+    - textbox "你的问题":
+      - /placeholder: 项目申报需要哪些绩效材料？请标注原文依据。
+      - text: 申报要附什么材料？
+    - button "开始提问"
+    - button "取消"
+    - combobox "检索范围":
+      - option "全文与文号" [selected]
+      - option "标题或文件名"
+    - img
+    - searchbox "搜索标题、正文或标签": 特殊依据词
+    - button "清空搜索"
+    - button "搜索"
+    - group: 筛选条件
+  - group: 检索覆盖详情
+  - status: 共 1 份资料
+  - text: 排序方式
+  - combobox "排序方式":
+    - option "相关度（默认）" [selected]
+    - option "名称（升序）"
+    - option "名称（降序）"
+    - option "更新时间（最新优先）"
+    - option "更新时间（最早优先）"
+    - option "文件大小（从大到小）"
+    - option "文件大小（从小到大）"
+    - option "解析状态"
+  - group: 已选择 1 份资料
+  - button "问所选资料"
+  - button "用所选资料构建 Wiki（1）"
+  - button "删除所选资料（1）"
+  - button "清空选择"
+  - list:
+    - listitem:
+      - checkbox "选择 政策乙" [checked]
+      - text: 选择 政策乙
+      - button "查看 政策乙":
+        - strong: 政策乙
+        - text: "政策库 绩效管理 md --- title: 政策乙 category: 绩效管理 tags: [预算审核] --- # 政策乙 特殊依据词：项目申报应附绩效目标。 第 8 行 · 政策乙"
+      - text: Wiki 正文可检索 已导入 Wiki
