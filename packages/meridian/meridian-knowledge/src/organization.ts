@@ -20,10 +20,17 @@ function normalizedPolicyNumber(value: string): string {
     .replaceAll(/[〔【(\[](\d{4})[〕】)\]]/gu, '[$1]')
 }
 
+function publishedPolicyNumber(record: KnowledgeCurationRecord | undefined): string {
+  if (record?.profile !== 'policy' || (record.state !== 'reviewed' && record.state !== 'organized')) return ''
+  const value = record.fields.find(field => field.key === 'documentNumber')?.value
+  return value === undefined ? '' : normalizedPolicyNumber(value)
+}
+
 /** Organization mutations are serialized by the owning MeridianKnowledge service. */
 export class KnowledgeOrganization {
   private settings = new Map<CollectionId, KnowledgeCollectionSettings>()
   private curations = new Map<KnowledgeId, KnowledgeCurationRecord>()
+  private readonly policyNumbers = new Map<string, Set<KnowledgeId>>()
   private readonly changedRules = new Set<CollectionId>()
 
   /**
@@ -41,6 +48,8 @@ export class KnowledgeOrganization {
   async initialize(): Promise<void> {
     this.settings = new Map((await this.store.settings()).map(settings => [settings.id, settings]))
     this.curations = new Map(await this.store.curations())
+    this.policyNumbers.clear()
+    for (const [id, record] of this.curations) this.trackPolicyNumber(id, '', publishedPolicyNumber(record))
   }
 
   /**
@@ -184,16 +193,10 @@ export class KnowledgeOrganization {
   matchingPolicyNumbers(query: string, collectionId?: CollectionId): ReadonlySet<KnowledgeId> {
     const number = normalizedPolicyNumber(query)
     const matches = new Set<KnowledgeId>()
-    if (number === '') return matches
-    for (const [id, record] of this.curations) {
-      if (record.profile !== 'policy' || (record.state !== 'reviewed' && record.state !== 'organized')) continue
+    for (const id of this.policyNumbers.get(number) ?? []) {
       const document = this.index.get(id)?.document
       if (document === undefined || (collectionId !== undefined && document.collectionId !== collectionId)) continue
-      const candidate = record.fields.find(field => field.key === 'documentNumber')
-      if (candidate !== undefined && normalizedPolicyNumber(candidate.value) === number
-        && this.metadata(id).policy?.documentNumber !== undefined) {
-        matches.add(id)
-      }
+      if (this.metadata(id).policy?.documentNumber !== undefined) matches.add(id)
     }
     return matches
   }
@@ -335,6 +338,20 @@ export class KnowledgeOrganization {
 
   private async commit(record: KnowledgeCurationRecord): Promise<void> {
     await this.store.saveCuration(record, this.curations)
+    this.trackPolicyNumber(record.id, publishedPolicyNumber(this.curations.get(record.id)), publishedPolicyNumber(record))
     this.curations.set(record.id, record)
+  }
+
+  private trackPolicyNumber(id: KnowledgeId, previous: string, current: string): void {
+    if (previous === current) return
+    const prior = this.policyNumbers.get(previous)
+    if (prior !== undefined) {
+      prior.delete(id)
+      if (prior.size === 0) this.policyNumbers.delete(previous)
+    }
+    if (current === '') return
+    const next = this.policyNumbers.get(current)
+    if (next === undefined) this.policyNumbers.set(current, new Set([id]))
+    else next.add(id)
   }
 }

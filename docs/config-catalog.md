@@ -1783,6 +1783,10 @@ export interface Config {
   readonly maxDocuments: number
   /** Maximum records in one search response. */
   readonly maxSearchResults: number
+  /** Maximum retained substring postings; zero uses the scan fallback. */
+  readonly maxSearchIndexPostings: number
+  /** Interval for server-owned maintenance scans in milliseconds; zero disables the timer. */
+  readonly librarianScanIntervalMs: number
   /** Maximum nodes in one graph response. */
   readonly maxGraphNodes: number
   /** Maximum cited or selected documents per Wiki page or run. */
@@ -1812,7 +1816,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/meridian/meridian-knowledge/src/index.ts:57`](../packages/meridian/meridian-knowledge/src/index.ts)
+Source: [`packages/meridian/meridian-knowledge/src/index.ts:61`](../packages/meridian/meridian-knowledge/src/index.ts)
 
 <a id="deepseek-aidsh-meridian-skills"></a>
 

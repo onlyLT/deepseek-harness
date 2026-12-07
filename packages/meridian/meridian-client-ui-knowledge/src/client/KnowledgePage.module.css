@@ -137,7 +137,7 @@
 }
 
 .header .muted { margin: 6px 0 0; }
-.pageNav { display: flex; gap: 16px; position: sticky; z-index: 3; top: -1px; margin: 20px 0 18px; padding: 0 0 1px; border-bottom: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); }
+.pageNav { display: flex; flex-wrap: wrap; gap: 8px 16px; position: sticky; z-index: 3; top: -1px; margin: 20px 0 18px; padding: 0 0 1px; border-bottom: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); }
 .pageNav > button { border: 0; border-radius: 0; padding: 11px 4px; background: none; box-shadow: none; color: var(--dsw-alias-label-secondary); font-size: 13px; }
 .pageNav > button[aria-pressed="true"] { color: var(--dsw-alias-label-primary); font-weight: 600; box-shadow: 0 2px 0 var(--dsw-alias-label-primary); }
 .sidebarHeading { padding: 2px 8px 8px; font-size: 11px; color: var(--dsw-alias-label-secondary); font-weight: 600; }
@@ -149,6 +149,26 @@
 .coverageDetails p { padding: 10px 12px; background: var(--knowledge-soft); border-radius: 8px; font-size: 12px; }
 .sectionHeader { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .sectionHeader h2 { margin: 0; font-size: 18px; font-weight: 650; }
+.librarianStack { display: grid; gap: 14px; min-width: 0; }
+.librarianStack p, .librarianStack h3 { margin: 0; }
+.librarianPicker { display: grid; gap: 6px; max-width: 340px; font-size: 13px; }
+.librarianState { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
+.librarianMetrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); gap: 8px; margin: 0; }
+.librarianMetrics > div { padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--knowledge-soft); }
+.librarianMetrics dt { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.6; }
+.librarianMetrics dd { margin: 2px 0 0; font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.librarianRows { list-style: none; padding: 0; margin: 0; }
+.librarianRow { display: grid; justify-items: start; gap: 5px; padding: 12px 0; border-bottom: 1px solid var(--dsw-alias-border-l2); min-width: 0; overflow-wrap: anywhere; }
+.librarianRow .textButton { max-width: 100%; white-space: normal; text-align: start; }
+.librarianRowHeader { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px 12px; width: 100%; }
+.librarianRowHeader h3 { font-size: 15px; overflow-wrap: anywhere; }
+.librarianRow details { width: 100%; font-size: 12px; }
+.librarianRow summary, .librarianDisclosure summary { width: fit-content; cursor: pointer; color: var(--dsw-alias-label-secondary); }
+.librarianDisclosure { font-size: 12px; }
+.librarianEvidence { display: grid; gap: 8px; margin-top: 8px; padding-inline-start: 10px; border-inline-start: 2px solid var(--dsw-alias-border-l2); }
+.librarianReferences { padding-inline-start: 16px; margin: 0; }
+.librarianReferences > li { padding: 4px 0; }
+.librarianReferences code { display: block; color: var(--dsw-alias-label-secondary); }
 .organizationCenter { display: flex; flex-direction: column; gap: 16px; }
 .organizationCenter > p { margin: 0; font-size: 12px; }
 .organizationCenter .filters { grid-template-columns: minmax(0, 1fr) minmax(160px, 220px); margin: 2px 0 6px; }

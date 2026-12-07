@@ -77,3 +77,40 @@ it('saves source-located drafts and completes automatically without exposing an 
     .toMatchObject({ evidence: { items: [{ quote: { offset: 8, content: '元。' } }] } })
   expect((await call('knowledge_curate', { id, action: 'read', offset: -1 })).isError).toBe(true)
 })
+
+it('opens compact topics and rejects continuations after their published revision changes', async () => {
+  const { ctx, call, source, collection } = await fixture()
+  const firstSource = join(source, '采购资料一.md')
+  const frontmatter = '---\ncategory: 公共采购\n---\n'
+  await writeFile(firstSource, `${frontmatter}# 主题一\n\n先核对申请范围。\n`)
+  await writeFile(join(source, '采购资料二.md'), `${frontmatter}# 主题二\n\n再核对年度。\n`)
+  await ctx.meridianKnowledge.refresh()
+
+  const overview = ctx.meridianKnowledge.collectionTopics({ id: collection })
+  const topic = overview.items.find(item => item.title === '公共采购')!
+  const request = { collection_id: collection, view: 'topic', topic_id: topic.id, limit: 1 }
+  expect(overview.view).toBe('topics')
+  expect(topic).toMatchObject({ documents: 2, wikiPages: 2 })
+  const first = await call('knowledge_index', { ...request, revision: overview.revision })
+  expect(first.value).toMatchObject({ view: 'topic', topicId: topic.id, category: '公共采购', total: 2, revision: overview.revision,
+    nextOffset: 1, items: [expect.objectContaining({ excerpt: expect.any(String), title: expect.any(String) })] })
+  expect(JSON.stringify(first.value)).not.toContain(source)
+  const second = await call('knowledge_index', { ...request, offset: 1, revision: overview.revision })
+  expect(second.value).toMatchObject({ total: 2, nextOffset: null, items: [expect.objectContaining({ id: expect.any(String) })] })
+  expect(second.value).not.toEqual(first.value)
+  expect((await call('knowledge_index', { collection_id: collection, view: 'topic' })).isError).toBe(true)
+  expect((await call('knowledge_index', { ...request, view: 'topics' })).isError).toBe(true)
+  expect((await call('knowledge_index', { ...request, topic_id: 'absent' })).isError).toBe(true)
+
+  const full = await ctx.meridianKnowledge.readCollectionIndex({ id: collection })
+  expect((await call('knowledge_index', { collection_id: collection })).value)
+    .toMatchObject({ path: 'index.md', revision: full.revision, content: full.content.slice(0, 8) })
+  await writeFile(firstSource, `${frontmatter}# 主题一\n\n更正申请范围。\n`)
+  await ctx.meridianKnowledge.refresh()
+
+  expect((await ctx.meridianKnowledge.readCollectionIndex({ id: collection })).revision).toBe(full.revision)
+  expect((await call('knowledge_index', { ...request, offset: 1, revision: overview.revision })).isError).toBe(true)
+  const current = ctx.meridianKnowledge.collectionTopics({ id: collection, topicId: topic.id })
+  expect(current.revision).not.toBe(overview.revision)
+  expect(current.items).toEqual(expect.arrayContaining([expect.objectContaining({ excerpt: expect.stringContaining('更正申请范围') })]))
+})

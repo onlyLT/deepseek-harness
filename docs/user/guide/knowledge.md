@@ -6,7 +6,7 @@ The Meridian sidebar's **Knowledge** page holds original files and Wiki pages fo
 
 ## Find and read documents
 
-Choose a collection from the sidebar or search across all collections. Use **Search scope** to switch between the full index and titles or filenames. Enter a keyword or a recorded policy number, then select **Search**. Filters narrow results by original or Wiki, fiscal area, and file format. The view selector opens the document list, knowledge graph, or organization center.
+Choose a collection from the sidebar or search across all collections. Use **Search scope** to switch between the full index and titles or filenames. Enter a keyword or a recorded policy number, then select **Search**. Filters narrow results by original or Wiki, fiscal area, and file format. The view selector opens the document list, knowledge graph, organization center, or librarian.
 
 Open a result in the right-hand drawer to see the matched passage with its page or line number when available. Use **Copy citation** to reuse the passage and its location. The drawer also shows available source text, links, backlinks, and the original download. When a current policy record supplies a document number, issuing authority, issue date, or statement of validity, the drawer shows those fields as recorded in the material. Verify a policy's current effect against the official publication before citing it as in force.
 
@@ -34,6 +34,17 @@ Select **Ask the knowledge base** and enter a question to start a chat using the
 Create a library with a name and a short purpose; creation opens its rule draft. Edit it or choose **Ask Agent to refine rules**. Review the latest draft, check the confirmation and choose **Approve and activate this version**. Edits create new drafts while the approved version stays active; stale versions cannot be approved. Existing libraries can generate a starter draft in Settings or retain approved root instructions.
 
 **Automatic index.md** lists categories, topics, document links and pending work. Uploads, removal, classification, organization and Wiki changes update it automatically, with continuation for large directories. The DSH data directory holds this index; source-library indexes remain unchanged.
+
+<a id="maintain-a-collection"></a>
+## Maintain a collection
+
+Select a collection, open **Librarian**, and choose **Topics**. The first page lists categories and their document counts. Open a category to page through its documents, then open a document to read the relevant section and follow its references. Agents can also use the collection's topic directory before reading individual documents.
+
+Choose **Preview legacy sources** to review the `原文` and `来源` metadata on imported Wiki pages. Expand a row to inspect a matched original or multiple candidates. V3 links an exact match to an original indexed in the same collection. A candidate match calls for review. Resolve missing, ambiguous or invalid metadata in the source library, then scan again. Use **Health check** to review any broken references you want to repair.
+
+**Check source changes** scans the selected collection. The first check establishes a baseline and identifies Wiki pages with missing sources. Later checks compare source versions and approved rules, and show the count of Wiki pages to review. The administrator can set `librarianScanIntervalMs` to run this check on the server while browsers are closed. Its default `0` disables periodic checks. Automatic checks can queue eligible fresh originals for organization under the library's existing settings.
+
+In a named topic, select original documents with searchable text and choose **Update topic Wiki from selected originals**. DSH verifies the cited source lines and publishes a new revision of that topic's Wiki, retaining its previous evidence. Open the generated page to compare its conclusions with the sources. Decisions about combining policy versions or retiring pages remain a separate review task.
 
 ## Agent-managed organization
 

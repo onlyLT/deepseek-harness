@@ -25,6 +25,8 @@ import { extractDocument, needsVisualSource, withVisualSource, type ExtractReque
 import { registerUploadIngestionTools, type UploadIngestion, type UploadWikiDraft } from './ingestion-tools.ts'
 import { KnowledgeIndex, scanKnowledgeRoots, type IndexedKnowledge, type KnowledgeRoot } from './library-index.ts'
 import { KnowledgeOrganization } from './organization.ts'
+import { curationRulesVersion } from './curation.ts'
+import { KnowledgeLibrarian, type KnowledgeLibrarianStatus } from './librarian.ts'
 import { KnowledgeIngestions, type IngestionOutcome } from './ingestions.ts'
 import { ingestionLog } from './ingestion-log.ts'
 import { KnowledgeBatches } from './batches.ts'
@@ -33,9 +35,10 @@ import { composeKnowledgeQuestion, knowledgeQuestionPrompt, type KnowledgeQuesti
 import { knowledgeHealthPage, missingKnowledgeFile, quarantineKnowledgeFile, scanKnowledgeHealth,
   selectHealthRepairs, type KnowledgeHealthPlan } from './health.ts'
 import { KnowledgeFingerprints } from './duplicates.ts'
-import { KnowledgeCollectionResources, starterRules } from './collection-resources.ts'
+import { KnowledgeCollectionResources, starterRules, type KnowledgeCollectionTopics } from './collection-resources.ts'
 import { markdownBody } from './markdown.ts'
 import { confinedKnowledgeFile, isWithinKnowledgeRoot, KnowledgeStore, type KnowledgeRemovals, type StoredKnowledge } from './store.ts'
+import { composeTopicWiki, createTopicWikiTask, finishTopicWiki, topicWikiId, topicWikiPrompt, type TopicWikiTask } from './topic-wiki.ts'
 import type {
   CollectionId, KnowledgeAsk, KnowledgeCatalog, KnowledgeClassification, KnowledgeCollectionCreate, KnowledgeCollectionDefinition,
   KnowledgeDocument, KnowledgeGraph, KnowledgeGraphQuery,
@@ -49,6 +52,7 @@ import type {
   KnowledgeUploadResult, KnowledgeOrganizationQuery, KnowledgeOrganizationPage, KnowledgeOrganizationPhase,
   KnowledgePurgeTarget, KnowledgePurgePreview, KnowledgePurgeRequest,
   KnowledgeHealthMode, KnowledgeHealthScope, KnowledgeHealthReport, KnowledgeHealthRepair, KnowledgeHealthRepairResult,
+  KnowledgeLegacySourcePreview, KnowledgeLegacySourcePreviewRequest, KnowledgeTopicWikiRequest, KnowledgeTopicWikiResult,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -80,6 +84,10 @@ export interface Config {
   readonly maxDocuments: number
   /** Maximum records in one search response. */
   readonly maxSearchResults: number
+  /** Maximum retained substring postings; zero uses the scan fallback. */
+  readonly maxSearchIndexPostings: number
+  /** Interval for server-owned maintenance scans in milliseconds; zero disables the timer. */
+  readonly librarianScanIntervalMs: number
   /** Maximum nodes in one graph response. */
   readonly maxGraphNodes: number
   /** Maximum cited or selected documents per Wiki page or run. */
@@ -122,6 +130,8 @@ export const Config: z<Partial<Config>, Config> = z.object({
   pdfVisionDpi: z.natural().min(1).max(600).default(180),
   maxDocuments: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(30_000),
   maxSearchResults: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(100),
+  maxSearchIndexPostings: z.natural().min(0).max(Number.MAX_SAFE_INTEGER).default(4_194_304),
+  librarianScanIntervalMs: z.natural().min(0).max(2_147_483_647).default(0),
   maxGraphNodes: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(600),
   maxWikiSources: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(30),
   maxResponseBytes: z.natural().min(4096).max(Number.MAX_SAFE_INTEGER).default(65_536),
@@ -176,10 +186,12 @@ export class MeridianKnowledge extends TypertRemoteService {
   private healthPlan: KnowledgeHealthPlan | undefined
   private dataRoot = ''
   private resources!: KnowledgeCollectionResources
+  private librarian!: KnowledgeLibrarian
   private uploadBatches!: KnowledgeBatches
   private purge!: KnowledgePurge
   private readonly batchParents = new Map<KnowledgeBatchId, { handle: Promise<AgentHandle>; users: number }>()
   private readonly questionDocuments = new Map<SessionId, (id: KnowledgeId) => boolean>()
+  private readonly topicRuns = new Set<Promise<KnowledgeTopicWikiResult>>()
   private readonly delegations = new Map<KnowledgeId, {
     parent: Agent
     started: (sessionId: SessionId) => Promise<void>
@@ -197,7 +209,7 @@ export class MeridianKnowledge extends TypertRemoteService {
    */
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'meridianKnowledge')
-    this.index = new KnowledgeIndex(config.maxSearchResults, config.maxGraphNodes)
+    this.index = new KnowledgeIndex(config.maxSearchResults, config.maxGraphNodes, config.maxSearchIndexPostings)
     this.roots = config.roots.map(root => ({ ...root, id: root.id as CollectionId }))
     this.store = new KnowledgeStore(knowledgeDataDirectory(config), config)
     this.organization = new KnowledgeOrganization(this.store, this.index, this.roots, () => this.catalog().collections, config)
@@ -227,6 +239,7 @@ export class MeridianKnowledge extends TypertRemoteService {
     ctx.effect(() => async () => {
       this.lifetime.abort(new Error('Knowledge library was unloaded.'))
       await this.ingestions.close()
+      await Promise.allSettled(this.topicRuns)
       await this.operationTail
     }, 'meridian-knowledge: drain mutations')
   }
@@ -237,6 +250,8 @@ export class MeridianKnowledge extends TypertRemoteService {
     this.purge = new KnowledgePurge(this.dataRoot, this.roots)
     await this.purge.initialize()
     this.resources = new KnowledgeCollectionResources(this.dataRoot, this.config.maxTextCharacters)
+    this.librarian = new KnowledgeLibrarian(this.dataRoot, this.config.maxDocuments)
+    await this.librarian.initialize()
     this.uploadBatches = new KnowledgeBatches(this.dataRoot, this.config.maxDocuments)
     await this.uploadBatches.initialize()
     this.collections = await this.store.collections()
@@ -247,6 +262,7 @@ export class MeridianKnowledge extends TypertRemoteService {
     await this.reload()
     await this.updateCollectionIndexes()
     await this.ingestions.initialize()
+    if (this.config.librarianScanIntervalMs > 0) this.startLibrarianTimer()
   }
 
   /**
@@ -380,7 +396,7 @@ export class MeridianKnowledge extends TypertRemoteService {
     const collections = scope.collectionId === undefined ? this.collectionDefinitions() : [this.requireCollection(scope.collectionId)]
     const unavailable: KnowledgeDocument[] = []
     const loaded = await this.loadRecords(this.removed, (document) => { unavailable.push(document) })
-    const live = new KnowledgeIndex(this.config.maxSearchResults, this.config.maxGraphNodes)
+    const live = new KnowledgeIndex(this.config.maxSearchResults, this.config.maxGraphNodes, 0)
     live.replace(loaded.next)
     live.setCollections(this.collectionDefinitions())
     const plan = await scanKnowledgeHealth({ scope, root: this.dataRoot, collections, live, unavailable,
@@ -460,6 +476,7 @@ export class MeridianKnowledge extends TypertRemoteService {
       for (const [documentId, record] of this.stored) {
         if (record.document.collectionId === id) this.stored.delete(documentId)
       }
+      await this.librarian.forget(id)
     })
   }
 
@@ -582,7 +599,7 @@ export class MeridianKnowledge extends TypertRemoteService {
     if (request.collectionId !== undefined) this.requireCollection(request.collectionId)
     const policyMatches = request.field === 'title' ? undefined : this.organization.matchingPolicyNumbers(request.query, request.collectionId)
     return this.index.search({ ...request, mode: request.mode ?? 'all' }, this.responseBytes(request.maxBytes),
-      document => ({ ...document, ...this.organization.metadata(document.id), ...this.progress(document.id) }),
+      document => ({ ...this.withLibrarianState(document), ...this.organization.metadata(document.id), ...this.progress(document.id) }),
       policyMatches)
   }
 
@@ -666,12 +683,73 @@ export class MeridianKnowledge extends TypertRemoteService {
    * @returns directory Markdown, content hash and explicit continuation.
    */
   @Remote
-  readCollectionIndex(request: { id: CollectionId; offset?: number; limit?: number }): Promise<KnowledgeCollectionIndex> {
+  readCollectionIndex(request: {
+    id: CollectionId
+    offset?: number
+    limit?: number
+    revision?: string
+  }): Promise<KnowledgeCollectionIndex> {
     this.requireCollection(request.id)
     const offset = request.offset ?? 0
     const limit = request.limit ?? Math.floor(this.config.maxResponseBytes / 8)
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new Error('Library index pagination requires a nonnegative offset and positive limit.')
-    return this.resources.readIndex(request.id, offset, Math.min(limit, Math.floor(this.config.maxResponseBytes / 8)))
+    const bounded = Math.min(limit, Math.floor(this.config.maxResponseBytes / 8))
+    return this.resources.readIndex(request.id, offset, bounded, request.revision)
+  }
+
+  /**
+   * Read compact topic cards or one topic's document cards from a single published library revision.
+   * @param request - library, optional topic, and revision-pinned item pagination.
+   * @returns the requested page of topic or document cards.
+   */
+  @Remote
+  collectionTopics(request: {
+    id: CollectionId
+    topicId?: string
+    offset?: number
+    limit?: number
+    revision?: string
+  }): KnowledgeCollectionTopics {
+    this.requireCollection(request.id)
+    const { offset, limit } = this.librarianPage(request)
+    return this.resources.readTopics(request.id, request.topicId, offset, limit, request.revision, this.config.maxResponseBytes)
+  }
+
+  /**
+   * Inspect the source paths declared by imported Wiki pages without modifying their files.
+   * @param request - visible library and bounded pagination.
+   * @returns resolved originals, uncertain matches and the next page offset.
+   */
+  @Remote
+  legacySourcePreview(request: KnowledgeLegacySourcePreviewRequest): KnowledgeLegacySourcePreview {
+    this.requireCollection(request.collectionId)
+    const { offset, limit } = this.librarianPage(request)
+    return this.index.legacySourcePreview(request.collectionId, offset, limit, this.config.maxResponseBytes)
+  }
+
+  /**
+   * Read the latest inspection state for a visible library.
+   * @param request - the library to inspect.
+   * @returns durable inspection counts together with current scan progress.
+   */
+  @Remote
+  librarianStatus(request: { collectionId: CollectionId }): KnowledgeLibrarianStatus {
+    this.requireCollection(request.collectionId)
+    return this.librarian.status(request.collectionId)
+  }
+
+  /**
+   * Rescan mounted sources and reconcile one visible library against its last inspection.
+   * @param request - library to inspect.
+   * @returns committed inspection counts and the number of Wiki pages requiring review.
+   */
+  @Remote
+  runLibrarian(request: { collectionId: CollectionId }): Promise<KnowledgeLibrarianStatus> {
+    return this.enqueue(async () => {
+      this.requireCollection(request.collectionId)
+      await this.reload()
+      return this.inspectLibrary(request.collectionId)
+    })
   }
 
   /**
@@ -873,7 +951,8 @@ export class MeridianKnowledge extends TypertRemoteService {
   read(id: KnowledgeId): Promise<KnowledgeRead> {
     const detail = this.index.read(id)
     const { policy } = this.organization.metadata(id)
-    return Promise.resolve({ ...detail, ...this.progress(id), ...(policy === undefined ? {} : { policy }) })
+    return Promise.resolve({ ...detail, document: this.withLibrarianState(detail.document),
+      ...this.progress(id), ...(policy === undefined ? {} : { policy }) })
   }
 
   /**
@@ -1146,6 +1225,89 @@ export class MeridianKnowledge extends TypertRemoteService {
   }
 
   /**
+   * Run a scoped Agent and commit a topic revision after validating its evidence and live source versions.
+   * @param request - library, category and exact original sources to use.
+   * @param signal - caller cancellation through completion of the evidence draft.
+   * @returns the published managed topic and its logged Agent session.
+   */
+  @Remote
+  runTopicWiki(request: KnowledgeTopicWikiRequest, signal: AbortSignal): Promise<KnowledgeTopicWikiResult> {
+    const run = this.publishTopicWiki(request, signal)
+    this.topicRuns.add(run)
+    const settled = () => { this.topicRuns.delete(run) }
+    void run.then(settled, settled)
+    return run
+  }
+
+  private async publishTopicWiki(request: KnowledgeTopicWikiRequest, signal: AbortSignal): Promise<KnowledgeTopicWikiResult> {
+    const upstream = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(this.config.ingestionTimeoutMs)])
+    const { task, rulesVersion } = await this.enqueue(async () => {
+      upstream.throwIfAborted()
+      this.requireCollection(request.collectionId)
+      await this.assertCollectionRules(request.collectionId)
+      if (request.documentIds.length === 0 || request.documentIds.length > this.config.maxWikiSources) {
+        throw new Error(`Select 1 to ${this.config.maxWikiSources} original documents for the topic.`)
+      }
+      const id = topicWikiId(request.collectionId, request.category)
+      if (this.removed.documents.has(id)) throw new Error('Restore the topic from the recycle bin before revising it.')
+      const previous = this.index.get(id)
+      if (previous === undefined) this.assertCapacity()
+      return {
+        task: createTopicWikiTask({ ...request, sources: [...new Set(request.documentIds)].map(source => this.requireDocument(source)),
+          ...previous === undefined ? {} : { previous } }),
+        rulesVersion: curationRulesVersion(this.organization.resolveSettings(request.collectionId)),
+      }
+    }, false)
+    const handle = await this.startKnowledgeRun(topicWikiPrompt(task), upstream, { topic: task })
+    const sessionId = handle.agent.session.id
+    let disposal: Promise<unknown> | undefined
+    const dispose = () => disposal ??= Promise.resolve().then(() => handle.dispose()).catch((error: unknown) => {
+      this.ctx.logger.warn(`Topic Agent disposal: ${diagnostic(error)}`)
+    })
+    const abort = () => { void dispose() }
+    upstream.addEventListener('abort', abort, { once: true })
+    if (upstream.aborted) abort()
+    try {
+      await handle.agent.whenIdle()
+      upstream.throwIfAborted()
+      return await this.enqueue(async () => {
+        this.requireCollection(task.collectionId)
+        await this.assertCollectionRules(task.collectionId)
+        if (rulesVersion !== curationRulesVersion(this.organization.resolveSettings(task.collectionId))) {
+          throw new Error('Library rules changed while the topic was being drafted. Run the topic again.')
+        }
+        if (this.removed.documents.has(task.id)) throw new Error('The topic was removed while the draft was running.')
+        const sources = await Promise.all([...task.sources.keys()].map(async (id) => {
+          const record = this.requireDocument(id)
+          const file = await this.sourceFile(id)
+          if (record.document.readOnly) {
+            const info = await lstat(file.path)
+            if (info.size !== record.document.bytes || info.mtime.toISOString() !== record.document.updatedAt) {
+              throw new Error('An original changed while the topic was being drafted. Refresh the library and run the topic again.')
+            }
+          }
+          return [id, record] as const
+        }))
+        upstream.throwIfAborted()
+        const originals = new Map(sources)
+        const publication = finishTopicWiki(task, id => id === task.id ? this.index.get(id) : originals.get(id))
+        const previous = this.index.get(publication.id)
+        if (previous === undefined) this.assertCapacity()
+        const document = await this.saveWikiRevision({ ...publication, tags: previous?.document.tags ?? [] },
+          publication.content, publication.sourceIds)
+        if (previous !== undefined) {
+          try { await this.librarian.acknowledgeWiki(task.collectionId, previous) }
+          catch (error) { this.ctx.logger.warn(`Knowledge librarian evidence checkpoint: ${diagnostic(error)}`) }
+        }
+        return { document, sessionId }
+      }, [task.collectionId])
+    } finally {
+      upstream.removeEventListener('abort', abort)
+      await dispose()
+    }
+  }
+
+  /**
    * Start a logged Agent question with read-only knowledge tools scoped to the requested sources.
    * @param request - nonempty question and optional library or selected live documents.
    * @param signal - caller cancellation before the chat has accepted its first message.
@@ -1201,7 +1363,7 @@ export class MeridianKnowledge extends TypertRemoteService {
   }
 
   private async startKnowledgeRun(prompt: string, upstream: AbortSignal, {
-    organization, ruleCollection, question,
+    organization, ruleCollection, question, topic,
   }: {
     organization?: {
       id: KnowledgeId
@@ -1211,13 +1373,14 @@ export class MeridianKnowledge extends TypertRemoteService {
     }
     ruleCollection?: CollectionId
     question?: KnowledgeQuestionScope
+    topic?: TopicWikiTask
   } = {}): Promise<AgentHandle> {
-    const presets = organization === undefined && ruleCollection === undefined && question === undefined
+    const presets = organization === undefined && ruleCollection === undefined && question === undefined && topic === undefined
       ? this.ctx.get('agentPresets') : undefined
     const presetId = presets === undefined ? undefined : (await presets.resolve(undefined)).id
     const { provider, model } = organization?.selection ?? this.ctx.agentDefaultModel.currentSelection()
     upstream.throwIfAborted()
-    const cwd = organization === undefined ? join(this.dataRoot, 'runs', randomUUID()) : undefined
+    const cwd = organization === undefined && topic === undefined ? join(this.dataRoot, 'runs', randomUUID()) : undefined
     if (cwd !== undefined) await mkdir(cwd, { recursive: true, mode: 0o700 })
     let workspace: Workspace | undefined
     let handle: AgentHandle | undefined
@@ -1231,6 +1394,19 @@ export class MeridianKnowledge extends TypertRemoteService {
         setup: async (agentCtx) => {
           if (presets !== undefined) await presets.mount(agentCtx, presetId)
           if (organization !== undefined) this.composeOrganization(agentCtx, organization.id, organization.settlement, sessionId)
+          if (topic !== undefined) {
+            const systemPrompt = agentCtx.get('systemPrompt')
+            if (systemPrompt === undefined) throw new Error('Topic maintenance requires the system prompt service.')
+            systemPrompt.variable('cwd', () => this.dataRoot)
+            composeTopicWiki(agentCtx, topic, { maxCharacters: this.config.maxTextCharacters, maxEvidence: this.config.maxWikiSources })
+            agentCtx.effect(() => {
+              this.questionDocuments.set(sessionId, id => topic.sources.has(id) || id === topic.id && topic.previous !== undefined)
+              return () => { this.questionDocuments.delete(sessionId) }
+            }, 'Filter topic evidence references')
+            agentCtx.on('session/event', (session, event) => {
+              if (session.id === sessionId && event.type === 'turn/end') topic.completed = event.data.reason.kind === 'completed'
+            })
+          }
           if (question !== undefined) {
             const permits = composeKnowledgeQuestion(agentCtx, question, id => this.index.get(id)?.document.collectionId)
             if (permits !== undefined) agentCtx.effect(() => {
@@ -1254,7 +1430,7 @@ export class MeridianKnowledge extends TypertRemoteService {
         } })
       if (workspace !== undefined) { await workspace.attachSession(sessionId); attached = true }
       upstream.throwIfAborted()
-      const title = question !== undefined ? '知识库 · 问答' : ruleCollection !== undefined ? '知识库 · 生成规程草稿'
+      const title = topic !== undefined ? '知识库 · 维护主题' : question !== undefined ? '知识库 · 问答' : ruleCollection !== undefined ? '知识库 · 生成规程草稿'
         : organization === undefined ? '知识库 · 构建 Wiki' : '知识库 · 自动整编'
       try { this.ctx.get('sessionTitle')?.rename(handle.agent.session, title) }
       catch (error) { this.ctx.logger.warn(`Knowledge chat title could not be set: ${diagnostic(error)}`) }
@@ -1494,25 +1670,91 @@ export class MeridianKnowledge extends TypertRemoteService {
     }
   }
 
-  private enqueue<T>(operation: () => Promise<T>, updateIndexes = true): Promise<T> {
+  private enqueue<T>(operation: () => Promise<T>, updateIndexes: boolean | readonly CollectionId[] = true): Promise<T> {
     const pending = this.operationTail.then(async () => {
       this.lifetime.signal.throwIfAborted()
       if (updateIndexes) this.healthPlan = undefined
       const result = await operation()
-      if (updateIndexes) await this.updateCollectionIndexes()
+      if (updateIndexes) await this.updateCollectionIndexes(updateIndexes === true ? undefined : new Set(updateIndexes))
       return result
     })
     this.operationTail = pending.then(() => {}, () => {})
     return pending
   }
 
-  private async updateCollectionIndexes(): Promise<void> {
+  private async updateCollectionIndexes(affected?: ReadonlySet<CollectionId>): Promise<void> {
+    const buckets = new Map<CollectionId, KnowledgeDocument[]>()
+    for (const { document } of this.index.records()) {
+      if (affected !== undefined && !affected.has(document.collectionId)) continue
+      const bucket = buckets.get(document.collectionId)
+      if (bucket === undefined) buckets.set(document.collectionId, [document])
+      else bucket.push(document)
+    }
+    for (const id of this.navigation.keys()) {
+      if (!this.removed.collections.has(id)) continue
+      this.navigation.delete(id)
+      this.resources.forgetIndex(id)
+    }
     for (const collection of this.collectionDefinitions()) {
-      if (this.removed.collections.has(collection.id)) { this.navigation.delete(collection.id); continue }
-      const documents = this.index.records().filter(record => record.document.collectionId === collection.id)
-        .map(record => ({ ...record.document, curationState: this.organization.state(record.document.id) }))
+      if (affected !== undefined && !affected.has(collection.id)) continue
+      const documents = (buckets.get(collection.id) ?? [])
+        .map(document => ({ ...document, curationState: this.organization.state(document.id) }))
       this.navigation.set(collection.id, await this.resources.updateIndex(collection.id, collection.name, documents))
     }
+  }
+
+  private librarianPage(request: { offset?: number; limit?: number }): { offset: number; limit: number } {
+    const offset = request.offset ?? 0
+    const limit = request.limit ?? Math.min(20, this.config.maxSearchResults)
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit)
+      || limit < 1 || limit > this.config.maxSearchResults) throw new Error('Knowledge librarian pagination exceeds the configured result limit.')
+    return { offset, limit }
+  }
+
+  private async inspectLibrary(collectionId: CollectionId, records = this.index.records()): Promise<KnowledgeLibrarianStatus> {
+    const rulesVersion = curationRulesVersion(this.organization.resolveSettings(collectionId))
+    const inspection = await this.librarian.scan({ collectionId, records, rulesVersion,
+      legacyEvidence: id => this.index.legacySourceEvidence(id) }, this.lifetime.signal, async (changed) => {
+      if (!this.config.autoOrganizeUploads) return
+      const guide = await this.organization.open(collectionId)
+      if (guide.rules.some(rule => rule.status === 'changed') || !await this.collectionRulesApproved(collectionId)) return
+      for (const id of changed) {
+        const document = this.index.get(id)?.document
+        if (document?.kind === 'source' && this.canOrganize(document)) await this.scheduleOrganization(id)
+      }
+    })
+    return inspection.status
+  }
+
+  private withLibrarianState(document: KnowledgeDocument): KnowledgeDocument {
+    return document.kind === 'wiki' && this.librarian.isWikiStale(document.collectionId, document.id)
+      ? { ...document, wikiNeedsReview: true }
+      : document
+  }
+
+  private startLibrarianTimer(): void {
+    this.ctx.effect(() => {
+      let running = false
+      const timer = setInterval(() => {
+        if (running || this.lifetime.signal.aborted) return
+        running = true
+        void this.enqueue(async () => {
+          await this.reload()
+          const records = this.index.records()
+          for (const { id } of this.collectionDefinitions()) {
+            try { await this.inspectLibrary(id, records) }
+            catch (error) {
+              if (this.lifetime.signal.aborted) throw error
+              this.ctx.logger.warn(`Knowledge librarian scan for ${id}: ${diagnostic(error)}`)
+            }
+          }
+        }).catch((error: unknown) => {
+          if (!this.lifetime.signal.aborted) this.ctx.logger.warn(`Knowledge librarian scan: ${diagnostic(error)}`)
+        }).finally(() => { running = false })
+      }, Math.max(1000, this.config.librarianScanIntervalMs))
+      timer.unref()
+      return () => { clearInterval(timer) }
+    }, 'meridian-knowledge: scheduled library inspection')
   }
 
   private async assertCollectionRules(id: CollectionId): Promise<void> {

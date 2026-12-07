@@ -43,9 +43,10 @@ function linkEdit(start: number, end: number, label: string): KnowledgeLinkEdit 
 /**
  * Parse balanced Markdown destinations and Wiki targets without treating code as references.
  * @param content - Markdown including optional YAML properties.
+ * @param includeLegacyFields - include imported source fields when the caller has no dedicated resolver.
  * @returns written local or external references; resolution and access checks belong to the index.
  */
-export function knowledgeReferences(content: string): readonly KnowledgeReference[] {
+export function knowledgeReferences(content: string, includeLegacyFields = true): readonly KnowledgeReference[] {
   // CommonMark entities and YAML properties can supply references without a literal opening bracket.
   if (!/[[<&]/u.test(content) && !/^\uFEFF?---\r?\n/u.test(content)) return []
   const output: KnowledgeReference[] = []
@@ -89,6 +90,7 @@ export function knowledgeReferences(content: string): readonly KnowledgeReferenc
     if ('children' in node) for (const child of node.children) visit(child)
   }
   visit(tree)
+  if (!includeLegacyFields) return output
   const properties = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(content)?.[1]
   if (properties !== undefined) {
     try {

@@ -11,7 +11,9 @@ import {
   webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
 import { saveFailureShot, ZH_BROWSER_LOCALE } from './support.ts'
-import { KnowledgeImageModel, KnowledgeIngestionModel, KnowledgeQuestionModel, KnowledgeRulesModel } from './fixtures/knowledge-ingestion-model.ts'
+import {
+  KnowledgeImageModel, KnowledgeIngestionModel, KnowledgeQuestionModel, KnowledgeRulesModel, KnowledgeTopicWikiModel,
+} from './fixtures/knowledge-ingestion-model.ts'
 
 const EXPECTED = fileURLToPath(new URL('./expected/knowledge/details.expected.md', import.meta.url))
 const EVIDENCE_ROOT = fileURLToPath(new URL('../../../.playwright-mcp/knowledge/', import.meta.url))
@@ -226,6 +228,79 @@ it('automatically checks the selected library and preserves repairs while review
   expect(repaired.content).toContain('[[政策乙]]')
   expect(repaired.content).not.toContain('[[不存在的托管页面]]')
   expect(await readFile(projectPath, 'utf8')).toBe(imported)
+  expect(tripwire.pageErrors).toEqual([])
+})
+
+it('maintains a library through topic navigation, legacy source evidence and a scoped Wiki draft', async () => {
+  if (scaffold === undefined) throw new Error('Knowledge test Host is not running.')
+  const host = scaffold.ctx
+  const originalDirectory = join(dirname(dirname(policyPath)), 'raw')
+  const originalPath = join(originalDirectory, '应急报备规定.md')
+  const legacyPath = join(dirname(policyPath), '应急报备旧页.md')
+  const quote = '申报前应填写联络表。'
+  const original = `---\ntitle: 应急报备规定\ncategory: 应急报备\n---\n# 应急报备规定\n\n${quote}\n`
+  const legacy = '---\ntitle: 应急报备旧页\ncategory: 应急报备\n原文: [raw/应急报备规定.md]\n---\n# 应急报备旧页\n\n往年报备摘要。\n'
+  await mkdir(originalDirectory)
+  await Promise.all([writeFile(originalPath, original), writeFile(legacyPath, legacy)])
+  await host.meridianKnowledge.refresh()
+  const source = host.meridianKnowledge.search({ query: '应急报备规定', field: 'title', kind: 'source' }).items[0]!
+  const topicModel = new KnowledgeTopicWikiModel(source.id, { line: 7, quote })
+  host.llm.registerAdapter(['knowledge-topic-test'], topicModel)
+  await host.agentDefaultModel.saveSelection({ provider: 'knowledge-topic-test', model: 'topic' })
+  await openLibrary(page)
+
+  const panel = page.locator('[data-knowledge]')
+  await panel.getByRole('navigation', { name: '知识库目录' }).getByRole('button', { name: /^政策库/u }).click()
+  await panel.getByRole('button', { name: '图书管理员', exact: true }).click()
+  const librarian = page.locator('[data-knowledge-librarian]')
+  const detail = panel.locator('[data-knowledge-detail]')
+  await librarian.getByText('等待首次检查', { exact: true }).waitFor()
+  await librarian.getByRole('button', { name: '预览旧来源', exact: true }).click()
+  const finding = librarian.getByRole('listitem').filter({ has: page.getByRole('button', { name: '打开「应急报备旧页」', exact: true }) })
+  await finding.getByText('原件可定位', { exact: true }).waitFor()
+  expect(await finding.getByRole('button', { name: '打开「应急报备规定」', exact: true }).count()).toBe(0)
+  await finding.getByText('展开来源记录', { exact: true }).click()
+  await finding.getByText('已匹配原件', { exact: true }).waitFor()
+  await compareOrRefreshGolden(join(dirname(EXPECTED), 'librarian.expected.md'),
+    await captureStableAria(page, '[data-knowledge-librarian]', scaffold.workspaceCwd), MODE)
+  await finding.getByRole('button', { name: '打开「应急报备规定」', exact: true }).click()
+  await detail.getByRole('heading', { name: '应急报备规定', exact: true, level: 2 }).waitFor()
+  await detail.getByText(quote, { exact: true }).waitFor()
+  await detail.getByRole('button', { name: '关闭资料详情', exact: true }).click()
+  await librarian.getByRole('button', { name: '检查来源变化', exact: true }).click()
+  await librarian.getByText('来源检查完成', { exact: true }).waitFor()
+  const inspection = host.meridianKnowledge.librarianStatus({ collectionId: source.collectionId })
+  expect(inspection).toMatchObject({ phase: 'ready', sources: 1, changed: 0 })
+
+  await librarian.getByRole('button', { name: '主题目录', exact: true }).click()
+  const topics = librarian.getByRole('region', { name: '主题目录', exact: true })
+  await topics.getByRole('button', { name: '应急报备', exact: true }).waitFor()
+  expect(await topics.getByRole('button', { name: '打开「应急报备规定」', exact: true }).count()).toBe(0)
+  await topics.getByRole('button', { name: '应急报备', exact: true }).click()
+  await topics.getByRole('button', { name: '打开「应急报备规定」', exact: true }).waitFor()
+  await topics.getByRole('checkbox', { name: '选择 应急报备规定', exact: true }).check()
+  await topics.getByRole('button', { name: '用所选原件更新主题 Wiki', exact: true }).click()
+  const topicHeading = detail.getByRole('heading', { name: '应急报备主题 Wiki', exact: true, level: 2 })
+  const topicFailure = topics.getByRole('alert')
+  await topicHeading.or(topicFailure).waitFor()
+  if (await topicFailure.isVisible()) {
+    const stored = (await host.sessionPersistence.list()).filter(record => record.header.id.startsWith('knowledge-'))
+    const summaries = await Promise.all(stored.map(async (record) => {
+      await using log = await host.sessionPersistence.open(record.header.id, 'read')
+      const { events } = await log.read()
+      return events.map(event => event.type === 'turn/end' || event.type.includes('error')
+        ? `${event.type} ${JSON.stringify(event.data)}` : event.type)
+    }))
+    throw new Error([await topicFailure.textContent(), ...topicModel.trace, JSON.stringify(summaries)].join('\n'))
+  }
+  await topicHeading.waitFor()
+  const published = host.meridianKnowledge.search({ query: '应急报备主题 Wiki', field: 'title', kind: 'wiki' }).items[0]!
+  const committed = await host.meridianKnowledge.read(published.id)
+  expect(committed.content).toContain(quote)
+  expect(committed.document.readOnly).toBe(false)
+  expect(committed.links.some(link => link.id === source.id)).toBe(true)
+  expect(await readFile(originalPath, 'utf8')).toBe(original)
+  expect(await readFile(legacyPath, 'utf8')).toBe(legacy)
   expect(tripwire.pageErrors).toEqual([])
 })
 

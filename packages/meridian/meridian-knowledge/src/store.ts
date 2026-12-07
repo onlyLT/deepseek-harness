@@ -4,7 +4,6 @@ import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/pr
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { managedRuleSchema } from './collection-resources.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Config } from './index.ts'
 import type { IndexedKnowledge } from './library-index.ts'
@@ -36,6 +35,14 @@ const removalsSchema = z.object({
   collections: z.array(z.object({ id: z.string().min(1), name: z.string() })),
 })
 const profileSchema = z.enum(['general', 'policy', 'project', 'standard', 'duties'])
+/** Durable managed instructions validated independently of ordinary uploaded content. */
+export const managedRuleSchema = z.object({
+  id: z.string().min(1), revision: z.uuid(), previous: z.uuid().nullable(), purpose: z.string().max(4000),
+  profile: profileSchema,
+  tags: z.array(z.string().min(1).max(200)).max(100), content: z.string().min(1),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/u), updatedAt: z.iso.datetime(),
+})
+
 const settingsSchema = z.object({ version: z.literal(1), collections: z.array(z.object({
   id: z.string().min(1), purpose: z.string(), profile: profileSchema,
   rules: z.array(z.object({ name: z.enum(['CLAUDE.md', 'AGENTS.md']), sha256: z.string().regex(/^[a-f0-9]{64}$/u) })),

@@ -1,6 +1,51 @@
 /** Keyless organization adapter exercising the real document tools and scoped write guard. */
 import { LlmAdapter, ToolCallId, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
 
+/** Reads one fictional original and stages a cited revision through the topic Agent's scoped tools. */
+export class KnowledgeTopicWikiModel extends LlmAdapter {
+  /** Tool names and responses observed by the keyless model. */
+  readonly trace: string[] = []
+  /**
+   * @param sourceId - the original selected in the topic browser.
+   * @param evidence - the exact source line permitted for the generated Wiki.
+   */
+  constructor(private readonly sourceId: string, private readonly evidence: { line: number; quote: string }) { super() }
+
+  override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+    return Promise.resolve({ provider, id: model, name: model, contextWindow: 100_000 })
+  }
+
+  async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    const names = options.tools?.map(tool => tool.name).sort()
+    this.trace.push(`tools=${names?.join(',') ?? ''}`)
+    if (names?.join(',') !== 'knowledge_open,knowledge_outline,knowledge_read,knowledge_stage_topic_wiki') {
+      throw new Error('The topic Agent exposed tools outside its scope.')
+    }
+    const blocks = options.messages.flatMap(message => message.content)
+    const results = blocks.filter(block => block.type === 'tool-result')
+    this.trace.push(`results=${JSON.stringify(results.map(block => block.content.map(item => item.type === 'text' ? item.text : item.type)))}`)
+    if (results.length === 2) {
+      if (results[1]?.isError) throw new Error('The topic draft was refused.')
+      yield { type: 'finish', reason: { kind: 'stop' } }
+      return
+    }
+    const { line, quote } = this.evidence
+    if (results.length === 1 && (results[0]?.isError || !results[0]?.content.some(item => item.type === 'text' && item.text.includes(quote)))) {
+      throw new Error('The selected original did not supply its expected evidence.')
+    }
+    const reading = results.length === 0
+    const id = ToolCallId(reading ? 'topic-read' : 'topic-stage')
+    const name = reading ? 'knowledge_read' : 'knowledge_stage_topic_wiki'
+    const args = JSON.stringify(reading ? { id: this.sourceId, start_line: line, line_limit: 1 }
+      : { title: '应急报备主题 Wiki', content: '申报前应填写联络表。〔1〕',
+        evidence: [{ id: this.sourceId, line, end_line: line, quote }] })
+    yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+    yield { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: args }
+    yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: args } }
+    yield { type: 'finish', reason: { kind: 'tool-calls' } }
+  }
+}
+
 /** Keyless question fixture that checks selected-source tool access and cites the authorized passage. */
 export class KnowledgeQuestionModel extends LlmAdapter {
   /** @param selectedId - the policy selected in the browser.

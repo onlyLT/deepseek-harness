@@ -104,6 +104,8 @@ export interface KnowledgeDocument {
   readonly excerpt: string
   readonly error?: string
   readonly importedStatus?: string
+  /** The most recent librarian inspection found evidence that needs review. */
+  readonly wikiNeedsReview?: true
 }
 
 /** Upload outcome. A duplicate returns the existing document without changing or organizing it. */
@@ -629,5 +631,23 @@ export interface KnowledgeAsk {
 
 /** The normal chat that owns the model work and its logged tool calls. */
 export interface KnowledgeWikiRunResult {
+  readonly sessionId: SessionId
+}
+export type { KnowledgeCollectionTopics } from './collection-resources.ts'
+export type { KnowledgeLibrarianStatus } from './librarian.ts'
+export type { KnowledgeLegacySourcePreview, KnowledgeLegacySourcePreviewRequest, KnowledgeLegacySourceReference,
+  KnowledgeLegacySourceRow, KnowledgeLegacySourceStatus } from './legacy-sources.ts'
+
+/** A topic and the original evidence selected for its revision. */
+export interface KnowledgeTopicWikiRequest {
+  readonly collectionId: CollectionId
+  readonly category: string
+  readonly documentIds: readonly KnowledgeId[]
+  readonly instruction?: string
+}
+
+/** The committed topic revision and its Agent session. */
+export interface KnowledgeTopicWikiResult {
+  readonly document: KnowledgeDocument
   readonly sessionId: SessionId
 }

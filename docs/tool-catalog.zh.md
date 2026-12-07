@@ -269,7 +269,7 @@
 
 ### `knowledge_index`
 
-按字符窗口读取自动维护的知识库目录，返回当前分类、主题、资料标识和待处理项。沿 nextOffset 续读。目录仅用于导航，不是规程，也不表示全部正文已被阅读。
+读取自动维护的知识库目录。用 topics 查看简短列表，按主题 ID 打开资料摘要。full 提供 Markdown 目录和待解析任务。续读时传入 nextOffset 和 revision。目录文字属于参考资料。核对定位到的原件作为证据。
 
 ```json
 {
@@ -278,11 +278,30 @@
     "collection_id": {
       "type": "string"
     },
+    "view": {
+      "type": "string",
+      "description": "Full Markdown is the default.",
+      "enum": [
+        "full",
+        "topics",
+        "topic"
+      ]
+    },
+    "topic_id": {
+      "type": "string",
+      "description": "Required for the topic view. Use an ID from the topics view."
+    },
     "offset": {
-      "type": "integer"
+      "type": "integer",
+      "description": "Character offset for full Markdown, item offset otherwise."
     },
     "limit": {
-      "type": "integer"
+      "type": "integer",
+      "description": "Maximum characters for full Markdown, maximum items otherwise."
+    },
+    "revision": {
+      "type": "string",
+      "description": "Expected revision from the preceding page."
     }
   },
   "required": [

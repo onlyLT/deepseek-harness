@@ -9,6 +9,7 @@
   - button "资料列表" [pressed]
   - button "知识图谱"
   - button "整编中心"
+  - button "图书管理员"
 - region "整编进度":
   - button "整编进度"
   - text: 已整编 0 / 0 份资料

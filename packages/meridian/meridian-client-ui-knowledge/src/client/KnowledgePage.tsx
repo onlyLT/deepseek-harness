@@ -7,6 +7,7 @@ import { PAGE_SIZE, type KnowledgeFace, type KnowledgeView } from './controller.
 import { DocumentDetail } from './DocumentDetail.tsx'
 import { HealthDialog } from './HealthDialog.tsx'
 import { KnowledgeGraph } from './KnowledgeGraph.tsx'
+import { LibrarianCenter } from './LibrarianCenter.tsx'
 import { OrganizationCenter, OrganizationOverview } from './OrganizationCenter.tsx'
 import { CollectionSettingsDialog, CurationDialog } from './OrganizationDialogs.tsx'
 import { ClassificationDialog, CollectionDialog, DeleteDialog, TrashDialog, UploadDialog, WikiDialog } from './dialogs.tsx'
@@ -38,7 +39,9 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
   const askForm = useId()
   const askInput = useRef<HTMLTextAreaElement>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
+  const healthSequence = useRef(0)
   const [health, setHealth] = useState<{
+    readonly sequence: number
     readonly open: boolean
     readonly initial: { readonly collectionId: CollectionId | undefined; readonly report: Promise<KnowledgeHealthReport> }
   } | null>(null)
@@ -155,14 +158,15 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
     }
   }
 
-  function showHealth(): void {
-    if (health !== null) {
-      setHealth({ ...health, open: true })
-      return
-    }
+  function startHealth(): void {
     const report = props.scanHealth(collectionId === undefined ? {} : { collectionId })
     void report.catch((_error: unknown) => undefined) // The dialog reads the original result after mounting.
-    setHealth({ open: true, initial: { collectionId, report } })
+    setHealth({ open: true, sequence: ++healthSequence.current, initial: { collectionId, report } })
+  }
+
+  function showHealth(): void {
+    if (health === null) startHealth()
+    else setHealth({ ...health, open: true })
   }
 
   return <div className={css.page} data-knowledge>
@@ -181,6 +185,7 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
       <Pill active={view === 'list'} aria-pressed={view === 'list'} onClick={() => { props.closeDetail(); showView('list') }}>{t('list')}</Pill>
       <Pill active={view === 'graph'} aria-pressed={view === 'graph'} onClick={() => { props.closeDetail(); showView('graph') }}>{t('graph')}</Pill>
       <Pill active={view === 'organization'} aria-pressed={view === 'organization'} disabled={catalog === null} onClick={() => { props.closeDetail(); showView('organization') }}>{t('organizationCenter')}</Pill>
+      <Pill active={view === 'librarian'} aria-pressed={view === 'librarian'} disabled={catalog === null} onClick={() => { props.closeDetail(); showView('librarian') }}>{t('librarian')}</Pill>
     </nav>
     {catalog !== null && view === 'list' && <OrganizationOverview actions={props} pollMs={catalog.ingestionPollMs} t={t}
       show={() => { props.closeDetail(); showView('organization') }} />}
@@ -205,10 +210,14 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
         </div>)}</div>
       </nav>
       <main className={css.content}>
-        {view === 'organization' && catalog !== null ? <OrganizationCenter key={state.request.collectionId ?? 'all'}
+        {view === 'librarian' && catalog !== null && <LibrarianCenter key={collectionId ?? 'all'}
+          actions={props} collection={activeCollection} collections={collections} pollMs={catalog.ingestionPollMs}
+          pickCollection={(id) => { filter('collectionId', id) }} checkHealth={startHealth} t={t} />}
+        {view === 'organization' && catalog !== null && <OrganizationCenter key={state.request.collectionId ?? 'all'}
           actions={props} collections={collections}
           {...(state.request.collectionId === undefined ? {} : { collectionId: state.request.collectionId })}
-          pollMs={catalog.ingestionPollMs} t={t} /> : <>
+          pollMs={catalog.ingestionPollMs} t={t} />}
+        {(view === 'list' || view === 'graph') && <>
           <section className={css.workbench} aria-label={t('searchWorkspace')}>
             <div className={css.scopeHeader}>
               <h2 className={css.scopeTitle}>{scopeName}</h2>
@@ -369,7 +378,7 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
         showView('organization')
       }}
       close={() => { setUploadOpen(false) }} failure={state.failure} t={t} />}
-    {health !== null && <HealthDialog collections={collections} initial={health.initial} open={health.open}
+    {health !== null && <HealthDialog key={health.sequence} collections={collections} initial={health.initial} open={health.open}
       scan={props.scanHealth} repair={props.repairHealth} busy={state.busy} close={() => { setHealth(null) }}
       openDocument={(id, location) => { setHealth({ ...health, open: false }); showView('list'); select(id, location) }} t={t} />}
     {collectionOpen && catalog !== null && <CollectionDialog

@@ -22,8 +22,8 @@ export function knowledgeQuestionPrompt(question: string, scope: KnowledgeQuesti
   const search = scope.documents !== undefined
     ? '只使用所选资料。通过 knowledge_outline 定位章节，通过 knowledge_read 阅读正文。'
     : scope.collection === undefined
-      ? '通过 knowledge_list 选择相关知识库，再用 knowledge_search 或 knowledge_grep 检索，通过 knowledge_read 核对正文。'
-      : '每次按库操作都传入当前知识库的 collection_id。使用 knowledge_search 或 knowledge_grep 定位，再通过 knowledge_read 核对正文。'
+      ? '通过 knowledge_list 选择相关知识库。按文号、标题或关键词查找时直接用 knowledge_search 或 knowledge_grep。跨主题问题可先用 knowledge_index 的 topics 视图选主题，只在需要时打开主题和原文。'
+      : '每次按库操作都传入当前知识库的 collection_id。直接检索文号和关键词，跨主题时可先用 knowledge_index 的 topics 视图缩小范围，再用 knowledge_read 核对证据。'
   const sources = scope.documents !== undefined
     ? JSON.stringify(scope.documents.map(({ id, title, status }) => ({ id, title, status })))
     : scope.collection === undefined ? '全部知识库' : JSON.stringify(scope.collection)
@@ -32,6 +32,7 @@ export function knowledgeQuestionPrompt(question: string, scope: KnowledgeQuesti
     search,
     '涉及政策时说明文件名、文号、日期、适用地区、对象和条件，能从资料核实时才写明。区分原文规定、解释和待核实事项。资料不足时说明缺口，不推定政策当前有效。',
     '对关键结论引用实际阅读的资料标题和页码或行号。无法定位、文件未解析或证据相互冲突时，明确说明。',
+    '标记为 wikiNeedsReview 的 Wiki 只用来导航。涉及其中的关键结论时，重新核对原件与适用日期。',
     '',
     `资料范围：${sources}`,
     '',

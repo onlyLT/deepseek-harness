@@ -33,6 +33,23 @@ function bench() {
 }
 
 describe('knowledge controller', () => {
+  it('defers document searches while browsing a different collection in the librarian', async () => {
+    const b = bench()
+    b.face.setView('list')
+    b.face.search({ query: '预算' })
+    await vi.waitFor(() => { expect(b.state().searching).toBe(false) })
+    b.face.setView('librarian')
+    b.face.search({ query: '预算', collectionId })
+    expect(b.state().request.collectionId).toBe(collectionId)
+    expect(b.state().searching).toBe(false)
+    expect(b.api.search).toHaveBeenCalledOnce()
+    expect(b.api.graph).not.toHaveBeenCalled()
+    b.face.setView('list')
+    await vi.waitFor(() => { expect(b.api.search).toHaveBeenCalledTimes(2) })
+    expect(b.api.search).toHaveBeenLastCalledWith({ query: '预算', collectionId, offset: 0, limit: PAGE_SIZE })
+    b.controller.dispose()
+  })
+
   it('drops the collection filter when another user deletes the selected collection', async () => {
     const b = bench()
     b.face.search({ query: '共享检索', collectionId })

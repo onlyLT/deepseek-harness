@@ -1,0 +1,48 @@
+- region "图书管理员":
+  - heading "图书管理员" [level=2]
+  - region "维护状态":
+    - heading "政策库" [level=3]
+    - button "查看体检"
+    - button "检查来源变化"
+    - status: 等待首次检查
+    - term: 原件
+    - definition: "0"
+    - term: Wiki 页面
+    - definition: "0"
+    - term: 变化的条目
+    - definition: "0"
+    - term: 缺失的条目
+    - definition: "0"
+    - term: 待核对 Wiki
+    - definition: "0"
+  - button "主题目录"
+  - button "预览旧来源" [expanded]
+  - term: 原件可定位
+  - definition: "1"
+  - term: 来源待核对
+  - definition: "0"
+  - term: 缺少来源元数据
+  - definition: "1"
+  - term: 来源元数据无效
+  - definition: "0"
+  - list:
+    - listitem:
+      - button "打开「应急报备旧页」": 应急报备旧页
+      - text: 原件可定位
+      - group:
+        - text: 展开来源记录
+        - code: wiki/应急报备旧页.md
+        - list:
+          - listitem:
+            - paragraph:
+              - strong: 原文
+              - text: · raw/应急报备规定.md
+            - text: 已匹配原件
+            - list:
+              - listitem:
+                - button "打开「应急报备规定」": 应急报备规定
+                - code: raw/应急报备规定.md
+    - listitem:
+      - button "打开「政策乙」": 政策乙
+      - text: 缺少来源元数据
+      - group: 展开来源记录

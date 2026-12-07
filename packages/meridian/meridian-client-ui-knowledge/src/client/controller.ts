@@ -16,6 +16,8 @@ import type {
   KnowledgePurgeTarget, KnowledgePurgePreview, KnowledgePurgeRequest,
   KnowledgeAsk,
   KnowledgeHealthScope, KnowledgeHealthRepair, KnowledgeHealthRepairResult, KnowledgeHealthReport,
+  KnowledgeCollectionTopics, KnowledgeLegacySourcePreview, KnowledgeLegacySourcePreviewRequest, KnowledgeLibrarianStatus,
+  KnowledgeTopicWikiRequest, KnowledgeTopicWikiResult,
 } from '@deepseek-ai/dsh-meridian-knowledge/types'
 
 /** Number of documents presented on one list page. */
@@ -40,7 +42,7 @@ export type KnowledgeDetailLocation = Pick<KnowledgeLocation, 'line'> & Partial<
 export type KnowledgeGraphOptions = Pick<KnowledgeGraphQuery, 'depth' | 'relation' | 'direction' | 'connectedOnly'>
 
 /** Knowledge page views that can issue collection queries. */
-export type KnowledgeView = 'list' | 'graph' | 'organization'
+export type KnowledgeView = 'list' | 'graph' | 'organization' | 'librarian'
 
 /** Host snapshots and the page's in-flight operation state. */
 export interface KnowledgeState {
@@ -88,6 +90,17 @@ export interface KnowledgeFace {
   readonly purgeTrash: (request: KnowledgePurgeRequest) => Promise<boolean>
   readonly scanHealth: (request: KnowledgeHealthScope) => Promise<KnowledgeHealthReport>
   readonly repairHealth: (request: KnowledgeHealthRepair) => Promise<KnowledgeHealthRepairResult>
+  readonly librarianStatus: (request: { collectionId: CollectionId }) => Promise<KnowledgeLibrarianStatus>
+  readonly runLibrarian: (request: { collectionId: CollectionId }) => Promise<KnowledgeLibrarianStatus>
+  readonly legacySourcePreview: (request: KnowledgeLegacySourcePreviewRequest) => Promise<KnowledgeLegacySourcePreview>
+  readonly collectionTopics: (request: {
+    id: CollectionId
+    topicId?: string
+    offset?: number
+    limit?: number
+    revision?: string
+  }) => Promise<KnowledgeCollectionTopics>
+  readonly runTopicWiki: (request: KnowledgeTopicWikiRequest, signal: AbortSignal) => Promise<KnowledgeTopicWikiResult>
   readonly uploadDocument: (request: KnowledgeUpload) => Promise<KnowledgeUploadResult | null>
   readonly parse: (id: KnowledgeId) => void
   readonly classify: (request: KnowledgeClassification) => Promise<boolean>
@@ -109,7 +122,7 @@ export interface KnowledgeFace {
     records: readonly { revision: string; state: string; note: string; updatedAt: string }[]
     nextRevision: string | null
   }>
-  readonly searchSources: (query: string) => Promise<KnowledgeSearchResult>
+  readonly searchSources: (query: string, collectionId?: CollectionId) => Promise<KnowledgeSearchResult>
   readonly readSource: (id: KnowledgeId) => Promise<KnowledgeRead>
   readonly organize: (id: KnowledgeId) => Promise<void>
   readonly readTaskLog: (id: KnowledgeId, offset?: number) => Promise<KnowledgeIngestionLog>
@@ -199,7 +212,8 @@ export class KnowledgeController {
         this.searchGeneration += 1
         clearTimeout(this.progressTimer)
         this.progressTimer = undefined
-        this.patch({ request: { ...request, offset: 0 }, result: emptyResult, searching: this.view !== 'graph', pageOffsets: [] })
+        this.patch({ request: { ...request, offset: 0 }, result: emptyResult,
+          searching: this.view !== 'graph' && this.view !== 'librarian', pageOffsets: [] })
       }),
       deleteCollection: id => this.mutate(async () => {
         valueOf(await this.ctx.remote.meridianKnowledge.deleteCollection(id))
@@ -213,6 +227,11 @@ export class KnowledgeController {
         await this.loadTrash()
       }),
       scanHealth: async request => valueOf(await this.ctx.remote.meridianKnowledge.healthCheck(request)),
+      librarianStatus: async request => valueOf(await this.ctx.remote.meridianKnowledge.librarianStatus(request)),
+      runLibrarian: async request => valueOf(await this.ctx.remote.meridianKnowledge.runLibrarian(request)),
+      legacySourcePreview: async request => valueOf(await this.ctx.remote.meridianKnowledge.legacySourcePreview(request)),
+      collectionTopics: async request => valueOf(await this.ctx.remote.meridianKnowledge.collectionTopics(request)),
+      runTopicWiki: async (request, signal) => valueOf(await this.ctx.remote.meridianKnowledge.runTopicWiki(request, signal)),
       repairHealth: request => this.writeOrganization(async () => {
         const receipt = valueOf(await this.ctx.remote.meridianKnowledge.repairHealth(request))
         const { selectedId } = this.store.getSnapshot()
@@ -242,12 +261,12 @@ export class KnowledgeController {
       }),
       buildWiki: request => this.mutate(async () => {
         const run = valueOf(await this.ctx.remote.meridianKnowledge.runWiki(request))
-        if (!this.disposed) this.ctx.uiWorkspace.openSession(run.sessionId)
+        if (this.canPublish()) this.ctx.uiWorkspace.openSession(run.sessionId)
       }),
       askKnowledge: async (request) => {
         if (this.disposed) return
         const run = valueOf(await this.ctx.remote.meridianKnowledge.askKnowledge(request))
-        if (!this.disposed) this.ctx.uiWorkspace.openSession(run.sessionId)
+        if (this.canPublish()) this.ctx.uiWorkspace.openSession(run.sessionId)
       },
       openCollection: async id => valueOf(await this.ctx.remote.meridianKnowledge.openCollection(id)),
       saveCollectionSettings: request => this.writeOrganization(async () =>
@@ -273,7 +292,8 @@ export class KnowledgeController {
       curationHistory: async (id, revision) => valueOf(await this.ctx.remote.meridianKnowledge.curationHistory({
         id, limit: 10, ...(revision === undefined ? {} : { revision }),
       })),
-      searchSources: async query => valueOf(await this.ctx.remote.meridianKnowledge.search({ query, limit: 20, mode: 'any' })),
+      searchSources: async (query, collectionId) => valueOf(await this.ctx.remote.meridianKnowledge.search({ query, limit: 20, mode: 'any',
+        ...(collectionId === undefined ? {} : { collectionId, kind: 'source' }) })),
       readSource: async id => valueOf(await this.ctx.remote.meridianKnowledge.read(id)),
       organize: id => this.writeOrganization(async () => { valueOf(await this.ctx.remote.meridianKnowledge.organize(id)) }),
       readTaskLog: async (id, offset) => valueOf(await this.ctx.remote.meridianKnowledge.ingestionLog({
@@ -313,7 +333,7 @@ export class KnowledgeController {
     this.patch({ busy: true, failure: null })
     try {
       const catalog = valueOf(await this.ctx.remote.meridianKnowledge.refresh())
-      if (this.disposed || generation !== this.catalogGeneration) return
+      if (!this.canPublish() || generation !== this.catalogGeneration) return
       this.acceptCatalog(catalog)
       this.reloadResults()
       const { selectedId } = this.store.getSnapshot()
@@ -333,7 +353,7 @@ export class KnowledgeController {
     this.patch({ status: this.store.getSnapshot().catalog === null ? 'loading' : 'ready' })
     try {
       const catalog = valueOf(await this.ctx.remote.meridianKnowledge.catalog())
-      if (this.disposed || generation !== this.catalogGeneration) return
+      if (!this.canPublish() || generation !== this.catalogGeneration) return
       this.acceptCatalog(catalog)
       this.reloadResults()
     } catch (error) {
@@ -352,7 +372,7 @@ export class KnowledgeController {
     const collectionChanged = normalized.collectionId !== current.request.collectionId
     const focusChanged = collectionChanged || normalized.query !== current.request.query
     if (collectionChanged) this.clearDetail()
-    if (this.view === 'graph') {
+    if (this.view === 'graph' || this.view === 'librarian') {
       this.listStale ||= searchChanged
       this.patch({
         request: normalized, searching: false,
@@ -360,7 +380,7 @@ export class KnowledgeController {
         ...(focusChanged ? { graphFocus: null } : {}),
         ...(collectionChanged ? { graph: null } : {}),
       })
-      void this.loadGraph()
+      if (this.view === 'graph') void this.loadGraph()
       return
     }
     this.listStale = false
@@ -376,7 +396,7 @@ export class KnowledgeController {
     })
     try {
       const result = valueOf(await this.ctx.remote.meridianKnowledge.search(normalized))
-      if (!this.disposed && generation === this.searchGeneration) {
+      if (this.canPublish() && generation === this.searchGeneration) {
         this.patch({ result, searching: false })
         const pollMs = this.store.getSnapshot().catalog?.ingestionPollMs
         if (pollMs !== undefined && result.items.some(item => item.ingestion?.phase === 'queued' || item.ingestion?.phase === 'running')) {
@@ -402,7 +422,7 @@ export class KnowledgeController {
     this.clearDetail()
     this.graphPendingKey = null
     this.listStale = true
-    this.patch({ request, result: emptyResult, searching: this.view !== 'graph', searchFailure: null, pageOffsets: [],
+    this.patch({ request, result: emptyResult, searching: this.view !== 'graph' && this.view !== 'librarian', searchFailure: null, pageOffsets: [],
       graph: null, graphLoading: false, graphFocus: null, graphFailure: null,
       ...(catalog === undefined ? {} : { catalog, status: 'ready' }) })
   }
@@ -419,9 +439,9 @@ export class KnowledgeController {
 
   private reloadResults(): void {
     this.graphRevision += 1
-    if (this.view === 'graph') {
+    if (this.view === 'graph' || this.view === 'librarian') {
       this.listStale = true
-      void this.loadGraph()
+      if (this.view === 'graph') void this.loadGraph()
     } else void this.search(this.store.getSnapshot().request)
   }
 
@@ -429,15 +449,15 @@ export class KnowledgeController {
     if (this.disposed) return
     const previous = this.view
     this.view = view
+    if ((view === 'graph' || view === 'librarian') && previous !== 'graph' && previous !== 'librarian') {
+      const { searching } = this.store.getSnapshot()
+      this.listStale ||= searching || this.progressTimer !== undefined
+      this.searchGeneration += 1
+      clearTimeout(this.progressTimer)
+      this.progressTimer = undefined
+      this.patch({ searching: false })
+    }
     if (view === 'graph') {
-      if (previous !== 'graph') {
-        const { searching } = this.store.getSnapshot()
-        this.listStale ||= searching || this.progressTimer !== undefined
-        this.searchGeneration += 1
-        clearTimeout(this.progressTimer)
-        this.progressTimer = undefined
-        this.patch({ searching: false })
-      }
       if (focus !== undefined) this.patch({ graphFocus: focus })
       void this.loadGraph()
       return
@@ -499,7 +519,7 @@ export class KnowledgeController {
     this.graphInFlight.add(key)
     try {
       const result = valueOf(await this.ctx.remote.meridianKnowledge.graph(queryGraph))
-      if (this.disposed || this.graphPendingKey !== key) return
+      if (!this.canPublish() || this.graphPendingKey !== key) return
       this.graphLoadedKey = key
       this.patch({ graph: result, graphLoading: false })
     } catch (error) {
@@ -536,7 +556,9 @@ export class KnowledgeController {
 
   private fail(error: unknown): void { this.patch({ failure: error instanceof Error ? error.message : String(error) }) }
 
+  private canPublish(): boolean { return !this.disposed }
+
   private patch(next: Partial<KnowledgeState>): void {
-    if (!this.disposed) this.store.set({ ...this.store.getSnapshot(), ...next })
+    if (this.canPublish()) this.store.set({ ...this.store.getSnapshot(), ...next })
   }
 }

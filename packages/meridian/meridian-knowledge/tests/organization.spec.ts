@@ -162,7 +162,7 @@ describe('knowledge organization', () => {
     const line = `样例机关发布 ${documentNumber}，于2099年3月1日印发并注明试行。`
     await writeFile(files.original, `# 样例办法\n${line}\n`)
     await writeFile(join(files.source, '附件.md'), `# 样例附件\n${line}\n`)
-    const { service } = await mount(files)
+    const { ctx, service } = await mount(files)
     const guide = await service.openCollection(collection)
     await service.saveCollectionSettings({ ...guide.settings, profile: 'policy' })
     const items = service.search({ query: '样例', field: 'title' }).items
@@ -190,6 +190,9 @@ describe('knowledge organization', () => {
     expect(() => service.search({ ...request, cursor: first.nextCursor! })).toThrow('another query')
     expect(service.search(request).total).toBe(1)
     expect((await service.read(id)).policy).toBeUndefined()
+    await ctx.fiber.dispose()
+    const restarted = await mount(files)
+    expect(restarted.service.search(request)).toMatchObject({ total: 1, items: [{ policy }] })
   })
 
   it('approves only exact root rule bytes and preserves approvals across restart', async () => {

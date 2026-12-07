@@ -5,6 +5,7 @@ import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-tes
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { KnowledgeCursor, KnowledgeBatchId, KnowledgeUploadResult, KnowledgeOrganizationPage, KnowledgeCuration, KnowledgeIngestionLog } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { KnowledgeHealthFinding, KnowledgeHealthRepair, KnowledgeHealthRepairResult, KnowledgeHealthReport, KnowledgeHealthScope } from '@deepseek-ai/dsh-meridian-knowledge/types'
+import type { KnowledgeCollectionTopics, KnowledgeLegacySourcePreview, KnowledgeLibrarianStatus, KnowledgeTopicWikiResult } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { KnowledgeState } from '../src/client/controller.ts'
 import { KnowledgePage, type KnowledgePageProps } from '../src/client/KnowledgePage.tsx'
 import { KnowledgePanelIcon } from '../src/client/KnowledgePanelIcon.tsx'
@@ -22,6 +23,10 @@ const missingFile: KnowledgeHealthFinding = { id: 'missing-file' as KnowledgeHea
   collectionId, documentId, title: document.title, path: document.relativePath, repairable: false }
 const orphanFile: KnowledgeHealthFinding = { id: 'orphan-file' as KnowledgeHealthFinding['id'], kind: 'orphan_file',
   path: 'managed/old-preview.md', repairable: true }
+const inspection: KnowledgeLibrarianStatus = { collectionId, phase: 'idle', checkedAt: null, sources: 0, wikiPages: 0,
+  changed: 0, removed: 0, staleWiki: 0, rulesChanged: false }
+const legacy: KnowledgeLegacySourcePreview = { collectionId, offset: 0, total: 0,
+  summary: { linked: 0, needs_review: 0, missing_metadata: 0, invalid_metadata: 0 }, items: [] }
 
 function bench(overrides: Partial<KnowledgeState> = {}) {
   const state = createSnapshotStore<KnowledgeState>({
@@ -34,6 +39,13 @@ function bench(overrides: Partial<KnowledgeState> = {}) {
     ensure: vi.fn(), refresh: vi.fn(), search: vi.fn(), select: vi.fn(), closeDetail: vi.fn(),
     setView: vi.fn(), setGraphFocus: vi.fn(), setGraphOptions: vi.fn(), retryGraph: vi.fn(),
     scanHealth: vi.fn(async (_scope: KnowledgeHealthScope) => healthy),
+    librarianStatus: vi.fn<KnowledgePageProps['librarianStatus']>(async () => inspection),
+    runLibrarian: vi.fn<KnowledgePageProps['runLibrarian']>(async () => inspection),
+    legacySourcePreview: vi.fn<KnowledgePageProps['legacySourcePreview']>(async () => legacy),
+    collectionTopics: vi.fn<KnowledgePageProps['collectionTopics']>(async () => ({ view: 'topics', revision: 'index',
+      offset: 0, total: 0, nextOffset: null, items: [] })),
+    runTopicWiki: vi.fn<KnowledgePageProps['runTopicWiki']>(async () => ({ document: wiki, sessionId: 'topic-run' as KnowledgeTopicWikiResult['sessionId'] })),
+    searchSources: vi.fn<KnowledgePageProps['searchSources']>(async () => ({ total: 0, items: [] })),
     repairHealth: vi.fn(async (_request: KnowledgeHealthRepair): Promise<KnowledgeHealthRepairResult> => ({
       cleanedLinks: 1, quarantinedFiles: 0, notCleaned: 0, indexUpdated: true, report: healthy,
     })),
@@ -59,6 +71,78 @@ function bench(overrides: Partial<KnowledgeState> = {}) {
 }
 
 describe('knowledge page', () => {
+  it('shows a scoped inspection and reveals paged legacy evidence only when opened', async () => {
+    const b = bench({ request: { query: '', limit: 40, collectionId } })
+    expect(b.callbacks.librarianStatus).not.toHaveBeenCalled()
+    const run = Promise.withResolvers<KnowledgeLibrarianStatus>()
+    b.callbacks.runLibrarian.mockReturnValueOnce(run.promise)
+    b.callbacks.legacySourcePreview.mockResolvedValueOnce({ ...legacy, total: 2, nextOffset: 1,
+      summary: { ...legacy.summary, needs_review: 2 }, items: [{ id: otherId, title: wiki.title, relativePath: wiki.relativePath,
+        state: 'needs_review', nativeSourceIds: [], suggestedSourceIds: [],
+        omittedReferences: 0, references: [{ field: '原文', label: '旧库保存的引用', status: 'candidate',
+          candidates: [{ id: documentId, title: document.title, relativePath: document.relativePath }] }] }] })
+      .mockResolvedValueOnce({ ...legacy, total: 2, offset: 1, summary: { ...legacy.summary, needs_review: 2 },
+        items: [{ id: otherId, title: '另一页旧 Wiki', relativePath: 'wiki/other.md', state: 'needs_review', nativeSourceIds: [],
+          suggestedSourceIds: [], references: [], omittedReferences: 0 }] })
+    fireEvent.click(screen.getByRole('button', { name: '图书管理员' }))
+    await screen.findByText('等待首次检查')
+    expect(b.callbacks.librarianStatus).toHaveBeenCalledWith({ collectionId })
+    expect(b.callbacks.legacySourcePreview).not.toHaveBeenCalled()
+    expect(b.callbacks.collectionTopics).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '检查来源变化' }))
+    expect(b.callbacks.runLibrarian).toHaveBeenCalledWith({ collectionId })
+    expect(screen.getByText('正在检查来源变化…')).toBeTruthy()
+    run.resolve({ ...inspection, phase: 'ready', checkedAt: '2026-01-01T12:00:00.000Z', sources: 3, staleWiki: 2 })
+    await screen.findByText('来源检查完成')
+    fireEvent.click(screen.getByRole('button', { name: '预览旧来源' }))
+    await screen.findByRole('button', { name: '打开「预算编制」' })
+    expect(b.callbacks.legacySourcePreview).toHaveBeenCalledWith({ collectionId, offset: 0, limit: 24 })
+    expect(screen.queryByText('旧库保存的引用')).toBeNull()
+    fireEvent.click(screen.getByText('展开来源记录'))
+    expect(await screen.findByText('旧库保存的引用')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '打开「支出标准」' }))
+    expect(b.callbacks.select).toHaveBeenCalledWith(documentId)
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+    expect(await screen.findByRole('button', { name: '打开「另一页旧 Wiki」' })).toBeTruthy()
+    expect(b.callbacks.legacySourcePreview).toHaveBeenLastCalledWith({ collectionId, offset: 1, limit: 24 })
+    expect(b.callbacks.runLibrarian).toHaveBeenCalledOnce()
+  })
+
+  it('pins topic pages to the published revision and submits only selected originals', async () => {
+    const b = bench({ request: { query: '', limit: 40, collectionId } })
+    const crossCategoryId = 'cross-category' as typeof documentId
+    const overview: KnowledgeCollectionTopics = { view: 'topics', revision: 'index-one', offset: 0, nextOffset: null, total: 1,
+      items: [{ id: 'budget', title: '预算专题', documents: 2, wikiPages: 1 }] }
+    const topic: KnowledgeCollectionTopics = { view: 'topic', revision: overview.revision, offset: 0, nextOffset: null,
+      topicId: 'budget', category: '部门预算', total: 2, items: [{ ...document, status: 'ready' }, wiki] }
+    b.callbacks.collectionTopics.mockResolvedValueOnce(overview).mockResolvedValue(topic)
+    b.callbacks.searchSources.mockResolvedValueOnce({ total: 1, items: [{ ...document, id: crossCategoryId, status: 'ready',
+      title: '跨主题原件', category: '其他主题' }] })
+    const publication = Promise.withResolvers<KnowledgeTopicWikiResult>()
+    b.callbacks.runTopicWiki.mockReturnValueOnce(publication.promise)
+    fireEvent.click(screen.getByRole('button', { name: '图书管理员' }))
+    fireEvent.click(screen.getByRole('button', { name: '主题目录' }))
+    fireEvent.click(await screen.findByRole('button', { name: '预算专题' }))
+    expect(b.callbacks.collectionTopics).toHaveBeenLastCalledWith({ id: collectionId, topicId: 'budget', offset: 0,
+      limit: 12, revision: 'index-one' })
+    const update = await screen.findByRole<HTMLButtonElement>('button', { name: '用所选原件更新主题 Wiki' })
+    expect(update.disabled).toBe(true)
+    expect(screen.queryByRole('checkbox', { name: '选择 预算编制' })).toBeNull()
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 支出标准' }))
+    expect(b.callbacks.searchSources).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('查找依据资料'))
+    fireEvent.change(screen.getByRole('searchbox', { name: '查找依据资料' }), { target: { value: '跨主题' } })
+    fireEvent.click(screen.getByRole('button', { name: zh.searchAction }))
+    expect(b.callbacks.searchSources).toHaveBeenCalledWith('跨主题', collectionId)
+    fireEvent.click(await screen.findByRole('checkbox', { name: '跨主题原件' }))
+    fireEvent.click(update)
+    expect(b.callbacks.runTopicWiki).toHaveBeenCalledWith({ collectionId, category: '部门预算',
+      documentIds: [documentId, crossCategoryId] }, expect.any(AbortSignal))
+    expect(screen.getByText('正在核对依据并更新主题 Wiki…')).toBeTruthy()
+    publication.resolve({ document: wiki, sessionId: 'topic-run' as KnowledgeTopicWikiResult['sessionId'] })
+    await waitFor(() => { expect(b.callbacks.select).toHaveBeenCalledWith(otherId) })
+  })
+
   it('starts checking the selected collection immediately and waits for cleanup confirmation', async () => {
     const b = bench({ request: { query: '', limit: 40, collectionId } })
     const scan = Promise.withResolvers<KnowledgeHealthReport>()

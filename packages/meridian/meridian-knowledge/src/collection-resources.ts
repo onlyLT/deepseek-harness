@@ -4,21 +4,65 @@ import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { confinedKnowledgeFile } from './store.ts'
-import type { CollectionId, KnowledgeCollectionIndex, KnowledgeSearchHit, KnowledgeProfile, KnowledgeRuleDraft,
-  KnowledgeRuleDraftWrite } from './types.ts'
-
-/** Durable managed instructions validated independently of ordinary uploaded content. */
-export const managedRuleSchema = z.object({
-  id: z.string().min(1), revision: z.uuid(), previous: z.uuid().nullable(), purpose: z.string().max(4000),
-  profile: z.enum(['general', 'policy', 'project', 'standard', 'duties']),
-  tags: z.array(z.string().min(1).max(200)).max(100), content: z.string().min(1),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/u), updatedAt: z.iso.datetime(),
-})
+import { confinedKnowledgeFile, managedRuleSchema } from './store.ts'
+import type { CollectionId, KnowledgeCollectionIndex, KnowledgeDocument, KnowledgeSearchHit, KnowledgeProfile,
+  KnowledgeRuleDraft, KnowledgeRuleDraftWrite } from './types.ts'
 
 const pointerSchema = z.object({ version: z.literal(1), revision: z.uuid() })
 const digest = (text: string): string => createHash('sha256').update(text).digest('hex')
 const label = (text: string): string => text.replaceAll(/[\\`*_[\]<>#|]/gu, character => `\\${character}`).replaceAll(/[\r\n]/gu, ' ')
+const topicOrder = new Intl.Collator('zh-CN')
+
+type TopicDocument = Pick<KnowledgeDocument, 'id' | 'title' | 'kind' | 'status' | 'excerpt'>
+type Topic = {
+  readonly id: string
+  readonly title: string
+  readonly documents: number
+  readonly wikiPages: number
+  readonly preview?: TopicDocument
+}
+type TopicPage = { readonly revision: string; readonly offset: number; readonly nextOffset: number | null; readonly total: number }
+
+/** Published collection topic summaries or one topic's document summaries, paged by the same revision. */
+export type KnowledgeCollectionTopics = TopicPage & (
+  | { readonly view: 'topics'; readonly items: readonly Topic[] }
+  | { readonly view: 'topic'; readonly topicId: string; readonly category: string | null; readonly items: readonly TopicDocument[] }
+)
+
+interface PublishedIndex {
+  readonly file: { revision: string; path: string; characters: number }
+  readonly content: string
+  readonly topicsRevision: string
+  readonly topics: readonly Topic[]
+  readonly documents: ReadonlyMap<string, { category: string | null; items: readonly TopicDocument[] }>
+}
+
+function topicWindow<T, View extends { readonly revision: string }>(view: View, items: readonly T[], offset: number, limit: number,
+  maxBytes?: number): View & TopicPage & { items: readonly T[] } {
+  const page = (count: number) => {
+    const window = items.slice(offset, offset + count)
+    const next = offset + window.length
+    return { ...view, items: window, offset, total: items.length, nextOffset: next < items.length ? next : null }
+  }
+  if (maxBytes === undefined) return page(limit)
+  let count = Math.min(limit, Math.max(0, items.length - offset))
+  let result = page(count)
+  while (Buffer.byteLength(JSON.stringify(result), 'utf8') > maxBytes) {
+    if (count < 2) throw new Error('A library topic entry exceeds the response byte limit.')
+    count = Math.floor(count / 2)
+    result = page(count)
+  }
+  return result
+}
+
+function topicPreview(document: KnowledgeSearchHit): TopicDocument {
+  const { id, title, kind, status, excerpt } = document
+  return { id, title: shortLabel(title), kind, status, excerpt: shortLabel(excerpt) }
+}
+
+function shortLabel(text: string): string {
+  return text.replaceAll(/\s+/gu, ' ').trim().slice(0, 180).replace(/[\uD800-\uDBFF]$/u, '')
+}
 
 /**
  * Recommend a starter template from the user-supplied library name and purpose.
@@ -50,6 +94,8 @@ export function starterRules(name: string, purpose: string): Omit<KnowledgeRuleD
 
 /** Owns immutable rule revisions and derived index files; callers serialize mutations. */
 export class KnowledgeCollectionResources {
+  private readonly published = new Map<CollectionId, PublishedIndex>()
+
   /**
    * @param root - canonical private knowledge data directory.
    * @param maxCharacters - admitted instruction character limit.
@@ -131,9 +177,20 @@ export class KnowledgeCollectionResources {
     }
     const lines = [`# ${label(name)} · 自动目录`, '', `资料总数：${documents.length}。本目录由系统维护，条目不代表正文已解析或已复核。`, '',
       '## 分类与主题', '']
-    for (const [category, group] of [...groups].sort(([a], [b]) => a.localeCompare(b, 'zh-CN'))) {
+    const topics: Topic[] = []
+    const topicDocuments = new Map<string, { category: string | null; items: readonly TopicDocument[] }>()
+    for (const [category, group] of [...groups].sort(([a], [b]) => topicOrder.compare(a, b))) {
+      group.sort((a, b) => topicOrder.compare(a.title, b.title) || a.id.localeCompare(b.id))
+      const topicId = `topic-${digest(JSON.stringify([id, category]))}`
+      const items = group.map(topicPreview)
+      const wikis = items.filter(document => document.kind === 'wiki')
+      const preview = wikis.find(document => document.status === 'ready' && document.excerpt.length > 0)
+      topics.push({ id: topicId, title: shortLabel(category), documents: group.length, wikiPages: wikis.length,
+        ...(preview === undefined ? {} : { preview }) })
+      topicDocuments.set(topicId, { category: category.length <= 200 && group.every(document => document.category === category)
+        ? category : null, items })
       lines.push(`### ${label(category)}`, '')
-      for (const document of group.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN') || a.id.localeCompare(b.id))) {
+      for (const document of group) {
         lines.push(`- [${label(document.title)}](documents/${document.id}.md) · ${document.kind === 'wiki' ? 'Wiki' : '原文'} · ${document.status} · ${document.curationState ?? 'unorganized'}${document.tags.length === 0 ? '' : ` · ${document.tags.map(label).join('、')}`} · ID: ${document.id}`)
       }
       lines.push('')
@@ -151,22 +208,60 @@ export class KnowledgeCollectionResources {
     try { previous = await readFile((await confinedKnowledgeFile(this.root, path)).path, 'utf8') }
     catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error }
     if (previous !== content) await writeFileAtomic(path, content, { mode: 0o600 })
-    return { revision: digest(content), path, characters: content.length }
+    const file = { revision: digest(content), path, characters: content.length }
+    const topicsRevision = digest(JSON.stringify([topics, [...topicDocuments]]))
+    this.published.set(id, { file, content, topicsRevision, topics, documents: topicDocuments })
+    return file
   }
 
   /**
-   * Read a bounded window of a materialized navigation file.
+   * Read a bounded window of the last successfully published directory.
    * @param id - visible library identity.
    * @param offset - zero-based character offset.
    * @param limit - admitted character window.
+   * @param revision - expected Markdown revision for continuing a read.
    * @returns content and an explicit continuation, never an implicit full-library claim.
    */
-  async readIndex(id: CollectionId, offset: number, limit: number): Promise<KnowledgeCollectionIndex> {
-    const path = (await confinedKnowledgeFile(this.root, join(this.directory(id), 'index.md'))).path
-    const text = await readFile(path, 'utf8')
-    const content = text.slice(offset, offset + limit)
-    return { revision: digest(text), path, content, offset, characters: text.length,
-      nextOffset: offset + content.length < text.length ? offset + content.length : null }
+  async readIndex(id: CollectionId, offset: number, limit: number, revision?: string): Promise<KnowledgeCollectionIndex> {
+    const page = this.requireIndex(id)
+    if (revision !== undefined && page.file.revision !== revision) throw new Error('Library index changed. Start at offset zero.')
+    const content = page.content.slice(offset, offset + limit)
+    return { ...page.file, content, offset, nextOffset: offset + content.length < page.file.characters ? offset + content.length : null }
+  }
+
+  /**
+   * Read a page of topic summaries or documents from a published topic without loading Markdown.
+   * @param id - visible library identity.
+   * @param topicId - topic identity from the compact directory, or undefined to list topics.
+   * @param offset - topic or document offset.
+   * @param limit - admitted maximum number of items.
+   * @param revision - expected compact revision for continuing a read.
+   * @param maxBytes - maximum serialized response size, including cursor metadata.
+   * @returns published summaries and an explicit continuation. Unknown topics and stale revisions throw.
+   */
+  readTopics(id: CollectionId, topicId: string | undefined, offset: number, limit: number, revision?: string,
+    maxBytes?: number): KnowledgeCollectionTopics {
+    const index = this.requireIndex(id)
+    if (revision !== undefined && index.topicsRevision !== revision) throw new Error('Library topics changed. Start at offset zero.')
+    if (topicId === undefined) {
+      return topicWindow({ view: 'topics', revision: index.topicsRevision } as const, index.topics, offset, limit, maxBytes)
+    }
+    const topic = index.documents.get(topicId)
+    if (topic === undefined) throw new Error('Topic is absent from this library. Read the topic list again.')
+    return topicWindow({ view: 'topic', revision: index.topicsRevision, topicId, category: topic.category } as const,
+      topic.items, offset, limit, maxBytes)
+  }
+
+  /**
+   * Release a removed library's directory snapshot.
+   * @param id - removed library identity.
+   */
+  forgetIndex(id: CollectionId): void { this.published.delete(id) }
+
+  private requireIndex(id: CollectionId): PublishedIndex {
+    const index = this.published.get(id)
+    if (index === undefined) throw new Error('Library index has no published version.')
+    return index
   }
 
   /**

@@ -2,3 +2,4 @@
   - button "资料列表" [pressed]
   - button "知识图谱"
   - button "整编中心"
+  - button "图书管理员"

@@ -70,6 +70,33 @@ function questionTools(ctx: Context) {
 }
 
 describe('shared fiscal knowledge service', () => {
+  it('keeps exact legacy sources readable and flags the Wiki when an original changes', async () => {
+    const paths = await fixture()
+    const imported = '---\n原文: originals/支出标准.txt\n---\n# 政策综述\n一份供核对的综述。\n'
+    await writeFile(paths.wiki, imported)
+    const request = { collectionId: collection }
+    const { service, ctx, create } = await mount(paths)
+    const page = service.legacySourcePreview(request).items[0]!
+    expect(page.references).toMatchObject([{ field: '原文', status: 'matched' }])
+    const original = (await service.read(page.id)).links[0]!
+    expect(original.relativePath).toBe('originals/支出标准.txt')
+    expect(await service.runLibrarian(request)).toMatchObject({ phase: 'ready', sources: 1, wikiPages: 1, changed: 0, staleWiki: 0 })
+
+    await writeFile(paths.original, '财政支出标准按更新年度执行。\n')
+    expect(await service.runLibrarian(request)).toMatchObject({ changed: 1, staleWiki: 1 })
+    expect(await service.read(page.id)).toMatchObject({ document: { wikiNeedsReview: true }, links: [{ id: original.id }] })
+    expect(service.search({ ...request, query: '', kind: 'wiki' }).items).toMatchObject([{ id: page.id, wikiNeedsReview: true }])
+    expect(await service.runLibrarian(request)).toMatchObject({ changed: 0, staleWiki: 1 })
+    expect(create).not.toHaveBeenCalled()
+    expect(await readFile(paths.wiki, 'utf8')).toBe(imported)
+
+    await ctx.fiber.dispose()
+    const restart = await mount(paths)
+    expect(restart.service.librarianStatus(request)).toMatchObject({ phase: 'ready', staleWiki: 1 })
+    expect(await restart.service.read(page.id)).toMatchObject({ document: { wikiNeedsReview: true } })
+    expect(restart.create).not.toHaveBeenCalled()
+  })
+
   it('repairs only selected local links in managed Wiki while retaining original and previous revision bytes', async () => {
     const paths = await fixture()
     const otherRoot = join(paths.root, 'other-sources')

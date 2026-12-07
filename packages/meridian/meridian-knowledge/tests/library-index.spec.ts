@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { KnowledgeIndex, scanKnowledgeRoots, type IndexedKnowledge } from '../src/library-index.ts'
-import type { CollectionId, KnowledgeId, KnowledgeSort } from '../src/types.ts'
+import type { CollectionId, KnowledgeGrepResult, KnowledgeId, KnowledgeSort } from '../src/types.ts'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -144,6 +144,86 @@ describe('shared knowledge source index', () => {
     expect(result.items[0]?.id).toBe('policy')
     expect(result.items[0]?.policy).toBeUndefined()
     expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(1024)
+  })
+
+  it('retains Unicode, metadata, exact policy and overflow matches when pruning substring candidates', () => {
+    const normal = new KnowledgeIndex(10, 10)
+    const bounded = new KnowledgeIndex(10, 10, 70)
+    const scan = new KnowledgeIndex(10, 10, 0)
+    const records = [
+      record('first', '库内甲.md', '# 说明\n样例预算正文 以及 Cafe\u0301。'),
+      record('second', '样例预算/规程.md', '只命中目录别名'),
+      record('third', '库内丙.md', '第三份目标轨迹'),
+      record('policy', '精确文号.md', '独立文号回落'),
+      ...Array.from({ length: 12 }, (_, n) => record(`extra-${n}`, `样例-${n}.md`, '普通说明')),
+    ]
+    const indexVariants = [normal, bounded, scan]
+    for (const index of indexVariants) index.replace(records)
+    const policies = new Set(['policy' as KnowledgeId])
+    for (const request of [
+      { query: '样例预算正文', mode: 'phrase' },
+      { query: '目标轨迹 样例预算', mode: 'any' },
+      { query: '目标轨迹 丙', mode: 'all' },
+      { query: '目标轨迹 丙', mode: 'any' },
+      { query: 'café', mode: 'phrase' },
+      { query: '样例预算', field: 'title' },
+      { query: '样例预算正文', collectionId: 'other' as CollectionId },
+      { query: '完全独立的外部索引' },
+    ] as const) {
+      const { nextCursor: _expected, ...expected } = scan.search(request, undefined, undefined, policies)
+      for (const index of [normal, bounded]) {
+        const { nextCursor: _actual, ...actual } = index.search(request, undefined, undefined, policies)
+        expect(actual).toEqual(expected)
+      }
+    }
+    const first = normal.search({ query: '', limit: 1 })
+    for (const index of indexVariants) {
+      index.upsert(record('first', '库内甲.md', '只是新版本'))
+      expect(index.search({ query: '样例预算正文' }).total).toBe(0)
+      expect(index.search({ query: '只是新版本' }).items.map(item => item.id)).toEqual(['first'])
+    }
+    normal.replace([])
+    expect(() => normal.search({ query: '', cursor: first.nextCursor! })).toThrow('expired')
+    expect(normal.search({ query: '' }).coverage?.documents).toBe(0)
+  })
+
+  it('retains literal grep pages, line budgets and Unicode case folding when skipping unmatched documents', async () => {
+    const index = new KnowledgeIndex(10, 10)
+    index.replace([
+      record('a', '原件甲.md', '没有命中\n空行后的文本\n'),
+      record('b', '原件乙.md', '首段\n# 链接\nſource 行正文\npostscript'),
+      record('c', '原件丙.md', '仍无命中\n最后一行'),
+    ])
+    const bounds = { scanLines: 2, maxBytes: 12_000, contextLines: 5, patternCharacters: 512 }
+    type ObservedPage = Pick<KnowledgeGrepResult, 'scannedLines' | 'items' | 'truncated'>
+    for (const pattern of ['source', '未出现的词']) {
+      const pages: ObservedPage[] = []
+      const reference: ObservedPage[] = []
+      for (const regex of [false, true]) {
+        const results = regex ? reference : pages
+        let cursor: KnowledgeGrepResult['nextCursor'] = null
+        do {
+          const result: KnowledgeGrepResult = await index.grep(
+            { pattern, regex, ...(cursor ? { cursor } : {}) }, bounds, signal())
+          cursor = result.nextCursor
+          results.push({ scannedLines: result.scannedLines, items: result.items, truncated: result.truncated })
+        } while (cursor !== null)
+      }
+      expect(pages).toEqual(reference)
+      if (pattern === 'source') expect(pages.flatMap(page => page.items)).toHaveLength(1)
+    }
+  })
+
+  it('expires grep continuations when documents change while a scan yields', async () => {
+    const index = new KnowledgeIndex(10, 10)
+    index.replace([record('a', '资料.md', '普通内容\n'.repeat(510))])
+    const request = { pattern: '缺失词条' }
+    const bounds = { scanLines: 500, maxBytes: 12_000, contextLines: 5, patternCharacters: 512 }
+    const page = index.grep(request, bounds, signal())
+    index.upsert(record('a', '资料.md', '新内容'))
+    const { nextCursor } = await page
+    expect(nextCursor).not.toBeNull()
+    await expect(index.grep({ ...request, cursor: nextCursor! }, bounds, signal())).rejects.toThrow('expired')
   })
 
   it('continues grep after empty scan pages and returns line, section and PDF page positions', async () => {
