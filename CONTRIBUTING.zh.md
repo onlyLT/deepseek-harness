@@ -2,6 +2,19 @@
 
 [English](CONTRIBUTING.md) | 中文
 
+<a id="meridian"></a>
+
+## 参与 Meridian 开发
+
+`onlyLT/deepseek-harness` 接受 Meridian 的外部 PR，稳定分支为 `meridian-v3`。
+
+1. 动手前先检查当前分支和工作目录。每个可以单独验收的功能从最新的 `origin/meridian-v3` 开独立分支。接手已有功能时沿用它的分支。当前目录有其他工作时，保留原状，另建 Git 工作树。
+2. 使用独立的 `DSH_HOME` 和虚构资料，在本地启动[构建好的 Meridian](packages/bundle/meridian-app/README.zh.md#use-this-package)。记录本地试用地址、提交号和操作步骤。需要修改就在原分支继续，并重新试用受影响的部分。
+3. 相关检查通过、维护者明确接受试用的版本后再合并。分支设置允许时，维护者可以将自己开发的改动在本地合入 `meridian-v3` 后推送。外部贡献者向 `meridian-v3` 提 PR，并附上试用的提交号和操作步骤。维护者决定放弃时，关闭已打开的 PR。
+4. 维护者明确要求升级现场时，给已验收的提交打标签，按[离线升级指南](docs/user/guide/meridian-upgrades.zh.md)制作并交付签名 `.mup` 包。
+
+## 参与上游 DeepSeek Harness 项目
+
 感谢你愿意为 DeepSeek Harness 作出贡献！
 
 我们深信开源社区的力量，这份信念从项目最初就塑造着 DeepSeek Harness。
