@@ -1,5 +1,5 @@
 /** Safe document text, extraction status, source metadata and resolved links. */
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Button, MarkdownText, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { KnowledgeDocument, KnowledgeId, KnowledgeRead } from '@deepseek-ai/dsh-meridian-knowledge/types'
@@ -95,7 +95,11 @@ function SourceEvidence({ detail, location, heading, openText, t }: PropsLocale<
   const [copy, setCopy] = useState<{ readonly citation: string; readonly copied: boolean } | null>(null)
   const feedback = copy?.citation === citation ? copy.copied : undefined
   const manual = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => { if (feedback === false) manual.current?.focus() }, [feedback])
+  useLayoutEffect(() => {
+    if (feedback !== false) return
+    manual.current?.focus()
+    manual.current?.select()
+  }, [feedback])
   return <section className={css.evidence} aria-label={t('sourceEvidence')}>
     <div className={css.evidenceHeader}>
       <div>
