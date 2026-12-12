@@ -93,6 +93,52 @@ describe('knowledge librarian checkpoints', () => {
     expect(removed.status.sources).toBe(0)
   })
 
+  it.each([true, false])('retains cross-library revisions after a restart, other library scanned first: %s', async (otherFirst) => {
+    const external = record(secondary, 'source', 'Outside original.', [], other)
+    const imported = record(wiki, 'wiki', 'Uses outside evidence.', [secondary], library, true)
+    const downstream = record(overview, 'wiki', 'Downstream page.', [wiki])
+    const inspectOther = (records: IndexedKnowledge[]) => librarian.scan(
+      { collectionId: other, rulesVersion: rules, records }, new AbortController().signal)
+    if (otherFirst) await inspectOther([external, imported, downstream])
+    expect((await scan([external, imported, downstream])).staleWiki).toEqual([])
+    librarian = new KnowledgeLibrarian(root, 20)
+    await librarian.initialize()
+    const records = [{ ...external, content: 'Revised original.' }, imported, downstream]
+    if (otherFirst) expect((await inspectOther(records)).changed).toEqual([secondary])
+    expect(await scan(records)).toMatchObject({ staleWiki: [wiki, overview], changed: [], removed: [],
+      status: { sources: 0, wikiPages: 2, staleWiki: 2 } })
+    expect((await scan(records)).staleWiki).toEqual([wiki, overview])
+    expect((await scan([records[0]!, { ...imported, content: 'Revised entry.' }, downstream])).staleWiki).toEqual([overview])
+  })
+
+  it('traverses cycles and inherited evidence in a foreign Wiki, without flagging unrelated revisions', async () => {
+    const external = record(secondary, 'source', 'Outside original.', [], other)
+    const intermediate = record(wiki, 'wiki', 'Intermediate entry.', [overview], other, true)
+    const local = record(overview, 'wiki', 'Depends on an outside entry.', [wiki])
+    const inspect = (records: IndexedKnowledge[]) => librarian.scan({ collectionId: library, rulesVersion: rules,
+      records: [local, intermediate, ...records], legacyEvidence: id => id === wiki ? { sourceIds: [secondary], issues: [] } : undefined },
+    new AbortController().signal)
+    expect((await inspect([sourcePage, external])).staleWiki).toEqual([])
+    expect((await inspect([external, { ...sourcePage, content: 'Unrelated change.' }])).staleWiki).toEqual([])
+    expect((await inspect([{ ...external, content: 'Changed externally.' }])).staleWiki).toEqual([overview])
+    expect(await librarian.acknowledgeWiki(library, local)).toBe(true)
+    expect((await inspect([])).staleWiki).toEqual([overview])
+  })
+
+  it('adopts earlier checkpoints without foreign dependency digests, then detects a subsequent change', async () => {
+    const external = record(secondary, 'source', 'Outside original.', [], other)
+    const local = record(wiki, 'wiki', 'Depends on an outside original.', [secondary])
+    await scan([external, local])
+    const file = join(root, 'librarian.json')
+    const data = JSON.parse(await readFile(file, 'utf8')) as { collections: { items: { dependencies?: string }[] }[] }
+    delete data.collections[0]!.items[0]!.dependencies
+    await writeFile(file, JSON.stringify(data))
+    librarian = new KnowledgeLibrarian(root, 20)
+    await librarian.initialize()
+    expect((await scan([external, local])).staleWiki).toEqual([])
+    expect((await scan([local, { ...external, content: 'New outside revision.' }])).staleWiki).toEqual([wiki])
+  })
+
   it('tracks explicitly unresolved legacy declarations and revisions to derived source edges', async () => {
     const imported = record(overview, 'wiki', 'An inherited entry.', [], library, true)
     const signal = new AbortController().signal

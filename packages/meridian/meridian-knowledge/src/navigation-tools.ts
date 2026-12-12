@@ -149,7 +149,7 @@ export function registerKnowledgeNavigation(
     },
     output: { schema: objectOutput, render },
     async execute(args, exec) {
-      return bounded({ ...await library.grep({ pattern: args.pattern, maxBytes: Math.max(1024, limits.maxResultBytes),
+      const request = { pattern: args.pattern, maxBytes: Math.max(1024, limits.maxResultBytes),
         ...(args.collection_id === undefined ? {} : { collectionId: args.collection_id as CollectionId }),
         ...(args.regex === undefined ? {} : { regex: args.regex }),
         ...(args.case_sensitive === undefined ? {} : { caseSensitive: args.case_sensitive }),
@@ -158,7 +158,10 @@ export function registerKnowledgeNavigation(
         ...(args.extension === undefined ? {} : { extension: args.extension }),
         ...(args.cursor === undefined ? {} : { cursor: args.cursor as KnowledgeCursor }),
         ...(args.limit === undefined ? {} : { limit: args.limit }),
-      }, exec.signal) })
+      }
+      const result = exec.agent === undefined ? await library.grep(request, exec.signal)
+        : await library.grepForAgent(request, exec.signal, exec.agent.session.id)
+      return bounded({ ...result })
     },
     presentCall: args => ({ card: 'generic', title: 'Search live knowledge text', kind: 'search', rawInput: args.pattern }),
   }))
@@ -209,7 +212,7 @@ export function registerKnowledgeNavigation(
   }
   ctx.tools.register(defineTool({
     name: 'knowledge_curate',
-    description: 'Read, save or complete structured fiscal organization. The Agent owns organization and calls complete after correcting validation issues; individual documents do not need human review. Use knowledge_open for the collection template and controlled tags. Evidence must quote exact source lines from knowledge_read or knowledge_grep. Decimal sum/multiply checks validate arithmetic only; they do not verify the policy authority or units. Imported originals and existing Markdown are never rewritten. Completion validates fields, exact evidence, source versions and decimal arithmetic; it does not certify the interpretation of policy. This tool cannot approve library rules, merge duplicates, move files or delete originals.',
+    description: 'Read, save or complete structured fiscal organization. Save drafts and correct validation issues. During automatic upload organization the service completes the draft after the turn. Otherwise call complete for a validated draft. Use knowledge_open for the collection template and controlled tags. Evidence must quote exact source lines from knowledge_read or knowledge_grep. Cite the amounts and units in monetary fields. Standards and projects also require quoted calculation inputs. Numerical checks cannot verify policy authority. Imported originals and existing Markdown are never rewritten. Completion validates fields, exact evidence, source versions and decimal arithmetic; it does not certify the interpretation of policy. This tool cannot approve library rules, merge duplicates, move files or delete originals.',
     parameters: {
       id: { type: 'string', required: true }, action: { type: 'string', enum: ['read', 'draft', 'complete'], required: true },
       revision: { type: 'string', description: 'Expected current revision. Omit only for the first draft.' },

@@ -58,7 +58,7 @@ export class KnowledgeQuestionModel extends LlmAdapter {
 
   async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     const names = options.tools?.map(tool => tool.name).sort()
-    if (names?.join(',') !== 'knowledge_outline,knowledge_read') throw new Error('Selected-source question exposed tools outside its scope.')
+    if (names?.join(',') !== 'knowledge_grep,knowledge_outline,knowledge_read,knowledge_search') throw new Error('Selected-source question exposed tools outside its scope.')
     const blocks = options.messages.flatMap(message => message.content)
     if (!blocks.some(block => block.type === 'text' && block.text.includes('申报要附什么材料？'))) {
       throw new Error('The scoped question is missing from the recorded conversation.')
@@ -109,7 +109,7 @@ export class KnowledgeIngestionModel extends LlmAdapter {
     switch (calls.length) {
       case 0: call = { name: 'knowledge_classify', args: { id: this.foreignId, category: '不可写入', tags: [] } }; break
       case 1: call = { name: 'knowledge_open', args: { collection_id: source.collectionId } }; break
-      case 2: call = { name: 'knowledge_read', args: { id: source.id, start_line: 1, line_limit: 1 } }; break
+      case 2: call = { name: 'knowledge_read', args: { id: source.id, start_line: 1 } }; break
       case 3: call = { name: 'knowledge_curate', args: { id: source.id, action: 'read' } }; break
       case 4: {
         const results = options.messages.flatMap(message => message.content).filter(block => block.type === 'tool-result')
@@ -120,20 +120,14 @@ export class KnowledgeIngestionModel extends LlmAdapter {
         call = { name: 'knowledge_curate', args: { id: source.id, action: 'draft',
           ...(current.revision === null ? {} : { revision: current.revision }),
           fields: [{ key: 'summary', value: '新增项目应填写年度绩效目标。' }, { key: 'sourceLocation', value: '第1行' }],
-          evidence: [{ id: source.id, line: 1, end_line: 1, quote: this.quoteOverride?.(source.title, read.content.trimEnd()) ?? read.content.trimEnd() }], note: '已提取原文要求并校验。' } }
+          evidence: [{ id: source.id, line: 1, end_line: 1, quote: this.quoteOverride?.(source.title, read.content.split('\n')[0]!) ?? read.content.split('\n')[0]! }], note: '已提取原文要求并校验。' } }
         break
       }
       case 5: {
         const result = options.messages.flatMap(message => message.content).filter(block => block.type === 'tool-result').at(-1)
         const body = result?.content.filter(block => block.type === 'text').map(block => block.text).join('')
-        const draft = JSON.parse(body ?? '') as { revision: string }
-        call = { name: 'knowledge_curate', args: { id: source.id, action: 'complete', revision: draft.revision } }
-        break
-      }
-      case 6: {
-        const result = options.messages.flatMap(message => message.content).filter(block => block.type === 'tool-result').at(-1)
-        const body = result?.content.filter(block => block.type === 'text').map(block => block.text).join('')
-        if (body?.includes('organized')) {
+        const draft = JSON.parse(body ?? '{}') as { revision?: string }
+        if (draft.revision !== undefined) {
           call = { name: 'knowledge_save_upload_wiki', args: {
             title: `${source.title} Wiki`, content: '## 整编摘要\n年度绩效目标要随新增项目一并填写。',
           } }

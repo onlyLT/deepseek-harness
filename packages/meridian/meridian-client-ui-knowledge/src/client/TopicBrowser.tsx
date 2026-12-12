@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Checkbox, Input, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import type { CollectionId, KnowledgeId, KnowledgeSearchHit } from '@deepseek-ai/dsh-meridian-knowledge/types'
+import type { CollectionId, KnowledgeCursor, KnowledgeId, KnowledgeSearchResult } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { KnowledgeFace } from './controller.ts'
 import css from './KnowledgePage.module.css'
 
@@ -22,26 +22,29 @@ function TopicSourceSearch({ id, search, selected, toggle, disabled, t }: Locali
   readonly disabled: boolean
 }): ReactNode {
   const [input, setInput] = useState('')
-  const [request, setRequest] = useState<{ query: string } | null>(null)
-  const [items, setItems] = useState<readonly KnowledgeSearchHit[] | null>(null)
+  const [request, setRequest] = useState<{ query: string; cursor?: KnowledgeCursor } | null>(null)
+  const [page, setPage] = useState<KnowledgeSearchResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
     if (request === null) return
     let disposed = false
-    void search(request.query, id).then((result) => {
-      if (!disposed) setItems(result.items.filter(item => item.kind === 'source' && item.status === 'ready'))
+    const pending = request.cursor === undefined ? search(request.query, id) : search(request.query, id, request.cursor)
+    void pending.then((result) => {
+      if (!disposed) setPage(result)
     }, (error: unknown) => {
       if (!disposed) setError(error instanceof Error ? error.message : String(error))
     })
     return () => { disposed = true }
   }, [id, request, search])
+  const items = page?.items.filter(item => item.kind === 'source' && item.status === 'ready')
+  const cursor = page?.nextCursor
   return <details className={css.librarianDisclosure}>
     <summary>{t('findEvidenceSource')}</summary>
     <div className={css.librarianEvidence}>
       <form className={css.search} onSubmit={(event) => {
         event.preventDefault()
         if (input.trim() === '' || disabled) return
-        setItems(null)
+        setPage(null)
         setError(null)
         setRequest({ query: input.trim() })
       }}>
@@ -50,14 +53,19 @@ function TopicSourceSearch({ id, search, selected, toggle, disabled, t }: Locali
         <Button type="submit" disabled={input.trim() === '' || disabled}>{t('searchAction')}</Button>
       </form>
       {error !== null && <p role="alert" className={css.error}>{t('error', { message: error })}</p>}
-      {error === null && request !== null && items === null && <p role="status" className={css.muted}>{t('loading')}</p>}
-      {items?.length === 0 && <p className={css.muted}>{t('librarianSourceSearchEmpty')}</p>}
-      {items !== null && items.length > 0 && <ul className={css.librarianRows}>{items.map(item =>
+      {error === null && request !== null && page === null && <p role="status" className={css.muted}>{t('loading')}</p>}
+      {items?.length === 0 && cursor == null && <p className={css.muted}>{t('librarianSourceSearchEmpty')}</p>}
+      {items !== undefined && items.length > 0 && <ul className={css.librarianRows}>{items.map(item =>
         <li key={item.id} className={css.librarianRow}>
           <Checkbox checked={selected.includes(item.id)} onChange={(checked) => { toggle(item.id, checked) }}
             label={item.title} disabled={disabled} />
           <code className={css.muted}>{item.relativePath}</code>
         </li>)}</ul>}
+      {cursor != null && request !== null && <Button disabled={disabled} size="sm" onClick={() => {
+        setPage(null)
+        setError(null)
+        setRequest({ query: request.query, cursor })
+      }}>{t('moreEvidenceSources')}</Button>}
     </div>
   </details>
 }
@@ -67,12 +75,13 @@ function TopicSourceSearch({ id, search, selected, toggle, disabled, t }: Locali
  * @param props - scoped directory reader, original search, topic publication, open-document callback and locale.
  * @returns a paged directory whose navigation preserves the published revision.
  */
-export function TopicBrowser({ id, load, publish, searchSources, select, t }: Localized & {
+export function TopicBrowser({ id, load, publish, searchSources, select, maxSources, t }: Localized & {
   readonly id: CollectionId
   readonly load: KnowledgeFace['collectionTopics']
   readonly publish: KnowledgeFace['runTopicWiki']
   readonly searchSources: KnowledgeFace['searchSources']
   readonly select: KnowledgeFace['select']
+  readonly maxSources: number | undefined
 }): ReactNode {
   const [position, setPosition] = useState<Position>({ offsets: [0] })
   const [page, setPage] = useState<Topics | null>(null)
@@ -82,6 +91,7 @@ export function TopicBrowser({ id, load, publish, searchSources, select, t }: Lo
   const [publishFailure, setPublishFailure] = useState<string | null>(null)
   const activePublish = useRef<AbortController | null>(null)
   const { offsets, topic } = position
+  const overLimit = maxSources !== undefined && selected.length > maxSources
   useEffect(() => {
     let disposed = false
     const { revision } = position
@@ -117,7 +127,7 @@ export function TopicBrowser({ id, load, publish, searchSources, select, t }: Lo
   }
 
   async function updateTopic(category: string): Promise<void> {
-    if (selected.length === 0 || topic === undefined || activePublish.current !== null) return
+    if (selected.length === 0 || overLimit || topic === undefined || activePublish.current !== null) return
     const current = new AbortController()
     activePublish.current = current
     setPublishing(true)
@@ -173,7 +183,8 @@ export function TopicBrowser({ id, load, publish, searchSources, select, t }: Lo
           {publishFailure !== null && <p role="alert" className={css.error}>{t('error', { message: publishFailure })}</p>}
           <div className={css.actions}>
             {selected.length > 0 && <span>{t('selectedCount', { count: String(selected.length) })}</span>}
-            <Button variant="primary" disabled={publishing || selected.length === 0}
+            {overLimit && <span role="alert" className={css.error}>{t('selectionLimit', { limit: String(maxSources) })}</span>}
+            <Button variant="primary" disabled={publishing || selected.length === 0 || overLimit}
               onClick={() => { if (page.category !== null) void updateTopic(page.category) }}>{t('librarianUpdateTopic')}</Button>
             {publishing && <><span role="status">{t('librarianUpdatingTopic')}</span>
               <Button onClick={cancelPublish}>{t('cancel')}</Button></>}

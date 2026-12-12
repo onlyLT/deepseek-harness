@@ -104,6 +104,35 @@ describe('knowledge organization', () => {
     expect(service.curation(document.id).issues.map(issue => issue.code)).toContain('rules_changed')
   })
 
+  it('requires a quoted standard or a validated calculation under the same rate basis', async () => {
+    const files = await paths()
+    const { service } = await mount(files)
+    const library = await service.createCollection({ name: '培训支出标准库', purpose: '支出标准' })
+    const rule = (await service.openCollection(library.id)).ruleDraft!
+    await service.approveCollectionRules({ id: library.id, revision: rule.revision, sha256: rule.sha256 })
+    const quote = '县内培训，食宿限额每人每天350元。补助50元/人天。'
+    const { id } = await service.upload({ collectionId: library.id, name: '标准.txt', data: Buffer.from(quote).toString('base64') })
+    const save = (value: string, unit: string, revision?: string, calculations: KnowledgeCurationDraft['calculations'] = []) =>
+      service.saveCuration({ id, ...(revision ? { revision } : {}), fields: [
+        { key: 'value', value }, { key: 'unit', value: unit }, { key: 'conditions', value: '县内培训' },
+        { key: 'policyBasis', value: '甲办法第二条' }, { key: 'sourceLocation', value: '第1行' },
+      ], evidence: [{ id, line: 1, endLine: 1, quote }], calculations, note: '' })
+    const wrong = await save('800', '元/人天')
+    expect(wrong.issues).toContainEqual(expect.objectContaining({ code: 'amount_evidence', field: 'value' }))
+    await expect(service.completeCuration({ id, revision: wrong.record!.revision })).rejects.toThrow('amount_evidence')
+    const wrongUnit = await save('350', '元/间夜', wrong.record!.revision)
+    expect(wrongUnit.issues.map(issue => issue.code)).toContain('amount_evidence')
+    const equivalent = await save('0.035', '万元/人日', wrongUnit.record!.revision)
+    expect(equivalent.issues).toEqual([])
+    const calculation = { label: '合计', operation: 'sum' as const, operands: ['350', '450'], expected: '800', unit: '元/人天' }
+    const invented = await save('800', '元/人天', equivalent.record!.revision, [calculation])
+    expect(invented.calculations[0]?.passed).toBe(true)
+    expect(invented.issues.map(issue => issue.code)).toContain('operand_evidence')
+    const verified = await save('400', '元/人天', invented.record!.revision,
+      [{ ...calculation, operands: ['350', '50'], expected: '400' }])
+    expect((await service.completeCuration({ id, revision: verified.record!.revision })).state).toBe('organized')
+  })
+
   it('invalidates completed organization when approved root instructions change on refresh', async () => {
     const files = await paths()
     const { service } = await mount(files)

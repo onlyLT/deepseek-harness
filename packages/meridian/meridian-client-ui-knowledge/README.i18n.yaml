@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/meridian/meridian-client-ui-knowledge/README.md
-README.md: 33eb1efebad59b9fbe329807150a1ffac63ed8d3
-README.zh.md: 6b72d5b845f09793b4bacc36102065b1a158ba69
+README.md: 2021760366910cff0f5d4e1faaa010dcf43489f3
+README.zh.md: 23f52b7c7bc57dde02c75978bd8e4b21fcf0a51e

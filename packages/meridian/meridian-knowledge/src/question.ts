@@ -20,7 +20,7 @@ const collectionTools = ['knowledge_open', 'knowledge_index', 'knowledge_search'
  */
 export function knowledgeQuestionPrompt(question: string, scope: KnowledgeQuestionScope): string {
   const search = scope.documents !== undefined
-    ? '只使用所选资料。通过 knowledge_outline 定位章节，通过 knowledge_read 阅读正文。'
+    ? '只使用所选资料。用 knowledge_search、knowledge_grep 在选区内检索，用 knowledge_outline 定位章节，再用 knowledge_read 核对原文。'
     : scope.collection === undefined
       ? '通过 knowledge_list 选择相关知识库。按文号、标题或关键词查找时直接用 knowledge_search 或 knowledge_grep。跨主题问题可先用 knowledge_index 的 topics 视图选主题，只在需要时打开主题和原文。'
       : '每次按库操作都传入当前知识库的 collection_id。直接检索文号和关键词，跨主题时可先用 knowledge_index 的 topics 视图缩小范围，再用 knowledge_read 核对证据。'
@@ -57,7 +57,7 @@ export function composeKnowledgeQuestion(ctx: Context, scope: KnowledgeQuestionS
   const collectionId = scope.collection?.id
   const allowed = new Set([
     ...documentTools,
-    ...selected === undefined ? collectionTools : [],
+    ...selected === undefined ? collectionTools : ['knowledge_search', 'knowledge_grep'],
     ...selected === undefined && collectionId === undefined ? ['knowledge_list'] : [],
   ])
   const permits = selected !== undefined ? (id: KnowledgeId) => selected.has(id)
@@ -71,7 +71,8 @@ export function composeKnowledgeQuestion(ctx: Context, scope: KnowledgeQuestionS
       && (typeof args?.id !== 'string' || !permits(args.id as KnowledgeId))) {
       return 'Read and outline only the documents in this question’s source scope.'
     }
-    if (collectionId !== undefined && collectionTools.includes(exec.name) && args?.collection_id !== collectionId) {
+    if (collectionId !== undefined && collectionTools.includes(exec.name) && args?.collection_id !== collectionId
+      && (selected === undefined || args?.collection_id !== undefined)) {
       return 'Use the collection_id of this question’s library.'
     }
     return undefined

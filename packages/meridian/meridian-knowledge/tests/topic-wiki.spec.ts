@@ -108,6 +108,27 @@ it('stages evidence from selected original windows and validates the active PDF 
     .toThrow('Wiki changed before publication')
 })
 
+it('distinguishes document years from citations and checks amounts against their own cited excerpts', async () => {
+  const lines = ['住宿限额350元/人天。', '餐费限额800元/人天。', '另一档1350元/人天。']
+  const source = original('standards', lines.join('\n'))
+  const id = source.document.id
+  const task = createTopicWikiTask({ collectionId, category, sources: [source] })
+  const call = await toolFixture(task, [source])
+  await call('knowledge_read', { id })
+  const evidence = lines.slice(0, 2).map((quote, index) => ({ id, line: index + 1, end_line: index + 1, quote }))
+  const stage = (content: string) => call('knowledge_stage_topic_wiki', { title: '试点标准', content, evidence })
+  expect((await stage('住宿800元〔1〕，餐费350元〔2〕。')).isError).toBe(true)
+  expect((await stage('住宿350元/间夜〔1〕，餐费800元〔2〕。')).isError).toBe(true)
+  expect((await stage('住宿350元〔1〕，餐费800元〔2〕，补贴75元。')).isError).toBe(true)
+  expect((await stage('未注明的出处〔2026〕，住宿350元〔1〕，餐费800元〔2〕。')).isError).toBe(true)
+  expect((await call('knowledge_stage_topic_wiki', { title: '标准', content: '住宿350元〔1〕。',
+    evidence: [{ id, line: 3, end_line: 3, quote: '350元/人天。' }] })).isError).toBe(true)
+  expect(task.draft).toBeUndefined()
+  expect((await stage('甲财〔2026〕8号、乙财〔2025〕 ９ 号规定，住宿0.035万元/人日〔1〕，餐费800元〔2〕。')).value)
+    .toEqual({ staged: true })
+  expect((await stage('住宿350元、餐费800元。〔1〕〔2〕')).value).toEqual({ staged: true })
+})
+
 it('retains the existing topic sources and requires the Agent to inspect that topic before replacing it', async () => {
   const source = original('selected', page)
   const id = source.document.id

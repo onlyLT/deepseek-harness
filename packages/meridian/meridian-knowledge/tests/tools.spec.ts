@@ -59,6 +59,18 @@ async function fixture(config: knowledgeTools.Config = {}) {
 }
 
 describe('shared knowledge tools', () => {
+  it('reads imported and stale records with policy fields and advances over blank lines', async () => {
+    const { call, library } = await fixture()
+    const document = { ...DOCUMENT, importedStatus: '原件已变更', wikiNeedsReview: true as const }
+    library.read.mockResolvedValue({ document, policy: { documentNumber: '示例〔2026〕1号' },
+      content: '开头\n\n末尾', links: [], backlinks: [] })
+    const first = await call('knowledge_read', { id: ID, start_line: 2, line_limit: 1 })
+    expect(first.value).toMatchObject({ document, policy: { documentNumber: '示例〔2026〕1号' },
+      offset: 3, content: '\n', nextOffset: 4, truncated: true })
+    expect((await call('knowledge_read', { id: ID, offset: 1, line_limit: 1 })).value)
+      .toMatchObject({ content: '头', nextOffset: 2 })
+  })
+
   it('accepts recorded upload times through the validating read, parse and classification tools', async () => {
     const { library, call } = await fixture()
     const uploadedAt = '2026-01-02T03:04:05.000Z'

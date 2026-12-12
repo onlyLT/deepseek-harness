@@ -8,7 +8,7 @@ import z from '@deepseek-ai/schemastery'
 import { knowledgeLocation } from './markdown.ts'
 import { registerKnowledgeNavigation } from './navigation-tools.ts'
 import type {} from './index.ts'
-import type { CollectionId, KnowledgeCursor, KnowledgeDocument, KnowledgeId } from './types.ts'
+import type { CollectionId, KnowledgeCursor, KnowledgeDocument, KnowledgeId, KnowledgeSearch } from './types.ts'
 
 /** Cordis identity of the model-facing knowledge plugin. */
 export const name = 'meridian-knowledge-tools'
@@ -52,6 +52,8 @@ const DOCUMENT_SCHEMA = {
     readOnly: { type: 'boolean', required: true },
     excerpt: { type: 'string', required: true },
     error: { type: 'string' },
+    importedStatus: { type: 'string' },
+    wikiNeedsReview: { type: 'boolean' },
   },
 } as const
 
@@ -173,7 +175,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'knowledge_search',
-    description: 'Search titles, classification and available text with all-word, any-word or exact-phrase semantics. Empty query lists documents. Read matching sources before relying on excerpts. Results include source locations, extraction coverage and nextCursor when more results remain. Repeat the same query and filters with nextCursor. An empty result with outcome=incomplete cannot establish that the library contains no relevant information; unparsed, failed and warned text needs verification.',
+    description: 'Search titles, classification and available text with all-word, any-word or exact-phrase semantics. Empty query lists documents. Read matching sources before relying on excerpts. Use Wiki pages marked wikiNeedsReview only for navigation and verify their claims against the current originals. Results include source locations, extraction coverage and nextCursor when more results remain. Repeat the same query and filters with nextCursor. An empty result with outcome=incomplete cannot establish that the library contains no relevant information; unparsed, failed and warned text needs verification.',
     parameters: {
       query: { type: 'string', required: true, description: 'Search terms, or an empty string to list.' },
       collection_id: { type: 'string', description: 'Optional exact id from knowledge_list.' },
@@ -189,7 +191,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     output: { schema: { type: 'object', additionalProperties: true }, render },
     execute(args, exec) {
       exec.signal.throwIfAborted()
-      const result = library.search({
+      const search: KnowledgeSearch = {
         query: args.query,
         ...(args.collection_id === undefined ? {} : { collectionId: collectionId(args.collection_id) }),
         ...(args.kind === undefined ? {} : { kind: args.kind }),
@@ -201,7 +203,8 @@ export function apply(ctx: Context, config: Config = {}): void {
         ...(args.limit === undefined ? {} : { limit: integer(args.limit, 'limit', 1) }),
         ...(args.offset === undefined ? {} : { offset: integer(args.offset, 'offset', 0) }),
         maxBytes: Math.max(1024, maxResultBytes),
-      })
+      }
+      const result = exec.agent === undefined ? library.search(search) : library.searchForAgent(search, exec.agent.session.id)
       const value = JSON.parse(JSON.stringify({ ...result, items: result.items.map(documentValue) })) as Record<string, JsonValue>
       return Promise.resolve(bounded(value))
     },
@@ -266,13 +269,16 @@ export function apply(ctx: Context, config: Config = {}): void {
       if (args.line_limit !== undefined) {
         const count = integer(args.line_limit, 'line_limit', 1)
         const start = knowledgeLocation(result.content, offset, 0).line
-        limit = Math.min(limit, lines.slice(start - 1, start - 1 + count).join('\n').length)
+        const lineStart = offset === 0 ? 0 : result.content.lastIndexOf('\n', offset - 1) + 1
+        const end = lineStart + lines.slice(start - 1, start - 1 + count).join('\n').length
+        limit = Math.min(limit, Math.max(1, end - offset))
       }
       const value = () => {
         const content = result.content.slice(offset, offset + limit)
         const nextOffset = Math.min(result.content.length, offset + content.length)
         const location = knowledgeLocation(result.content, offset, content.length)
         return { document: documentValue(result.document), content, offset, nextOffset,
+          ...(result.policy === undefined ? {} : { policy: { ...result.policy } }),
           totalCharacters: result.content.length, startLine: location.line, endLine: location.endLine, totalLines: lines.length,
           ...(location.heading === undefined ? {} : { heading: location.heading }),
           ...(location.page === undefined ? {} : { page: location.page }),

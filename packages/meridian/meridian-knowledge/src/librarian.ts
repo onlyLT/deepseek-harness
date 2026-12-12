@@ -13,14 +13,17 @@ const digestSchema = z.string().regex(/^[a-f0-9]{64}$/u)
 const collectionSchema = z.object({
   collectionId: z.string().min(1), checkedAt: z.iso.datetime(), rulesVersion: digestSchema,
   changed: z.number().int().nonnegative(), removed: z.number().int().nonnegative(), rulesChanged: z.boolean(),
-  items: z.array(z.object({ id: documentIdSchema, version: digestSchema, kind: z.enum(['source', 'wiki']) })),
+  items: z.array(z.object({ id: documentIdSchema, version: digestSchema, kind: z.enum(['source', 'wiki']),
+    dependencies: digestSchema.optional() })),
   stale: z.array(documentIdSchema),
 })
 const registrySchema = z.object({ version: z.literal(1), collections: z.array(collectionSchema) })
 
+type InspectedItem = Omit<z.infer<typeof collectionSchema>['items'][number], 'id'>
+
 type Checkpoint = Pick<z.infer<typeof collectionSchema>, 'checkedAt' | 'rulesVersion' | 'changed' | 'removed' | 'rulesChanged'> & {
   readonly sources: number
-  readonly items: ReadonlyMap<KnowledgeId, { readonly version: string; readonly kind: 'source' | 'wiki' }>
+  readonly items: ReadonlyMap<KnowledgeId, InspectedItem>
   readonly stale: ReadonlySet<KnowledgeId>
 }
 
@@ -58,13 +61,77 @@ function fingerprint(record: IndexedKnowledge, hasLegacyIssues = false): string 
     .update(record.content).digest('hex')
 }
 
-function stalePages(records: readonly IndexedKnowledge[], known: ReadonlySet<KnowledgeId>, previous: Checkpoint | undefined,
-  changed: ReadonlySet<KnowledgeId>, rulesChanged: boolean, legacyIssues: ReadonlySet<KnowledgeId>): ReadonlySet<KnowledgeId> {
+// Each local page remembers the versions it used, independently of the other libraries' scan order.
+// Walk only reachable external subgraphs. A cycle can return to a local page or its own origin.
+function inspectRecords(request: ScanRequest, checkpoints: ReadonlyMap<CollectionId, Checkpoint>) {
+  const { collectionId, records, legacyEvidence } = request
+  const previous = checkpoints.get(collectionId)
+  const known = new Map(records.map(record => [record.document.id, record]))
+  const inspected = new Map<KnowledgeId, { record: IndexedKnowledge; version: string; unresolved: boolean }>()
+  function inspect(input: IndexedKnowledge) {
+    const { id, kind, readOnly } = input.document
+    const cached = inspected.get(id)
+    if (cached) return cached
+    const legacy = kind === 'wiki' && readOnly ? legacyEvidence?.(id) : undefined
+    const record = legacy === undefined ? input
+      : { ...input, sourceIds: [...new Set([...input.sourceIds, ...legacy.sourceIds])] }
+    const unresolved = (legacy?.issues.length ?? 0) > 0
+    const result = { record, version: fingerprint(record, unresolved), unresolved }
+    inspected.set(id, result)
+    return result
+  }
+
+  const issues = new Set<KnowledgeId>()
+  function dependencies(page: IndexedKnowledge): string | undefined {
+    const { id } = page.document
+    const pending = page.sourceIds.filter(source => known.get(source)?.document.collectionId !== collectionId)
+    if (pending.length === 0) return undefined
+    const visited = new Set([id])
+    const versions: string[] = []
+    const previousItem = previous?.items.get(id)
+    for (const source of pending) {
+      if (visited.has(source)) continue
+      visited.add(source)
+      const input = known.get(source)
+      if (!input) { issues.add(id); continue }
+      const { record, version, unresolved } = inspect(input)
+      versions.push(`${source}:${version}`)
+      const external = checkpoints.get(input.document.collectionId)
+      if (unresolved || external?.stale.has(source)) issues.add(id)
+      if (previousItem && previousItem.dependencies === undefined) {
+        // Older checkpoints lack per-page digests. Use any independently observed version as the first baseline.
+        const prior = external?.items.get(source)
+        if (prior && prior.version !== version) issues.add(id)
+      }
+      if (record.document.kind === 'wiki') for (const child of record.sourceIds) pending.push(child)
+    }
+    const digest = createHash('sha256').update(JSON.stringify(versions.sort())).digest('hex')
+    if (previousItem?.dependencies !== undefined && previousItem.dependencies !== digest) issues.add(id)
+    return digest
+  }
+
+  const scoped: IndexedKnowledge[] = []
+  const items = new Map<KnowledgeId, InspectedItem>()
+  for (const input of records) {
+    const { id, kind } = input.document
+    if (input.document.collectionId !== collectionId) continue
+    const { record, version, unresolved } = inspect(input)
+    if (unresolved) issues.add(id)
+    const digest = kind === 'wiki' ? dependencies(record) : undefined
+    items.set(id, { kind, version, ...(digest === undefined ? {} : { dependencies: digest }) })
+    scoped.push(record)
+  }
+  return { known, scoped, items, issues }
+}
+
+function stalePages(records: readonly IndexedKnowledge[], known: ReadonlyMap<KnowledgeId, IndexedKnowledge>,
+  previous: Checkpoint | undefined, changed: ReadonlySet<KnowledgeId>, rulesChanged: boolean,
+  issues: ReadonlySet<KnowledgeId>): ReadonlySet<KnowledgeId> {
   const dependents = new Map<KnowledgeId, KnowledgeId[]>()
-  const stale = new Set(legacyIssues)
+  const stale = new Set<KnowledgeId>()
   for (const { document, sourceIds } of records) {
     if (document.kind !== 'wiki') continue
-    if (rulesChanged && !document.readOnly
+    if (issues.has(document.id) || rulesChanged && !document.readOnly
       || previous?.stale.has(document.id) === true && (!document.readOnly || !changed.has(document.id))) {
       stale.add(document.id)
     }
@@ -113,7 +180,7 @@ export class KnowledgeLibrarian {
     const next = new Map<CollectionId, Checkpoint>()
     for (const { collectionId, items, stale, ...checkpoint } of value.collections) {
       const id = collectionId as CollectionId
-      const versions = new Map(items.map(item => [item.id as KnowledgeId, { version: item.version, kind: item.kind }]))
+      const versions = new Map(items.map(({ id: key, ...item }) => [key as KnowledgeId, item]))
       const stalePages = new Set(stale as KnowledgeId[])
       if (next.has(id) || versions.size !== items.length || stalePages.size !== stale.length
         || stale.some(page => versions.get(page as KnowledgeId)?.kind !== 'wiki')) {
@@ -149,30 +216,19 @@ export class KnowledgeLibrarian {
    */
   async scan(request: ScanRequest, signal: AbortSignal,
     beforeCommit?: (changed: readonly KnowledgeId[]) => Promise<void>): Promise<KnowledgeLibrarianScan> {
-    const { collectionId, rulesVersion, records, legacyEvidence } = request
+    const { collectionId, rulesVersion } = request
     signal.throwIfAborted()
     if (this.active !== undefined) throw new Error('A librarian scan is already running.')
     this.active = collectionId
     this.failures.delete(collectionId)
     try {
       const previous = this.checkpoints.get(collectionId)
-      const legacyIssues = new Set<KnowledgeId>()
-      const scoped = records.filter(record => record.document.collectionId === collectionId).map((record) => {
-        const { id, kind, readOnly } = record.document
-        const legacy = kind === 'wiki' && readOnly ? legacyEvidence?.(id) : undefined
-        if (legacy === undefined) return record
-        if (legacy.issues.length > 0) legacyIssues.add(id)
-        return { ...record, sourceIds: [...new Set([...record.sourceIds, ...legacy.sourceIds])] }
-      })
-      const known = new Set(records.map(record => record.document.id))
-      const items = new Map(scoped.map(record => [record.document.id, {
-        version: fingerprint(record, legacyIssues.has(record.document.id)), kind: record.document.kind,
-      }]))
+      const { known, scoped, items, issues } = inspectRecords(request, this.checkpoints)
       const changed = new Set(previous === undefined ? [] : [...items]
         .filter(([id, item]) => previous.items.get(id)?.version !== item.version).map(([id]) => id))
       const removed = [...previous?.items.keys() ?? []].filter(id => !items.has(id))
       const rulesChanged = previous !== undefined && previous.rulesVersion !== rulesVersion
-      const stale = stalePages(scoped, known, previous, changed, rulesChanged, legacyIssues)
+      const stale = stalePages(scoped, known, previous, changed, rulesChanged, issues)
       const checkpoint = { checkedAt: new Date().toISOString(), rulesVersion, changed: changed.size, removed: removed.length,
         rulesChanged, sources: scoped.filter(record => record.document.kind === 'source').length, items, stale }
       const next = new Map(this.checkpoints).set(collectionId, checkpoint)

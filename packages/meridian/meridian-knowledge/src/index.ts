@@ -22,9 +22,11 @@ import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import { stringify as stringifyYaml } from 'yaml'
 import { knowledgeDataDirectory } from './config.ts'
 import { extractDocument, needsVisualSource, withVisualSource, type ExtractRequest } from './extract.ts'
-import { registerUploadIngestionTools, type UploadIngestion, type UploadWikiDraft } from './ingestion-tools.ts'
+import { registerUploadIngestionTools, trackUploadRead, validateUploadWiki, type UploadIngestion, type UploadWikiDraft } from './ingestion-tools.ts'
 import { KnowledgeIndex, scanKnowledgeRoots, type IndexedKnowledge, type KnowledgeRoot } from './library-index.ts'
+import { policyNumberTerm } from './search-terms.ts'
 import { KnowledgeOrganization } from './organization.ts'
+import { unsupportedAmount } from './amount-evidence.ts'
 import { curationRulesVersion } from './curation.ts'
 import { KnowledgeLibrarian, type KnowledgeLibrarianStatus } from './librarian.ts'
 import { KnowledgeIngestions, type IngestionOutcome } from './ingestions.ts'
@@ -190,6 +192,7 @@ export class MeridianKnowledge extends TypertRemoteService {
   private uploadBatches!: KnowledgeBatches
   private purge!: KnowledgePurge
   private readonly batchParents = new Map<KnowledgeBatchId, { handle: Promise<AgentHandle>; users: number }>()
+  private readonly questionSelections = new Map<SessionId, ReadonlySet<KnowledgeId>>()
   private readonly questionDocuments = new Map<SessionId, (id: KnowledgeId) => boolean>()
   private readonly topicRuns = new Set<Promise<KnowledgeTopicWikiResult>>()
   private readonly delegations = new Map<KnowledgeId, {
@@ -276,7 +279,8 @@ export class MeridianKnowledge extends TypertRemoteService {
       const documents = records.filter(record => record.document.collectionId === collection.id).map(record => record.document)
       return { ...collection, documents: documents.length, sources: documents.filter(document => document.kind === 'source').length,
         wikiPages: documents.filter(document => document.kind === 'wiki').length, ready: documents.filter(document => document.status === 'ready').length }
-    }), uploadBytes: this.config.maxUploadBytes, documentTextCharacters: this.config.maxTextCharacters,
+    }), maxWikiSources: this.config.maxWikiSources, uploadBytes: this.config.maxUploadBytes,
+    documentTextCharacters: this.config.maxTextCharacters,
     autoOrganizeUploads: this.config.autoOrganizeUploads, ingestionPollMs: this.config.ingestionPollMs,
     categories: [...new Set(records.map(record => record.document.category).filter(Boolean))].sort(),
     extensions: [...new Set(records.map(record => record.document.extension).filter(Boolean))].sort() }
@@ -288,7 +292,16 @@ export class MeridianKnowledge extends TypertRemoteService {
    */
   @Remote
   refresh(): Promise<KnowledgeCatalog> {
-    return this.enqueue(async () => { await this.reload(); return this.catalog() })
+    return this.enqueue(async () => {
+      const before = this.index.records()
+      for (const { id } of this.collectionDefinitions()) {
+        if (this.librarian.status(id).checkedAt === null) await this.inspectLibrary(id, before, false)
+      }
+      await this.reload()
+      const records = this.index.records()
+      for (const { id } of this.collectionDefinitions()) await this.inspectLibrary(id, records, false)
+      return this.catalog()
+    })
   }
 
   /**
@@ -596,11 +609,24 @@ export class MeridianKnowledge extends TypertRemoteService {
    */
   @Remote
   search(request: KnowledgeSearch): KnowledgeSearchResult {
+    return this.searchForAgent(request, undefined)
+  }
+
+  /**
+   * Search within the selection captured by a live question.
+   * @param request - filters and pagination.
+   * @param sessionId - tool caller, absent for shared catalog queries.
+   * @returns selected documents and coverage for only those documents.
+   */
+  searchForAgent(request: KnowledgeSearch, sessionId: SessionId | undefined): KnowledgeSearchResult {
     if (request.collectionId !== undefined) this.requireCollection(request.collectionId)
-    const policyMatches = request.field === 'title' ? undefined : this.organization.matchingPolicyNumbers(request.query, request.collectionId)
+    const policyMatches = request.field === 'title' ? undefined : this.organization.matchingPolicyNumbers(policyNumberTerm(request.query, request.mode), request.collectionId)
     return this.index.search({ ...request, mode: request.mode ?? 'all' }, this.responseBytes(request.maxBytes),
-      document => ({ ...this.withLibrarianState(document), ...this.organization.metadata(document.id), ...this.progress(document.id) }),
-      policyMatches)
+      document => ({ ...document, ...this.organization.metadata(document.id), ...this.progress(document.id) }),
+      policyMatches, (id) => {
+        const document = this.index.get(id)?.document
+        return document !== undefined && this.withLibrarianState(document).wikiNeedsReview === true
+      }, sessionId === undefined ? undefined : this.questionSelections.get(sessionId))
   }
 
   /**
@@ -670,7 +696,10 @@ export class MeridianKnowledge extends TypertRemoteService {
           const { document } = record
           if (document.collectionId !== request.id || !this.uploadedSource(document) || !this.canOrganize(document)) continue
           const needsCuration = !needsVisualSource(document) && !['organized', 'reviewed'].includes(this.organization.state(document.id))
-          if (needsCuration || !this.organizationFinished(document.id)) await this.scheduleOrganization(document.id, needsCuration)
+          const job = this.ingestions.get(document.id)
+          if (needsCuration || (job?.phase !== 'completed' && !this.organizationFinished(document.id))) {
+            await this.scheduleOrganization(document.id, true)
+          }
         }
       }
       return settings
@@ -799,10 +828,21 @@ export class MeridianKnowledge extends TypertRemoteService {
    */
   @Remote
   grep(request: KnowledgeGrep, signal: AbortSignal): Promise<KnowledgeGrepResult> {
+    return this.grepForAgent(request, signal, undefined)
+  }
+
+  /**
+   * Search original lines within the selection captured by a live question.
+   * @param request - line filters and pagination.
+   * @param signal - caller cancellation.
+   * @param sessionId - tool caller, absent for shared catalog queries.
+   * @returns matching lines and coverage within the selection.
+   */
+  grepForAgent(request: KnowledgeGrep, signal: AbortSignal, sessionId: SessionId | undefined): Promise<KnowledgeGrepResult> {
     if (request.collectionId !== undefined) this.requireCollection(request.collectionId)
     return this.index.grep(request, { maxBytes: this.responseBytes(request.maxBytes), scanLines: this.config.maxGrepScanLines,
       contextLines: this.config.maxGrepContextLines, patternCharacters: this.config.maxGrepPatternCharacters },
-    AbortSignal.any([signal, this.lifetime.signal]))
+    AbortSignal.any([signal, this.lifetime.signal]), sessionId === undefined ? undefined : this.questionSelections.get(sessionId))
   }
 
   /**
@@ -848,15 +888,16 @@ export class MeridianKnowledge extends TypertRemoteService {
       if (request.collectionId !== undefined && document.collectionId !== request.collectionId) continue
       if (members !== undefined && !members.has(document.id)) continue
       if (query !== '' && ![document.name, document.title, document.relativePath].some(value => value.toLocaleLowerCase().includes(query))) continue
-      const ingestion = this.ingestions.get(document.id)
+      const { ingestion } = this.progress(document.id)
       const uploaded = !document.readOnly && document.kind === 'source'
       if (!uploaded && ingestion === undefined && !this.organization.hasRecord(document.id)) continue
       const state = this.organization.state(document.id)
       let phase: KnowledgeOrganizationPhase
       if (ingestion?.phase === 'running' || ingestion?.phase === 'queued') phase = ingestion.phase
       else if (ingestion?.phase === 'failed' || ingestion?.phase === 'interrupted' || ingestion?.phase === 'blocked') phase = 'failed'
-      else if (this.organizationFinished(document.id)) phase = 'organized'
-      else if (document.status !== 'ready') phase = 'unavailable'
+      else if (state === 'organized' || state === 'reviewed') phase = 'organized'
+      else if (ingestion?.phase === 'completed' && needsVisualSource(document)) phase = 'draft'
+      else if (!this.canOrganize(document)) phase = 'unavailable'
       else if (state === 'draft' || state === 'pending_review') phase = 'draft'
       else phase = 'pending'
       counts.total += 1; counts[phase] += 1
@@ -887,7 +928,7 @@ export class MeridianKnowledge extends TypertRemoteService {
    */
   @Remote
   organize(id: KnowledgeId): Promise<KnowledgeIngestion> {
-    return this.enqueue(async () => { this.requireDocument(id); return this.scheduleOrganization(id) })
+    return this.enqueue(async () => { this.requireDocument(id); return this.scheduleOrganization(id) }, false)
   }
 
   /**
@@ -933,7 +974,9 @@ export class MeridianKnowledge extends TypertRemoteService {
 
   private progress(id: KnowledgeId): { ingestion?: KnowledgeIngestion } {
     const ingestion = this.ingestions.get(id)
-    return ingestion === undefined ? {} : { ingestion }
+    const document = this.index.get(id)?.document
+    if (ingestion === undefined) return {}
+    return { ingestion: document && needsVisualSource(document) ? { ...ingestion, visual: true } : ingestion }
   }
 
   private responseBytes(value: number | undefined): number {
@@ -952,6 +995,8 @@ export class MeridianKnowledge extends TypertRemoteService {
     const detail = this.index.read(id)
     const { policy } = this.organization.metadata(id)
     return Promise.resolve({ ...detail, document: this.withLibrarianState(detail.document),
+      links: detail.links.map(link => this.withLibrarianState(link)),
+      backlinks: detail.backlinks.map(link => this.withLibrarianState(link)),
       ...this.progress(id), ...(policy === undefined ? {} : { policy }) })
   }
 
@@ -963,6 +1008,7 @@ export class MeridianKnowledge extends TypertRemoteService {
    */
   async readForAgent(id: KnowledgeId, sessionId: SessionId | undefined): Promise<KnowledgeRead> {
     const permits = sessionId === undefined ? undefined : this.questionDocuments.get(sessionId)
+    if (permits !== undefined && !permits(id)) throw new Error('Document outside the question source scope.')
     const result = await this.read(id)
     if (permits === undefined) return result
     return { ...result, links: result.links.filter(document => permits(document.id)),
@@ -978,7 +1024,7 @@ export class MeridianKnowledge extends TypertRemoteService {
   graph(request: KnowledgeGraphQuery): KnowledgeGraph {
     if (request.collectionId !== undefined) this.requireCollection(request.collectionId)
     const policyMatches = request.field === 'title' || request.query === undefined
-      ? undefined : this.organization.matchingPolicyNumbers(request.query, request.collectionId)
+      ? undefined : this.organization.matchingPolicyNumbers(policyNumberTerm(request.query, request.mode), request.collectionId)
     return this.index.graph(request, policyMatches)
   }
 
@@ -993,7 +1039,7 @@ export class MeridianKnowledge extends TypertRemoteService {
       this.requireCollection(request.collectionId)
       if (request.parallel && this.ctx.get('subagents') === undefined) throw new Error('Parallel organization requires the subagent service.')
       return this.uploadBatches.create(request.collectionId, request.totalFiles, request.parallel)
-    })
+    }, false)
   }
 
   /**
@@ -1006,7 +1052,7 @@ export class MeridianKnowledge extends TypertRemoteService {
     return this.enqueue(async () => {
       this.requireCollection(this.uploadBatches.get(id).collectionId)
       return this.uploadBatches.seal(id)
-    })
+    }, false)
   }
 
   /**
@@ -1033,6 +1079,7 @@ export class MeridianKnowledge extends TypertRemoteService {
         const document = this.index.get(id)?.document
         if (document === undefined) continue
         const job = this.ingestions.get(id)
+        if (job?.phase === 'completed' && needsVisualSource(document)) { pending += 1; continue }
         if (job?.phase === 'running') { running += 1; continue }
         if (job?.phase === 'queued') { queued += 1; continue }
         if (this.organizationFinished(id)) { completed += 1; continue }
@@ -1071,15 +1118,17 @@ export class MeridianKnowledge extends TypertRemoteService {
     return this.enqueue(async () => {
       const batch = this.uploadBatches.get(id)
       this.requireCollection(batch.collectionId)
+      if (!await this.collectionRulesApproved(batch.collectionId)) return 0
       let queued = 0
       for (const documentId of batch.documentIds) {
         const document = this.index.get(documentId)?.document
         if (document === undefined || !this.canOrganize(document) || this.organizationFinished(documentId)) continue
+        if (needsVisualSource(document) && this.ingestions.get(documentId)?.phase === 'completed') continue
         await this.scheduleOrganization(documentId)
         queued += 1
       }
       return queued
-    })
+    }, false)
   }
 
   /**
@@ -1091,10 +1140,7 @@ export class MeridianKnowledge extends TypertRemoteService {
   upload(request: KnowledgeUpload): Promise<KnowledgeUploadResult> {
     return this.enqueue(async () => {
       this.requireCollection(request.collectionId)
-      if (request.batchId !== undefined) {
-        const batch = this.uploadBatches.get(request.batchId)
-        if (batch.collectionId !== request.collectionId || batch.sealed || batch.documentIds.length + batch.duplicates.length >= batch.totalFiles) throw new Error('Upload batch does not accept this collection or another file.')
-      }
+      if (request.batchItemId !== undefined && request.batchId === undefined) throw new Error('An upload slot needs a batch.')
       if (request.data.length > Math.ceil(this.config.maxUploadBytes / 3) * 4) throw new Error('Knowledge upload exceeds maxUploadBytes.')
       if (request.data.length % 4 !== 0 || /[^A-Za-z0-9+/=]/u.test(request.data)) throw new Error('Knowledge upload must contain canonical base64 data.')
       const bytes = Buffer.from(request.data, 'base64')
@@ -1102,11 +1148,22 @@ export class MeridianKnowledge extends TypertRemoteService {
       if (request.name === '' || request.name !== basename(request.name) || /[\\/:\u0000-\u001f]/u.test(request.name) || request.name === '.' || request.name === '..') throw new Error('Knowledge upload name must be a leaf filename.')
       if (request.name.length > 255 || /[. ]$/u.test(request.name) || /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/iu.test(request.name)) throw new Error('Knowledge upload has an invalid filename.')
       const hash = createHash('sha256').update(bytes).digest('hex')
+      const slot = request.batchItemId === undefined ? undefined : { slot: request.batchItemId,
+        digest: createHash('sha256').update(JSON.stringify([request.name, hash])).digest('hex') }
+      if (request.batchId !== undefined) {
+        const batch = this.uploadBatches.get(request.batchId)
+        if (batch.collectionId !== request.collectionId) throw new Error('Upload batch does not accept this collection or another file.')
+        const prior = slot === undefined ? undefined : this.uploadBatches.replay(batch.id, slot)
+        if (prior !== undefined) return { ...this.requireDocument(prior.id).document, disposition: prior.disposition }
+        if (batch.sealed || batch.documentIds.length + batch.duplicates.length >= batch.totalFiles) {
+          throw new Error('Upload batch does not accept this collection or another file.')
+        }
+      }
       for (const { document } of this.index.records()) {
         if (document.bytes !== bytes.length) continue
         const original = await this.sourceFile(document.id)
         if (!await this.fingerprints.matches(original.path, bytes.length, hash, this.lifetime.signal)) continue
-        if (request.batchId !== undefined) await this.uploadBatches.skip(request.batchId, request.name, document.id)
+        if (request.batchId !== undefined) await this.uploadBatches.skip(request.batchId, request.name, document.id, slot)
         return { ...document, disposition: 'duplicate' }
       }
       this.assertCapacity()
@@ -1119,14 +1176,14 @@ export class MeridianKnowledge extends TypertRemoteService {
         category: '', tags: [], bytes: bytes.length, uploadedAt, updatedAt: uploadedAt, readOnly: false, excerpt: '' }
       const record = await this.extracted({ document, path: file.path, content: '', sourceIds: [] }, bytes)
       await this.commit(record, file.fileRelative)
-      if (request.batchId !== undefined) await this.uploadBatches.add(request.batchId, id)
+      if (request.batchId !== undefined) await this.uploadBatches.add(request.batchId, id, slot)
       const result: KnowledgeUploadResult = { ...record.document, disposition: 'added' }
       if (this.config.autoOrganizeUploads && this.canOrganize(record.document)) {
         try { await this.scheduleOrganization(id) }
         catch (error) { return { ...result, organizationError: diagnostic(error).slice(0, Math.floor(this.config.maxResponseBytes / 32)) } }
       }
       return result
-    })
+    }, [request.collectionId])
   }
 
   /**
@@ -1176,7 +1233,9 @@ export class MeridianKnowledge extends TypertRemoteService {
       if (title === '' || title.length > 500 || request.content.trim() === '') throw new Error('Wiki title and content must be nonempty; titles allow at most 500 characters.')
       if (request.sourceIds.length === 0 || request.sourceIds.length > this.config.maxWikiSources) throw new Error(`Wiki pages require 1 to ${this.config.maxWikiSources} source documents.`)
       const sourceIds = [...new Set(request.sourceIds)]
-      for (const source of sourceIds) this.requireDocument(source)
+      const originals = sourceIds.map(source => this.requireDocument(source))
+      const missing = unsupportedAmount(title + '\n' + request.content, originals.map(record => record.content))
+      if (missing !== undefined) throw new Error('Wiki amount or unit is missing from the cited sources: ' + missing)
       const previous = request.id === undefined ? undefined : this.requireDocument(request.id)
       if (previous !== undefined && (previous.document.readOnly || previous.document.kind !== 'wiki' || previous.document.collectionId !== request.collectionId)) throw new Error('Only owned Wiki pages in the selected collection can be updated.')
       if (previous === undefined) this.assertCapacity()
@@ -1335,7 +1394,7 @@ export class MeridianKnowledge extends TypertRemoteService {
       upstream.throwIfAborted()
       const handle = await this.startKnowledgeRun(knowledgeQuestionPrompt(question, scope), upstream, { question: scope })
       return { sessionId: handle.agent.session.id }
-    })
+    }, false)
   }
 
   /**
@@ -1411,7 +1470,8 @@ export class MeridianKnowledge extends TypertRemoteService {
             const permits = composeKnowledgeQuestion(agentCtx, question, id => this.index.get(id)?.document.collectionId)
             if (permits !== undefined) agentCtx.effect(() => {
               this.questionDocuments.set(sessionId, permits)
-              return () => { this.questionDocuments.delete(sessionId) }
+              if (question.documents !== undefined) this.questionSelections.set(sessionId, new Set(question.documents.map(item => item.id)))
+              return () => { this.questionDocuments.delete(sessionId); this.questionSelections.delete(sessionId) }
             }, 'Filter knowledge question references')
           }
           if (ruleCollection !== undefined) {
@@ -1456,8 +1516,14 @@ export class MeridianKnowledge extends TypertRemoteService {
       if (result.isError || (exec.name !== 'knowledge_read' && exec.name !== 'knowledge_curate')) return
       const args = exec.arguments as Record<string, unknown>
       if (args.id !== id) return
-      if (exec.name === 'knowledge_read') settlement.sourceRead = true
-      if (exec.name === 'knowledge_curate' && args.action === 'draft') settlement.draftSaved = true
+      const { value } = result
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) return
+      if (exec.name === 'knowledge_read' && typeof value.offset === 'number' && typeof value.content === 'string') {
+        trackUploadRead(settlement, value.offset, value.content)
+      }
+      if (exec.name === 'knowledge_curate' && args.action === 'draft' && typeof value.revision === 'string') {
+        settlement.draftRevision = value.revision
+      }
     })
     const tools = agentCtx.get('tools')
     if (tools === undefined) throw new Error('Automatic organization requires the knowledge tools plugin.')
@@ -1471,6 +1537,7 @@ export class MeridianKnowledge extends TypertRemoteService {
       if (exec.name !== 'knowledge_classify' && exec.name !== 'knowledge_curate') return undefined
       const args = exec.arguments as Record<string, unknown>
       if (exec.name === 'knowledge_curate' && args.action === 'read') return undefined
+      if (exec.name === 'knowledge_curate' && args.action !== 'draft') return 'Save a draft. The library completes validation after this turn.'
       return args.id === id ? undefined : 'Organization writes are limited to the selected document.'
     })
   }
@@ -1479,9 +1546,10 @@ export class MeridianKnowledge extends TypertRemoteService {
     id: KnowledgeId, signal: AbortSignal, started: (sessionId: SessionId) => Promise<void>,
   ): Promise<IngestionOutcome> {
     let document = this.requireDocument(id).document
-    if (!this.canOrganize(document)) document = await this.parse(id)
+    if (document.status !== 'ready' && !this.canOrganize(document)) document = await this.parse(id)
     if (!this.canOrganize(document)) throw new Error(document.error ?? 'Source evidence is unavailable; resolve extraction before organization.')
     const upstream = AbortSignal.any([this.lifetime.signal, signal])
+    if (!await this.collectionRulesApproved(document.collectionId)) return 'awaiting-rules'
     const selection = this.ctx.agentDefaultModel.currentSelection()
     if (this.uploadedSource(document) && needsVisualSource(document)) {
       const store = this.ctx.get('attachments')
@@ -1505,17 +1573,14 @@ export class MeridianKnowledge extends TypertRemoteService {
     const { document } = source
     const { id } = document
     const previous = this.organization.get(id).record?.revision
+    const wikiBefore = this.index.get(automaticWikiId(id))
     const wikiRemoved = this.uploadedSource(document) && this.removed.documents.has(automaticWikiId(id))
     const publishWiki = this.uploadedSource(document) && !wikiRemoved
-    const waitingForRules = visual === undefined && !await this.collectionRulesApproved(document.collectionId)
-    const curateSource = visual === undefined && !waitingForRules
-    if (!publishWiki && !curateSource) {
-      if (wikiRemoved) throw new Error('The automatic Wiki was removed. Restore it from the recycle bin or build a new Wiki from the original.')
-      throw new Error('Confirm the library rule draft before automatic organization can complete.')
-    }
-    const settlement: UploadIngestion = { completed: false, draftSaved: false, sourceRead: false,
-      publishWiki, curateSource, readSource: source.content.trim() !== '',
-      ...visual === undefined ? {} : { visual } }
+    const rulesVersion = curationRulesVersion(this.organization.resolveSettings(document.collectionId))
+    const curateSource = visual === undefined
+    if (!publishWiki && !curateSource) throw new Error('Restore the removed automatic Wiki before retrying visual recognition.')
+    const settlement: UploadIngestion = { completed: false, text: source.content, windows: new Map(),
+      publishWiki, curateSource, ...visual === undefined ? {} : { visual } }
     const prompt = ingestionPrompt(document, settlement)
     const batchId = this.ingestions.get(id)?.batchId
     if (batchId !== undefined && this.uploadBatches.get(batchId).parallel) {
@@ -1526,22 +1591,39 @@ export class MeridianKnowledge extends TypertRemoteService {
     signal.throwIfAborted()
     if (!settlement.completed) throw new Error('Organization Agent did not complete its turn. Open the task to inspect the failure or retry.')
     if (settlement.publishWiki && settlement.wiki === undefined) throw new Error('Organization Agent finished without a Wiki draft. Retry from the task record.')
-    const curationFailure = await this.enqueue(async () => {
+    await this.enqueue(async () => {
       signal.throwIfAborted()
       const currentSource = this.requireDocument(id)
       if (currentSource.path !== source.path || currentSource.content !== source.content
         || sourceVersion(currentSource.document) !== sourceVersion(document)) throw new Error('Knowledge source changed during organization; retry with the new content.')
-      if (settlement.wiki !== undefined) await this.publishUploadWiki(currentSource.document, settlement.wiki)
-      if (!settlement.curateSource) return undefined
-      const current = this.organization.get(id).record
-      if (!settlement.draftSaved || current === null || current.revision === previous) return new Error('Agent finished without saving an organization draft. Open its task to inspect or retry.')
-      try {
-        await this.assertCollectionRules(document.collectionId)
+      await this.assertCollectionRules(document.collectionId)
+      if (rulesVersion !== curationRulesVersion(this.organization.resolveSettings(document.collectionId))) {
+        throw new Error('Library rules changed during organization. Retry with the current rules.')
+      }
+      if (settlement.wiki !== undefined) {
+        validateUploadWiki(settlement, settlement.wiki)
+        const target = automaticWikiId(id)
+        const current = this.index.get(target)
+        if (this.removed.documents.has(target) || current?.path !== wikiBefore?.path || current?.content !== wikiBefore?.content
+          || current?.document.updatedAt !== wikiBefore?.document.updatedAt) {
+          throw new Error('The automatic Wiki changed during organization. Retry with the current revision.')
+        }
+        if (current === undefined) this.assertCapacity()
+      }
+      if (curateSource) {
+        const current = this.organization.get(id).record
+        if (current === null || current.revision !== settlement.draftRevision || current.revision === previous) {
+          throw new Error('Save a current organization draft in this task before publication.')
+        }
+        if (!current.evidence.some(item => item.id === id)) throw new Error('Cite the selected original in the organization draft.')
+        signal.throwIfAborted()
         await this.organization.complete({ id, revision: current.revision })
-      } catch (error) { return new Error(diagnostic(error)) }
-    })
-    if (curationFailure !== undefined) throw curationFailure
-    if (waitingForRules) return 'awaiting-rules'
+      }
+      if (settlement.wiki !== undefined) {
+        signal.throwIfAborted()
+        await this.publishUploadWiki(currentSource.document, settlement.wiki)
+      }
+    }, [document.collectionId])
   }
 
   private async runOwnedIngestion(id: KnowledgeId, prompt: string, signal: AbortSignal,
@@ -1561,13 +1643,17 @@ export class MeridianKnowledge extends TypertRemoteService {
 
   private async publishUploadWiki(source: KnowledgeDocument, wiki: UploadWikiDraft): Promise<void> {
     const id = automaticWikiId(source.id)
-    if (this.removed.documents.has(id)) return
+    if (this.removed.documents.has(id)) throw new Error('The automatic Wiki was removed during organization.')
     const previous = this.index.get(id)
     if (previous === undefined) this.assertCapacity()
     else if (previous.document.readOnly || previous.document.kind !== 'wiki' || previous.document.collectionId !== source.collectionId
       || previous.sourceIds.length !== 1 || previous.sourceIds[0] !== source.id) throw new Error('The automatic Wiki target no longer belongs to this source.')
     await this.saveWikiRevision({ id, collectionId: source.collectionId, title: wiki.title, category: source.category, tags: source.tags },
       wiki.content, [source.id])
+    if (previous !== undefined && !needsVisualSource(source)) {
+      try { await this.librarian.acknowledgeWiki(source.collectionId, previous) }
+      catch (error) { this.ctx.logger.warn(`Knowledge librarian evidence checkpoint: ${diagnostic(error)}`) }
+    }
   }
 
   /**
@@ -1617,7 +1703,7 @@ export class MeridianKnowledge extends TypertRemoteService {
   }
 
   private canOrganize(document: KnowledgeDocument): boolean {
-    return document.status === 'ready' || this.uploadedSource(document) && needsVisualSource(document)
+    return document.status === 'ready' && document.error === undefined || this.uploadedSource(document) && needsVisualSource(document)
   }
 
   private uploadedSource(document: KnowledgeDocument): boolean {
@@ -1628,10 +1714,7 @@ export class MeridianKnowledge extends TypertRemoteService {
     const phase = this.ingestions.get(id)?.phase
     if (phase !== undefined && phase !== 'completed') return false
     const state = this.organization.state(id)
-    if (state === 'organized' || state === 'reviewed') return true
-    const document = this.index.get(id)?.document
-    return phase === 'completed' && document !== undefined && this.uploadedSource(document)
-      && (needsVisualSource(document) || !this.organization.hasRecord(id))
+    return state === 'organized' || state === 'reviewed'
   }
 
   private async runDelegatedIngestion(id: KnowledgeId, batchId: KnowledgeBatchId, prompt: string, signal: AbortSignal,
@@ -1698,7 +1781,7 @@ export class MeridianKnowledge extends TypertRemoteService {
     for (const collection of this.collectionDefinitions()) {
       if (affected !== undefined && !affected.has(collection.id)) continue
       const documents = (buckets.get(collection.id) ?? [])
-        .map(document => ({ ...document, curationState: this.organization.state(document.id) }))
+        .map(document => ({ ...this.withLibrarianState(document), curationState: this.organization.state(document.id) }))
       this.navigation.set(collection.id, await this.resources.updateIndex(collection.id, collection.name, documents))
     }
   }
@@ -1711,11 +1794,12 @@ export class MeridianKnowledge extends TypertRemoteService {
     return { offset, limit }
   }
 
-  private async inspectLibrary(collectionId: CollectionId, records = this.index.records()): Promise<KnowledgeLibrarianStatus> {
+  private async inspectLibrary(collectionId: CollectionId, records = this.index.records(),
+    admitChanges = true): Promise<KnowledgeLibrarianStatus> {
     const rulesVersion = curationRulesVersion(this.organization.resolveSettings(collectionId))
     const inspection = await this.librarian.scan({ collectionId, records, rulesVersion,
       legacyEvidence: id => this.index.legacySourceEvidence(id) }, this.lifetime.signal, async (changed) => {
-      if (!this.config.autoOrganizeUploads) return
+      if (!admitChanges || !this.config.autoOrganizeUploads) return
       const guide = await this.organization.open(collectionId)
       if (guide.rules.some(rule => rule.status === 'changed') || !await this.collectionRulesApproved(collectionId)) return
       for (const id of changed) {
@@ -1723,13 +1807,19 @@ export class MeridianKnowledge extends TypertRemoteService {
         if (document?.kind === 'source' && this.canOrganize(document)) await this.scheduleOrganization(id)
       }
     })
+    this.index.invalidateSearch()
     return inspection.status
   }
 
   private withLibrarianState(document: KnowledgeDocument): KnowledgeDocument {
-    return document.kind === 'wiki' && this.librarian.isWikiStale(document.collectionId, document.id)
-      ? { ...document, wikiNeedsReview: true }
-      : document
+    if (document.kind !== 'wiki') return document
+    const sources = this.index.get(document.id)?.sourceIds ?? []
+    const needsReview = this.librarian.isWikiStale(document.collectionId, document.id) || sources.some((id) => {
+      const source = this.index.get(id)?.document
+      return source === undefined || source.status !== 'ready' || source.error !== undefined
+        || this.librarian.isWikiStale(source.collectionId, id)
+    })
+    return needsReview ? { ...document, wikiNeedsReview: true } : document
   }
 
   private startLibrarianTimer(): void {
@@ -1827,7 +1917,8 @@ export class MeridianKnowledge extends TypertRemoteService {
     try {
       const result = await extractDocument(this.extractionRequest(previous.path, bytes, this.lifetime.signal))
       this.lifetime.signal.throwIfAborted()
-      const error = result.error ?? (result.truncated ? 'Extracted text was truncated at the configured document limit.' : undefined)
+      const error = [result.error, result.truncated ? 'Extracted text was truncated at the configured document limit.' : undefined]
+        .filter(Boolean).join(' ') || undefined
       return { ...previous, document: { ...document, status: result.status === 'ready' ? 'ready' : 'unsupported', excerpt: excerpt(result.text),
         ...(error === undefined ? {} : { error }) }, content: result.text }
     } catch (error) {
@@ -1906,7 +1997,7 @@ function ingestionPrompt(document: KnowledgeDocument, settlement: UploadIngestio
     '按原文分类，保留地区、年度、单位、适用条件和不确定性。只写有依据的信息，将未知项保留为待核实。',
     ...settlement.curateSource ? [
       '调用 knowledge_curate 保存当前资料 id 的草稿，附准确行号和逐字原文摘录。已有修订先读取并传入 revision。',
-      '发生求和、乘法或换算时提供明确单位和十进制校验。调用 knowledge_curate 的 complete 操作完成整编。按具体校验问题修正，无法解决则保存草稿并说明原因。',
+      '发生求和、乘法或换算时提供明确单位和十进制校验。修正草稿返回的校验问题，无法解决则保留草稿并说明原因。不要调用 complete，服务会在本轮结束后完成校验。',
     ] : [],
     ...settlement.visual === undefined ? [] : [
       `用 knowledge_read_upload_image 逐页查看以下图像页：${settlement.visual.source.pages.join('、')}。每页记录可读信息及页码。读不清的内容注明待核实；没有文字的页可说明为空白或图示。`,

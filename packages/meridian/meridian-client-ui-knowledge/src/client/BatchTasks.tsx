@@ -22,6 +22,7 @@ export function BatchTasks({ actions, pollMs, collectionId, choose, t }: PropsLo
   const [nextOffset, setNextOffset] = useState<number | null>(null)
   const [generation, setGeneration] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [retry, setRetry] = useState<{ id: KnowledgeBatchId; count: number } | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   useEffect(() => {
     let disposed = false
@@ -55,10 +56,16 @@ export function BatchTasks({ actions, pollMs, collectionId, choose, t }: PropsLo
         {batch.failuresTruncated && <p>{t('batchFailurePreview')}</p>}
         <Button disabled={busy || batch.running > 0 || batch.queued > 0 || batch.failed + batch.pending === 0} onClick={() => {
           setBusy(true)
-          void actions.retryBatch(batch.id).then(() => { setGeneration(value => value + 1) })
+          setRetry(null)
+          void actions.retryBatch(batch.id).then((count) => {
+            setRetry({ id: batch.id, count })
+            setGeneration(value => value + 1)
+          })
             .catch((error: unknown) => { setFailure(error instanceof Error ? error.message : String(error)) })
             .finally(() => { setBusy(false) })
         }}>{t('retryBatch')}</Button>
+        {retry?.id === batch.id && <p role="status">{retry.count === 0
+          ? t('batchNotRetried') : t('batchRetried', { count: String(retry.count) })}</p>}
       </section>)}
       <div className={css.actions}>
         {offset > 0 && <Button disabled={busy} onClick={() => { setOffset(0) }}>{t('latestBatches')}</Button>}

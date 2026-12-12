@@ -70,6 +70,45 @@ function questionTools(ctx: Context) {
 }
 
 describe('shared fiscal knowledge service', () => {
+  it('replays file slots across a restart without consuming the next file or duplicating a skip', async () => {
+    const paths = await fixture()
+    const { service, ctx } = await mount(paths)
+    const batch = await service.createUploadBatch({ collectionId: collection, totalFiles: 3, parallel: false })
+    const first = { collectionId: collection, batchId: batch.id, batchItemId: '1',
+      name: '第一份.txt', data: Buffer.from('样例甲').toString('base64') }
+    const saved = await service.upload(first)
+    expect(saved.disposition).toBe('added')
+    await ctx.fiber.dispose()
+    const next = (await mount(paths)).service
+    expect(await next.upload(first)).toEqual(saved)
+    await expect(next.upload({ ...first, name: '不同.txt' })).rejects.toThrow('different file')
+    const second = { ...first, batchItemId: '2' }
+    expect((await next.upload(second)).disposition).toBe('duplicate')
+    expect((await next.upload(second)).disposition).toBe('duplicate')
+    expect(next.batches({}).items[0]).toMatchObject({ uploadedFiles: 1, skippedFiles: 1, unfinishedUploads: 1 })
+    expect((await next.upload({ ...first, batchItemId: '3', data: Buffer.from('样例乙').toString('base64') })).disposition).toBe('added')
+    await next.finishUploadBatch(batch.id)
+    expect(await next.upload(first)).toEqual(saved)
+    expect(next.batches({}).items[0]).toMatchObject({ uploadedFiles: 2, skippedFiles: 1, unfinishedUploads: 0 })
+  })
+
+  it('validates direct Wiki amounts and invalidates cross-library previews on the first refresh', async () => {
+    const paths = await fixture()
+    await writeFile(paths.original, '差旅住宿每晚限额350元。')
+    const { service } = await mount(paths)
+    const source = service.search({ query: '', kind: 'source' }).items[0]!
+    const other = await service.createCollection({ name: '办事指引' })
+    const page = { collectionId: other.id, title: '差旅限额', sourceIds: [source.id] }
+    await expect(service.writeWiki({ ...page, content: '限额800元' })).rejects.toThrow('Wiki amount')
+    const wiki = await service.writeWiki({ ...page, content: '限额350元' })
+    expect(service.collectionTopics({ id: other.id }).items[0]).toMatchObject({ preview: { id: wiki.id } })
+    await writeFile(paths.original, '差旅住宿每晚限额420元。')
+    await service.refresh()
+    expect((await service.read(wiki.id)).document.wikiNeedsReview).toBe(true)
+    expect(service.collectionTopics({ id: other.id }).items[0]).not.toHaveProperty('preview')
+    expect((await service.readCollectionIndex({ id: other.id })).content).toContain('待复核')
+  })
+
   it('keeps exact legacy sources readable and flags the Wiki when an original changes', async () => {
     const paths = await fixture()
     const imported = '---\n原文: originals/支出标准.txt\n---\n# 政策综述\n一份供核对的综述。\n'
@@ -825,11 +864,19 @@ describe('shared fiscal knowledge service', () => {
     }, new AbortController().signal)
     expect(host.attachSession).toHaveBeenCalledWith(result.sessionId)
     expect(tools.presentAs).toHaveBeenCalledWith('native')
-    expect(tools.restrict).toHaveBeenCalledWith({ allow: ['knowledge_read', 'knowledge_outline'] })
+    expect(tools.restrict).toHaveBeenCalledWith({ allow: ['knowledge_read', 'knowledge_outline', 'knowledge_search', 'knowledge_grep'] })
     const guard = tools.guard.mock.calls[0]![0]
     expect(guard({ name: 'knowledge_read', arguments: { id: source.id } })).toBeUndefined()
     expect(guard({ name: 'knowledge_outline', arguments: { id: wiki.id } })).toContain('source scope')
-    expect(guard({ name: 'knowledge_search', arguments: { query: '' } })).toContain('read-only knowledge tools')
+    expect(guard({ name: 'knowledge_search', arguments: { query: '' } })).toBeUndefined()
+    expect(guard({ name: 'knowledge_index', arguments: { collection_id: collection } })).toContain('read-only knowledge tools')
+    expect(host.service.searchForAgent({ query: '' }, result.sessionId)).toMatchObject({
+      total: 1, items: [{ id: source.id }], coverage: { documents: 1 },
+    })
+    const grep = await host.service.grepForAgent({ pattern: '.', regex: true }, new AbortController().signal, result.sessionId)
+    expect(grep.coverage.documents).toBe(1)
+    expect(grep.items.every(hit => hit.id === source.id)).toBe(true)
+    await expect(host.service.readForAgent(wiki.id, result.sessionId)).rejects.toThrow('source scope')
     expect(guard({ name: 'knowledge_write_wiki', arguments: {} })).toContain('read-only knowledge tools')
     expect((await host.service.readForAgent(source.id, result.sessionId)).backlinks).toEqual([])
     expect((await host.service.readForAgent(source.id, undefined)).backlinks).toEqual([expect.objectContaining({ id: wiki.id })])

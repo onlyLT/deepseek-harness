@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { unsupportedAmount, wholeFigures } from './amount-evidence.ts'
 import { curationVersion } from './curation.ts'
 import type { IndexedKnowledge } from './library-index.ts'
 import { knowledgeLocation, knowledgeReferences } from './markdown.ts'
@@ -119,7 +120,7 @@ export function topicWikiPrompt(task: TopicWikiTask): string {
     task.previous === undefined ? '为该主题建立 Wiki。' : `先读取现有主题页 ${task.id} 的相关内容，保留仍有依据的结论和来源。`,
     '按适用范围、时间和依据组织正文。说明冲突及待核实事项。覆盖不完整时说明已经读取的范围。',
     '调用 knowledge_stage_topic_wiki 保存完整 Markdown 草稿。每项实质结论附上〔1〕形式的出处序号，对应 evidence 数组中从 1 开始的位置。每条引文填写实际读取的原文 ID、行号、准确引文和已有的 PDF 页码。',
-    '用出处序号引用证据。系统根据通过核对的证据生成原文链接。',
+    '金额、比例和计量单位应与紧随其后的出处一致。系统根据通过核对的证据生成原文链接。',
     `原件 ${JSON.stringify(sources)}`,
     ...(task.instruction?.trim() ? [`本次要求 ${task.instruction.trim()}`] : []),
   ].join('\n')
@@ -152,8 +153,10 @@ function confirmEvidence(task: TopicWikiTask, id: KnowledgeId, line: number, end
   const excerpt = lines.slice(line - 1, endLine).join('\n')
   let quoteOffset = excerpt.indexOf(quote)
   const read = task.reads.get(id) ?? []
-  while (quoteOffset >= 0 && !read.some(window => window.start <= lineStart + quoteOffset
-    && window.end >= lineStart + quoteOffset + quote.length)) quoteOffset = excerpt.indexOf(quote, quoteOffset + 1)
+  while (quoteOffset >= 0 && (!wholeFigures(excerpt, quoteOffset, quote) || !read.some(window =>
+    window.start <= lineStart + quoteOffset && window.end >= lineStart + quoteOffset + quote.length))) {
+    quoteOffset = excerpt.indexOf(quote, quoteOffset + 1)
+  }
   if (quoteOffset < 0) throw new Error(`The excerpt must match a source window already read in this task: ${id}`)
   const start = lineStart + quoteOffset
   const firstPage = knowledgeLocation(source, start, 0).page
@@ -166,6 +169,32 @@ function confirmEvidence(task: TopicWikiTask, id: KnowledgeId, line: number, end
 const readTools = ['knowledge_read', 'knowledge_outline']
 const guideTool = 'knowledge_open'
 const stageTool = 'knowledge_stage_topic_wiki'
+
+function checkAmounts(title: string, body: string, evidence: readonly TopicEvidence[]): void {
+  const check = (text: string, quotes: readonly string[]) => {
+    const unmatched = unsupportedAmount(text, quotes)
+    if (unmatched !== undefined) throw new Error('Cite matching amounts and units immediately after the claim: ' + unmatched)
+  }
+  check(title, evidence.map(item => item.quote))
+  // Only the year in a complete document number is exempt from evidence numbering.
+  const content = body.replaceAll(/〔[0-9０-９]{4}〕(?=\s*第?\s*[0-9０-９]+\s*号)/gu, '')
+  const cited = new Set<number>()
+  let start = 0
+  for (const group of content.matchAll(/〔[1-9]\d*〕(?:[ \t、,，]*〔[1-9]\d*〕)*/gu)) {
+    const quotes: string[] = []
+    for (const marker of group[0].matchAll(/〔([1-9]\d*)〕/gu)) {
+      const index = Number(marker[1]) - 1
+      const item = evidence[index]
+      if (!item) throw new Error('Reference every evidence item by its one-based number using 〔1〕 markers.')
+      cited.add(index)
+      quotes.push(item.quote)
+    }
+    check(content.slice(start, group.index), quotes)
+    start = group.index + group[0].length
+  }
+  if (cited.size !== evidence.length) throw new Error('Reference every evidence item by its one-based number using 〔1〕 markers.')
+  check(content.slice(start), [])
+}
 
 /**
  * Restrict the Agent to selected topic reads and a staged Wiki revision with observed evidence.
@@ -223,12 +252,9 @@ export function composeTopicWiki(ctx: Context, task: TopicWikiTask, limits: { ma
       if (cited.length === 0 || cited.length > limits.maxEvidence) throw new Error('Provide evidence within the configured citation limit.')
       if (knowledgeReferences(body, false).length > 0) throw new Error('Use numbered evidence markers in the topic body. The library supplies original links.')
       if (task.previous !== undefined && !task.reads.has(task.id)) throw new Error('Read the existing topic Wiki before staging its revision.')
-      const markers = new Set([...body.matchAll(/〔([1-9]\d*)〕/gu)].map(match => Number(match[1])))
-      if (markers.size !== cited.length || [...markers].some(index => index > cited.length)) {
-        throw new Error('Reference every evidence item by its one-based number using 〔1〕 markers.')
-      }
       const evidence = cited.map(item => confirmEvidence(task, brandString<KnowledgeId>(item.id),
         item.line, item.end_line, item.quote, item.page))
+      checkAmounts(title, body, evidence)
       if (task.previous?.record.sourceIds.some(id => !evidence.some(item => item.id === id))) {
         throw new Error('Retain evidence for the existing topic sources in this revision.')
       }

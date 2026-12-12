@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { KnowledgeIndex, scanKnowledgeRoots, type IndexedKnowledge } from '../src/library-index.ts'
-import type { CollectionId, KnowledgeGrepResult, KnowledgeId, KnowledgeSort } from '../src/types.ts'
+import { policyNumberTerm } from '../src/search-terms.ts'
+import type { CollectionId, KnowledgeGrepResult, KnowledgeId, KnowledgeSearch, KnowledgeSort } from '../src/types.ts'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -98,6 +99,121 @@ describe('shared knowledge source index', () => {
     expect(index.search({ query: '没有这个词', extension: 'md' }).outcome).toBe('no_match')
   })
 
+  it('ranks nearby Chinese terms and returns their passage below the YAML metadata', () => {
+    const index = new KnowledgeIndex(10, 10)
+    const distant = record('a', '甲.md', '出差住宿费\n' + '示例附页。\n'.repeat(80) + '另定办公费限额。')
+    const close = record('b', '乙.md', '---\ntags: 出差住宿费限额\n---\n出差\n' + '附表\n'.repeat(100)
+      + '## Page 5\n出差人员住宿费每晚限额为350元。')
+    const incomplete = record('c', '丙.md', '出差人员住宿费另定。餐费按限期和总额执行。')
+    const raw = record('d', '丁.md', '住宿费按标准执行。')
+    index.replace([distant, close, incomplete, raw])
+    for (const query of ['出差住宿费限额', '出差住宿费限额是多少？', '出差 住宿费 限额']) {
+      const result = index.search({ query })
+      expect(result.items.map(item => item.id)).toEqual(['b', 'a'])
+      expect(result.items[0]?.match).toMatchObject({ line: 106, column: 1, page: 5 })
+      expect(result.items[0]?.match?.excerpt).toContain('住宿费每晚限额为350元')
+    }
+    expect(index.search({ query: '出差住宿费限额', mode: 'phrase' }).items.map(hit => hit.id)).toEqual(['b'])
+    expect(index.search({ query: '出差住宿费限额', mode: 'phrase' }).items[0]?.match).toBeUndefined()
+    expect(index.search({ query: '出差住宿费限额 其他', mode: 'any' }).items.map(hit => hit.id)).toEqual(['b', 'a'])
+    expect(index.search({ query: '出差住宿费限额', field: 'title' }).total).toBe(0)
+    expect(index.search({ query: '出差住酒店每晚能报多少钱？' }).items.map(hit => hit.id)).toEqual(['b'])
+    expect(index.search({ query: '出差住酒店每晚能报多少钱？', mode: 'phrase' }).total).toBe(0)
+    expect(index.search({ query: '多少钱' }).total).toBe(0)
+    index.upsert(record('d', '丁.md', 'Cafe\u0301 金额'))
+    expect(index.search({ query: '金额' }).items[0]?.match).toMatchObject({ line: 1, column: 7 })
+  })
+
+  it('keeps inferred terms together while allowing explicit terms to match across fields', () => {
+    const index = new KnowledgeIndex(10, 10)
+    const source = record('source', '原件.md', '---\ntags: 年度\n---\n适用范围另定。')
+    index.replace([{ ...source, document: { ...source.document, tags: ['年度'] } }])
+    expect(index.search({ query: '适用年度' }).total).toBe(0)
+    expect(index.search({ query: '适用 年度' }).total).toBe(1)
+  })
+
+  it('matches year-bracket variants and requires the other terms even when a published number matches', () => {
+    const index = new KnowledgeIndex(10, 10)
+    const raw = record('raw', '原始规则.md', '依据示例财〔2099〕17号\n' + '示例正文。\n'.repeat(100) + '规定住宿费限额。')
+    const wrong = record('wrong', '旧规则.md', '示例财〔2099〕18号，规定住宿费。')
+    const policy = record('policy', '政策原文.md', '住宿费按附表执行。')
+    const unrelated = record('other', '相关文件.md', '补助费按附表执行。')
+    index.replace([raw, wrong, policy, unrelated])
+    const ids = new Set([policy.document.id, unrelated.document.id])
+    for (const query of ['示例财[2099]17号 住宿费', '住宿费 示例财（２０９９）１７号', '示例财【2099】17号住宿费',
+      '示例财[2099]17号，住宿费', '住宿费+示例财〔2099〕17号']) {
+      const request = { query }
+      expect(policyNumberTerm(query)).toMatch(/^示例财.*号$/u)
+      expect(index.search(request).items.map(hit => hit.id)).toEqual(['raw'])
+      expect(index.search(request).items[0]?.match?.line).toBe(102)
+      expect(index.search(request, undefined, undefined, ids).items.map(hit => hit.id)).toEqual(['policy', 'raw'])
+      expect(index.graph(request, ids).nodes.map(node => node.id)).toEqual(['policy', 'raw'])
+    }
+    expect(policyNumberTerm('示例财 【２０９９】 １７号 住宿费')).toBe('示例财 【２０９９】 １７号')
+    expect(policyNumberTerm('示例财[2099]17号 住宿费', 'phrase')).toBe('示例财[2099]17号 住宿费')
+    expect(index.search({ query: '示例财[2099]17号 住宿费', mode: 'phrase' }).total).toBe(0)
+    expect(index.search({ query: '示例财[2099]17号 住宿费', field: 'title' }, undefined, undefined, ids).total).toBe(0)
+    index.upsert(record('other-title', '示例财〔2099〕17号住宿费摘要.md', '附录'))
+    expect(index.search({ query: '示例财[2099]17号 住宿费' }, undefined, undefined, ids).items[0]?.id).toBe('policy')
+  })
+
+  it('applies review and status before sorting and pagination, expiring cursors after review changes', () => {
+    const index = new KnowledgeIndex(10, 10)
+    const old = record('old', 'A限额.md', '限额摘要')
+    const source = record('source', 'B原件.pdf', '住宿费每晚限额')
+    const unavailable = record('bad', 'C限额.pdf', '')
+    index.replace([old, source, { ...unavailable, document: { ...unavailable.document, status: 'unparsed' } }])
+    const stale = new Set([old.document.id])
+    const search = (request: KnowledgeSearch) => index.search(request, undefined, undefined, undefined, id => stale.has(id))
+    const request = { query: '限额', status: 'ready' as const, limit: 1 }
+    const first = search(request)
+    expect(first).toMatchObject({ total: 2, coverage: { documents: 2, unparsed: 0 }, items: [{ id: 'source' }] })
+    expect(search({ ...request, cursor: first.nextCursor! }).items).toMatchObject([{ id: 'old', wikiNeedsReview: true }])
+    expect(search({ ...request, sort: 'title_asc' }).items[0]?.id).toBe('old')
+    expect(() => search({ ...request, status: 'failed', cursor: first.nextCursor! })).toThrow('another query')
+    stale.clear()
+    index.invalidateSearch()
+    expect(() => search({ ...request, cursor: first.nextCursor! })).toThrow('expired')
+    expect(search(request).items[0]?.id).toBe('old')
+  })
+
+  it('limits hits, grep scans, coverage and continuations to the selected documents', async () => {
+    const index = new KnowledgeIndex(10, 10)
+    const records = ['a', 'b', 'c'].map(id => record(id, `${id}.md`, '住宿费'))
+    index.replace(records)
+    const selected = new Set(['b', 'c'] as KnowledgeId[])
+    const request = { query: '住宿费', limit: 1 }
+    const first = index.search(request, undefined, undefined, undefined, undefined, selected)
+    expect(first).toMatchObject({ total: 2, coverage: { documents: 2 }, items: [{ id: 'b' }] })
+    expect(() => index.search({ ...request, cursor: first.nextCursor! })).toThrow('another query')
+    expect(index.search(request, undefined, undefined, undefined, undefined, new Set())).toMatchObject({
+      total: 0, coverage: { documents: 0 }, items: [] })
+    const grep = { pattern: '住宿费', limit: 1 }
+    const bounds = { maxBytes: 12_000, scanLines: 100, contextLines: 5, patternCharacters: 512 }
+    const page = await index.grep(grep, bounds, signal(), selected)
+    expect(page).toMatchObject({ items: [{ id: 'b' }], scannedLines: 1, coverage: { documents: 2 } })
+    const next = { ...grep, cursor: page.nextCursor! }
+    await expect(index.grep(next, bounds, signal())).rejects.toThrow('another query')
+    expect((await index.grep(next, bounds, signal(), new Set([...selected].reverse()))).items).toMatchObject([{ id: 'c' }])
+  })
+
+  it('resolves explicit Wiki identities and recomputes links when a name appears or an original disappears', () => {
+    const index = new KnowledgeIndex(10, 10)
+    const original = record('original', '原件.pdf', '', 'other' as CollectionId)
+    const page = { ...record('wiki', '专题.md', '[[original]] [[补充]]'), sourceIds: [original.document.id] }
+    index.replace([original, page])
+    expect(index.read(page.document.id)).toMatchObject({ links: [{ id: 'original' }], unresolvedLinks: ['补充'] })
+    const extra = record('extra', '补充.md', '[[wiki|返回]]')
+    index.upsert(extra)
+    expect(index.read(page.document.id)).toMatchObject({ unresolvedLinks: [], referenceIssues: [], backlinks: [{ id: 'extra' }] })
+    expect(index.referenceDiagnostics().size).toBe(0)
+    const renamed = record('extra', '已改名.md', '无引用')
+    index.upsert(renamed)
+    expect(index.read(page.document.id)).toMatchObject({ unresolvedLinks: ['补充'], backlinks: [] })
+    index.replace([page, record('decoy', 'original.md', '')])
+    expect(index.read(page.document.id)).toMatchObject({ links: [], unresolvedLinks: ['original', '补充'] })
+  })
+
   it('limits title search and its graph to titles or filenames', () => {
     const index = new KnowledgeIndex(10, 10)
     const named = record('named', 'sample/样例规程.md', '# 样例规程\n适用范围见正文。')
@@ -162,6 +278,9 @@ describe('shared knowledge source index', () => {
     const policies = new Set(['policy' as KnowledgeId])
     for (const request of [
       { query: '样例预算正文', mode: 'phrase' },
+      { query: '预算', mode: 'all' },
+      { query: '目标 预算', mode: 'any' },
+      { query: '预算 ab', mode: 'any' },
       { query: '目标轨迹 样例预算', mode: 'any' },
       { query: '目标轨迹 丙', mode: 'all' },
       { query: '目标轨迹 丙', mode: 'any' },

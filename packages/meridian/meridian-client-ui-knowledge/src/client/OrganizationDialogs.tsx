@@ -4,7 +4,7 @@ import { Button, Input, MarkdownText, Modal, Tag } from '@deepseek-ai/dsh-client
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
   CollectionId, KnowledgeCalculation, KnowledgeCollectionGuide, KnowledgeCuration, KnowledgeDocument, KnowledgeEvidence,
-  KnowledgeId,
+  KnowledgeCursor, KnowledgeId,
   KnowledgeIngestionLog,
 } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { KnowledgeFace } from './controller.ts'
@@ -60,6 +60,7 @@ export function CurationDialog({ document, actions, close, t, pollMs, embedded, 
   const [failure, setFailure] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [sources, setSources] = useState<readonly KnowledgeDocument[]>([document])
+  const [cursor, setCursor] = useState<KnowledgeCursor | null>(null)
   const [sourceId, setSourceId] = useState(document.id)
   const [line, setLine] = useState(1)
   const [endLine, setEndLine] = useState(1)
@@ -106,6 +107,12 @@ export function CurationDialog({ document, actions, close, t, pollMs, embedded, 
     try { await action() }
     catch (error) { if (alive.current) setFailure(error instanceof Error ? error.message : String(error)) }
     finally { if (alive.current) setBusy(false) }
+  }
+  async function findSources(next?: KnowledgeCursor): Promise<void> {
+    const result = await actions.searchSources(query, undefined, next)
+    if (!alive.current) return
+    setCursor(result.nextCursor ?? null)
+    setSources(current => [...new Map([...current, ...result.items].map(source => [source.id, source])).values()])
   }
   async function save(): Promise<void> {
     let value = await actions.saveCuration({ id: document.id,
@@ -182,9 +189,14 @@ export function CurationDialog({ document, actions, close, t, pollMs, embedded, 
         <pre className={css.sourceText}>{item.quote}</pre>{editing && <Button size="sm" disabled={busy} onClick={() => { setEvidence(current => current.filter((_, row) => row !== index)); setDirty(true) }}>{t('removeEvidence')}</Button>}
       </section>)}
       {editing && <>
-        <div className={css.actions}><Input aria-label={t('findEvidenceSource')} value={query} disabled={busy} onChange={(event) => { setQuery(event.target.value) }} /><Button disabled={busy} onClick={() => { void perform(async () => { const result = await actions.searchSources(query); if (alive.current) setSources(current => [...new Map([...current, ...result.items].map(source => [source.id, source])).values()]) }) }}>{t('searchAction')}</Button></div>
-        <label>{t('evidenceSource')}<select className={css.select} aria-label={t('evidenceSource')} value={sourceId} disabled={busy} onChange={(event) => { setSourceId(event.target.value as KnowledgeId) }}>{sources.map(source => <option value={source.id} key={source.id}>{source.title}</option>)}</select></label>
-        <div className={css.filters}><label>{t('startLine')}<Input type="number" min={1} value={line} disabled={busy} onChange={(event) => { setLine(Number(event.target.value)) }} aria-label={t('startLine')} /></label><label>{t('endLine')}<Input type="number" min={line} value={endLine} disabled={busy} onChange={(event) => { setEndLine(Number(event.target.value)) }} aria-label={t('endLine')} /></label></div>
+        <div className={css.actions}>
+          <Input aria-label={t('findEvidenceSource')} value={query} disabled={busy}
+            onChange={(event) => { setQuery(event.target.value); setCursor(null) }} />
+          <Button disabled={busy} onClick={() => { void perform(() => findSources()) }}>{t('searchAction')}</Button>
+          {cursor !== null && <Button disabled={busy} onClick={() => { void perform(() => findSources(cursor)) }}>{t('moreEvidenceSources')}</Button>}
+        </div>
+        <label>{t('evidenceSource')}<select className={css.select} aria-label={t('evidenceSource')} value={sourceId} disabled={busy} onChange={(event) => { setSourceId(event.target.value as KnowledgeId); setPreview(''); setQuote('') }}>{sources.map(source => <option value={source.id} key={source.id}>{source.title}</option>)}</select></label>
+        <div className={css.filters}><label>{t('startLine')}<Input type="number" min={1} value={line} disabled={busy} onChange={(event) => { setLine(Number(event.target.value)); setPreview('') }} aria-label={t('startLine')} /></label><label>{t('endLine')}<Input type="number" min={line} value={endLine} disabled={busy} onChange={(event) => { setEndLine(Number(event.target.value)); setPreview('') }} aria-label={t('endLine')} /></label></div>
         <Button disabled={busy} onClick={() => { void perform(async () => { const source = await actions.readSource(sourceId); if (alive.current) setPreview(source.content.split('\n').slice(Math.max(0, line - 3), endLine + 2).join('\n').slice(0, 12000)) }) }}>{t('previewSourceLines')}</Button>
         {preview !== '' && <pre className={css.rulePreview}>{preview}</pre>}
         <label>{t('verbatimQuote')}<textarea className={css.textarea} aria-label={t('verbatimQuote')} value={quote} disabled={busy} rows={3} onChange={(event) => { setQuote(event.target.value) }} /></label>

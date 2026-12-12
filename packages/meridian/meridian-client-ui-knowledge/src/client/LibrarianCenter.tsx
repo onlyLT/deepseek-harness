@@ -101,13 +101,14 @@ function LegacyPreview({ collectionId, load, select, t }: Localized & {
  * @param props - collection scope, maintenance and read actions, and localized copy.
  * @returns the librarian workspace.
  */
-export function LibrarianCenter({ collection, collections, actions, pickCollection, checkHealth, pollMs, t }: Localized & {
+export function LibrarianCenter({ collection, collections, actions, pickCollection, checkHealth, pollMs, maxSources, t }: Localized & {
   readonly collection: Collection | undefined
   readonly collections: readonly Collection[]
   readonly actions: Pick<KnowledgeFace, 'librarianStatus' | 'runLibrarian' | 'legacySourcePreview' | 'collectionTopics'
   | 'runTopicWiki' | 'searchSources' | 'select'>
   readonly pickCollection: (id: string) => void
   readonly checkHealth: () => void
+  readonly maxSources: number | undefined
   readonly pollMs: number
 }): ReactNode {
   const { librarianStatus, runLibrarian, legacySourcePreview, collectionTopics, runTopicWiki, searchSources, select } = actions
@@ -194,7 +195,7 @@ export function LibrarianCenter({ collection, collections, actions, pickCollecti
       </div>
       <div id={panel + '-topics'} hidden={expanded !== 'topics'}>
         {expanded === 'topics' && <TopicBrowser id={collection.id} load={collectionTopics} publish={runTopicWiki}
-          searchSources={searchSources} select={select} t={t} />}
+          searchSources={searchSources} select={select} maxSources={maxSources} t={t} />}
       </div>
       <div id={panel + '-preview'} hidden={expanded !== 'preview'}>
         {expanded === 'preview' && <LegacyPreview key={previewVersion} collectionId={collection.id} load={legacySourcePreview} select={select} t={t} />}

@@ -1,6 +1,7 @@
 /** Fiscal organization templates, exact decimal calculations and source-evidence validation. */
 import { createHash } from 'node:crypto'
 import Decimal from 'decimal.js'
+import { supportedCalculation, supportedStandard, unsupportedAmount, wholeFigures } from './amount-evidence.ts'
 import type { IndexedKnowledge } from './library-index.ts'
 import type {
   KnowledgeCollectionSettings, KnowledgeCuration, KnowledgeCurationIssue, KnowledgeCurationRecord, KnowledgeId, KnowledgeProfile,
@@ -52,7 +53,7 @@ export function curationVersion(record: IndexedKnowledge): string {
 
 /**
  * Validate a draft against its selected template and current, live evidence.
- * Arithmetic checks do not establish that operands, units or policy applicability are authoritative.
+ * Source-matched amounts and checked arithmetic do not establish policy applicability.
  * @param document - current annotated document.
  * @param record - current immutable curation revision, when present.
  * @param settings - approved template and tag vocabulary.
@@ -92,9 +93,13 @@ export function validateCuration(
     if (source === undefined) { issue('missing_source', 'evidence', `Source is not in the live library: ${evidence.id}`); continue }
     if (source.document.status !== 'ready' || source.document.error !== undefined) issue('source_coverage', 'evidence', `Source extraction or metadata needs verification: ${evidence.id}`)
     const lines = source.content.split('\n')
+    const excerpt = lines.slice(evidence.line - 1, evidence.endLine).join('\n')
+    let offset = excerpt.indexOf(evidence.quote)
+    while (offset >= 0 && !wholeFigures(excerpt, offset, evidence.quote)) offset = excerpt.indexOf(evidence.quote, offset + 1)
     if (!Number.isSafeInteger(evidence.line) || !Number.isSafeInteger(evidence.endLine) || evidence.line < 1
       || evidence.endLine < evidence.line || evidence.endLine > lines.length
-      || evidence.quote.trim() === '' || !lines.slice(evidence.line - 1, evidence.endLine).join('\n').includes(evidence.quote)) {
+      || evidence.quote.trim() === '' || evidence.quote.split('\n').length !== evidence.endLine - evidence.line + 1
+      || offset < 0) {
       issue('evidence_location', 'evidence', `The excerpt does not match the stated source lines: ${evidence.id}`)
     }
   }
@@ -102,6 +107,8 @@ export function validateCuration(
     const current = find(source.id)
     if (current === undefined || curationVersion(current) !== source.version) issue('source_changed', 'evidence', `Source changed or was removed: ${source.id}`)
   }
+  const quotes = record.evidence.map(item => item.quote)
+  const amounts = [...quotes]
   for (const calculation of record.calculations) {
     const numbers = [...calculation.operands, calculation.expected]
     if (calculation.operands.length === 0 || numbers.some(value => !/^-?\d{1,32}(?:\.\d{1,16})?$/u.test(value)) || calculation.unit.trim() === '') {
@@ -116,6 +123,20 @@ export function validateCuration(
     calculations.push({ label: calculation.label, actual: actual.toFixed(),
       expected: calculation.expected, unit: calculation.unit, passed })
     if (!passed) issue('arithmetic_mismatch', 'calculations', `The expected amount does not match the decimal calculation: ${calculation.label}`)
+    else if (settings.profile === 'standard' || settings.profile === 'project') {
+      if (supportedCalculation(calculation, quotes)) amounts.push(calculation.expected + calculation.unit)
+      else issue('operand_evidence', 'calculations', 'Cite the figures and units used in the calculation: ' + calculation.label)
+    }
+  }
+  const unit = values.get('unit')?.trim()
+  for (const field of record.fields) {
+    const unmatched = unsupportedAmount(field.value, amounts)
+    if (unmatched !== undefined) issue('amount_evidence', field.key, 'Cite the matching amount and unit: ' + unmatched)
+    else if (field.key === 'value' && unit && !supportedStandard(field.value, unit, amounts)) {
+      issue('amount_evidence', field.key, 'Cite the standard value with its matching unit and rate basis.')
+    } else if (field.key === 'authorityAmount' && /^[\d.,+\- \t]+$/u.test(field.value.trim().normalize('NFKC'))) {
+      issue('amount_unit', field.key, 'Include the unit with the approved amount.')
+    }
   }
   return { id: document.document.id, state: record.state === 'organized' && issues.length > 0 ? 'draft'
     : record.state === 'reviewed' && issues.length > 0 ? 'pending_review' : record.state,

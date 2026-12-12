@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
-import type { CollectionId, KnowledgeGraph, KnowledgeGraphQuery, KnowledgeRead, KnowledgeSearchResult, KnowledgePurgePreview } from '@deepseek-ai/dsh-meridian-knowledge/types'
+import type { CollectionId, KnowledgeCursor, KnowledgeGraph, KnowledgeGraphQuery, KnowledgeRead, KnowledgeSearchResult, KnowledgePurgePreview } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import { KnowledgeController, PAGE_SIZE } from '../src/client/controller.ts'
 import { catalog, collectionId, detail, document, documentId, otherId, wiki } from './fixtures.client.ts'
 
@@ -33,6 +33,29 @@ function bench() {
 }
 
 describe('knowledge controller', () => {
+  it('uses exclusive page cursors, remembers previous requests and filters originals before paging', async () => {
+    const b = bench()
+    const query = '预算'
+    const first = { query, limit: PAGE_SIZE, offset: 0 }
+    const second = { query, cursor: 'page2' as KnowledgeCursor, limit: PAGE_SIZE }
+    const third = { query, cursor: 'page3' as KnowledgeCursor, limit: PAGE_SIZE }
+    for (const request of [first, second, third]) {
+      b.face.search(request)
+      await vi.waitFor(() => { expect(b.state().searching).toBe(false) })
+      expect(b.api.search).toHaveBeenLastCalledWith(request)
+    }
+    expect(b.state().previousPages).toEqual([first, second])
+    b.face.search(second)
+    expect(b.state().previousPages).toEqual([first])
+    b.face.search(first)
+    expect(b.state().previousPages).toEqual([])
+    await b.face.searchSources(query, collectionId, second.cursor)
+    expect(b.api.search).toHaveBeenLastCalledWith({
+      query, cursor: second.cursor, limit: 20, mode: 'any', status: 'ready', kind: 'source', collectionId,
+    })
+    b.controller.dispose()
+  })
+
   it('defers document searches while browsing a different collection in the librarian', async () => {
     const b = bench()
     b.face.setView('list')

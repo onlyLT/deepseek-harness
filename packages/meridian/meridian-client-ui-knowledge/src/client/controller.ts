@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-meridian-knowledge/remote'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {
-  CollectionId, KnowledgeCatalog, KnowledgeClassification, KnowledgeCollectionCreate,
+  CollectionId, KnowledgeCatalog, KnowledgeCursor, KnowledgeClassification, KnowledgeCollectionCreate,
   KnowledgeGraph, KnowledgeGraphQuery, KnowledgeId, KnowledgeRead,
   KnowledgeLocation, KnowledgeSearch, KnowledgeSearchResult, KnowledgeTrash, KnowledgeUpload, KnowledgeWikiRun,
   KnowledgeCollectionGuide, KnowledgeCollectionSettings, KnowledgeCuration, KnowledgeCurationDraft, KnowledgeCurationReview,
@@ -65,7 +65,7 @@ export interface KnowledgeState {
   readonly failure: string | null
   readonly trash: KnowledgeTrash | null
   readonly trashLoading: boolean
-  readonly pageOffsets: readonly number[]
+  readonly previousPages: readonly KnowledgeSearch[]
 }
 
 /** Plain callbacks and one private observable bound to the page by Slots. */
@@ -122,7 +122,7 @@ export interface KnowledgeFace {
     records: readonly { revision: string; state: string; note: string; updatedAt: string }[]
     nextRevision: string | null
   }>
-  readonly searchSources: (query: string, collectionId?: CollectionId) => Promise<KnowledgeSearchResult>
+  readonly searchSources: (query: string, collectionId?: CollectionId, cursor?: KnowledgeCursor) => Promise<KnowledgeSearchResult>
   readonly readSource: (id: KnowledgeId) => Promise<KnowledgeRead>
   readonly organize: (id: KnowledgeId) => Promise<void>
   readonly readTaskLog: (id: KnowledgeId, offset?: number) => Promise<KnowledgeIngestionLog>
@@ -133,7 +133,7 @@ export interface KnowledgeFace {
     nextOffset: number | null
   }>
   readonly organizationTasks: (request: KnowledgeOrganizationQuery) => Promise<KnowledgeOrganizationPage>
-  readonly retryBatch: (id: KnowledgeBatchId) => Promise<void>
+  readonly retryBatch: (id: KnowledgeBatchId) => Promise<number>
   readonly openTask: (id: NonNullable<KnowledgeIngestion['sessionId']>) => void
 }
 
@@ -151,7 +151,7 @@ export class KnowledgeController {
     result: emptyResult, searching: false, searchFailure: null, selectedId: null, location: null, detail: null,
     reading: false,
     graph: null, graphLoading: false, graphFocus: null, graphOptions: {}, graphFailure: null,
-    busy: false, failure: null, trash: null, trashLoading: false, pageOffsets: [],
+    busy: false, failure: null, trash: null, trashLoading: false, previousPages: [],
   })
   private disposed = false
   private progressTimer: ReturnType<typeof setTimeout> | undefined
@@ -213,11 +213,11 @@ export class KnowledgeController {
         clearTimeout(this.progressTimer)
         this.progressTimer = undefined
         this.patch({ request: { ...request, offset: 0 }, result: emptyResult,
-          searching: this.view !== 'graph' && this.view !== 'librarian', pageOffsets: [] })
+          searching: this.view !== 'graph' && this.view !== 'librarian', previousPages: [] })
       }),
       deleteCollection: id => this.mutate(async () => {
         valueOf(await this.ctx.remote.meridianKnowledge.deleteCollection(id))
-        const { request } = this.store.getSnapshot()
+        const { cursor: _cursor, ...request } = this.store.getSnapshot().request
         this.resetScope(request.collectionId === id ? { query: '', offset: 0, limit: PAGE_SIZE } : { ...request, offset: 0 })
       }),
       loadTrash: () => { void this.loadTrash() },
@@ -248,7 +248,11 @@ export class KnowledgeController {
       }),
       uploadDocument: async (request) => {
         let result: KnowledgeUploadResult | null = null
-        const ok = await this.mutate(async () => { result = valueOf(await this.ctx.remote.meridianKnowledge.upload(request)) })
+        const ok = await this.mutate(async () => {
+          result = valueOf(await this.ctx.remote.meridianKnowledge.upload(request))
+        }, request.batchId === undefined)
+        const failure = this.store.getSnapshot().failure
+        if (!ok && request.batchId !== undefined && failure !== null) throw new Error(failure)
         return ok ? result : null
       },
       parse: (id) => { void this.mutate(async () => {
@@ -292,18 +296,23 @@ export class KnowledgeController {
       curationHistory: async (id, revision) => valueOf(await this.ctx.remote.meridianKnowledge.curationHistory({
         id, limit: 10, ...(revision === undefined ? {} : { revision }),
       })),
-      searchSources: async (query, collectionId) => valueOf(await this.ctx.remote.meridianKnowledge.search({ query, limit: 20, mode: 'any',
-        ...(collectionId === undefined ? {} : { collectionId, kind: 'source' }) })),
+      searchSources: async (query, collectionId, cursor) => valueOf(await this.ctx.remote.meridianKnowledge.search({
+        query, limit: 20, mode: 'any', status: 'ready', kind: 'source',
+        ...(cursor === undefined ? {} : { cursor }), ...(collectionId === undefined ? {} : { collectionId }),
+      })),
       readSource: async id => valueOf(await this.ctx.remote.meridianKnowledge.read(id)),
       organize: id => this.writeOrganization(async () => { valueOf(await this.ctx.remote.meridianKnowledge.organize(id)) }),
       readTaskLog: async (id, offset) => valueOf(await this.ctx.remote.meridianKnowledge.ingestionLog({
         id, ...(offset === undefined ? {} : { offset }),
       })),
       createUploadBatch: async request => valueOf(await this.ctx.remote.meridianKnowledge.createUploadBatch(request)),
-      finishUploadBatch: async (id) => { valueOf(await this.ctx.remote.meridianKnowledge.finishUploadBatch(id)) },
+      finishUploadBatch: async (id) => {
+        valueOf(await this.ctx.remote.meridianKnowledge.finishUploadBatch(id))
+        this.refresh()
+      },
       listBatches: async request => valueOf(await this.ctx.remote.meridianKnowledge.batches(request)),
       organizationTasks: async request => valueOf(await this.ctx.remote.meridianKnowledge.organizationTasks(request)),
-      retryBatch: id => this.writeOrganization(async () => { valueOf(await this.ctx.remote.meridianKnowledge.retryBatch(id)) }),
+      retryBatch: id => this.writeOrganization(async () => valueOf(await this.ctx.remote.meridianKnowledge.retryBatch(id))),
       openTask: (id) =>{  this.ctx.uiWorkspace.openSession(id) },
     }
   }
@@ -366,7 +375,8 @@ export class KnowledgeController {
     const generation = ++this.searchGeneration
     clearTimeout(this.progressTimer)
     this.progressTimer = undefined
-    const normalized = { ...request, limit: PAGE_SIZE, offset: request.offset ?? 0 }
+    const { offset, ...query } = request
+    const normalized: KnowledgeSearch = { ...query, limit: PAGE_SIZE, ...(query.cursor === undefined ? { offset: offset ?? 0 } : {}) }
     const current = this.store.getSnapshot()
     const searchChanged = !isSameSearch(normalized, current.request)
     const collectionChanged = normalized.collectionId !== current.request.collectionId
@@ -376,7 +386,7 @@ export class KnowledgeController {
       this.listStale ||= searchChanged
       this.patch({
         request: normalized, searching: false,
-        ...(searchChanged ? { result: emptyResult, searchFailure: null, pageOffsets: [] } : {}),
+        ...(searchChanged ? { result: emptyResult, searchFailure: null, previousPages: [] } : {}),
         ...(focusChanged ? { graphFocus: null } : {}),
         ...(collectionChanged ? { graph: null } : {}),
       })
@@ -384,12 +394,15 @@ export class KnowledgeController {
       return
     }
     this.listStale = false
-    let pageOffsets = [...current.pageOffsets]
-    if (normalized.offset === 0) pageOffsets = []
-    else if (normalized.offset === pageOffsets.at(-1)) pageOffsets.pop()
-    else if (normalized.offset !== (current.request.offset ?? 0)) pageOffsets.push(current.request.offset ?? 0)
+    const previous = current.previousPages.at(-1)
+    let previousPages = current.previousPages
+    if (normalized.offset === 0) previousPages = []
+    else if (searchChanged && previous !== undefined && isSameSearch(previous, normalized)) previousPages = previousPages.slice(0, -1)
+    else if (searchChanged && isSameGraphSearch(normalized, current.request) && normalized.sort === current.request.sort) {
+      previousPages = [...previousPages, current.request]
+    }
     this.patch({
-      request: normalized, searching: !polling, searchFailure: null, pageOffsets,
+      request: normalized, searching: !polling, searchFailure: null, previousPages,
       ...(searchChanged ? { result: emptyResult } : {}),
       ...(focusChanged ? { graphFocus: null } : {}),
       ...(collectionChanged ? { graph: null, graphFailure: null } : {}),
@@ -422,7 +435,7 @@ export class KnowledgeController {
     this.clearDetail()
     this.graphPendingKey = null
     this.listStale = true
-    this.patch({ request, result: emptyResult, searching: this.view !== 'graph' && this.view !== 'librarian', searchFailure: null, pageOffsets: [],
+    this.patch({ request, result: emptyResult, searching: this.view !== 'graph' && this.view !== 'librarian', searchFailure: null, previousPages: [],
       graph: null, graphLoading: false, graphFocus: null, graphFailure: null,
       ...(catalog === undefined ? {} : { catalog, status: 'ready' }) })
   }
@@ -532,12 +545,12 @@ export class KnowledgeController {
     }
   }
 
-  private async mutate(operation: () => Promise<void>): Promise<boolean> {
+  private async mutate(operation: () => Promise<void>, refresh = true): Promise<boolean> {
     if (this.disposed || this.store.getSnapshot().busy) return false
     this.patch({ busy: true, failure: null })
     try {
       await operation()
-      this.refresh()
+      if (refresh) this.refresh()
       return true
     } catch (error) { this.fail(error); return false }
     finally { this.patch({ busy: false }) }

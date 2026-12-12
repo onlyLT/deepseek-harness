@@ -33,7 +33,7 @@ function bench(overrides: Partial<KnowledgeState> = {}) {
     status: 'ready', catalog, request: { query: '', offset: 0, limit: 40 },
     result: { items: [document, wiki], total: 2 }, searching: false, searchFailure: null, selectedId: null, location: null, detail: null,
     reading: false, graph: null, graphLoading: false, graphFocus: null, graphOptions: {}, graphFailure: null, busy: false, failure: null,
-    trash: null, trashLoading: false, pageOffsets: [], ...overrides,
+    trash: null, trashLoading: false, previousPages: [], ...overrides,
   })
   const callbacks = {
     ensure: vi.fn(), refresh: vi.fn(), search: vi.fn(), select: vi.fn(), closeDetail: vi.fn(),
@@ -63,7 +63,8 @@ function bench(overrides: Partial<KnowledgeState> = {}) {
     loadCuration: vi.fn(async (): Promise<KnowledgeCuration> => ({ id: documentId, state: 'unorganized', record: null, issues: [], calculations: [], duplicateCandidates: [] })),
     readTaskLog: vi.fn(async (): Promise<KnowledgeIngestionLog> => ({ ingestion: null, entries: [{ sequence: 1, time: 0, kind: 'message', text: '后台读取原文完成', truncated: false }], nextOffset: null })),
     curationHistory: vi.fn(async () => ({ records: [{ revision: 'revision-one', state: 'organized', note: '整编历史备注', updatedAt: new Date(0).toISOString() }], nextRevision: null })),
-    listBatches: vi.fn(async () => ({ items: [], nextOffset: null })), retryBatch: vi.fn(async () => {}),
+    listBatches: vi.fn<KnowledgePageProps['listBatches']>(async () => ({ items: [], nextOffset: null })),
+    retryBatch: vi.fn(async () => 0),
   }
   const props = { ...callbacks, t, useKnowledge: bindSnapshotSelector(state) } as unknown as KnowledgePageProps
   const view = render(<KnowledgePage {...props} />)
@@ -116,8 +117,10 @@ describe('knowledge page', () => {
     const topic: KnowledgeCollectionTopics = { view: 'topic', revision: overview.revision, offset: 0, nextOffset: null,
       topicId: 'budget', category: '部门预算', total: 2, items: [{ ...document, status: 'ready' }, wiki] }
     b.callbacks.collectionTopics.mockResolvedValueOnce(overview).mockResolvedValue(topic)
-    b.callbacks.searchSources.mockResolvedValueOnce({ total: 1, items: [{ ...document, id: crossCategoryId, status: 'ready',
-      title: '跨主题原件', category: '其他主题' }] })
+    const cursor = 'eligible-page' as KnowledgeCursor
+    b.callbacks.searchSources.mockResolvedValueOnce({ total: 21, items: Array.from({ length: 20 }, () => document), nextCursor: cursor })
+      .mockResolvedValueOnce({ total: 21, items: [{ ...document, id: crossCategoryId, status: 'ready',
+        title: '跨主题原件', category: '其他主题' }] })
     const publication = Promise.withResolvers<KnowledgeTopicWikiResult>()
     b.callbacks.runTopicWiki.mockReturnValueOnce(publication.promise)
     fireEvent.click(screen.getByRole('button', { name: '图书管理员' }))
@@ -134,6 +137,8 @@ describe('knowledge page', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: '查找依据资料' }), { target: { value: '跨主题' } })
     fireEvent.click(screen.getByRole('button', { name: zh.searchAction }))
     expect(b.callbacks.searchSources).toHaveBeenCalledWith('跨主题', collectionId)
+    fireEvent.click(await screen.findByRole('button', { name: '下一页原件' }))
+    expect(b.callbacks.searchSources).toHaveBeenLastCalledWith('跨主题', collectionId, cursor)
     fireEvent.click(await screen.findByRole('checkbox', { name: '跨主题原件' }))
     fireEvent.click(update)
     expect(b.callbacks.runTopicWiki).toHaveBeenCalledWith({ collectionId, category: '部门预算',
@@ -349,6 +354,41 @@ describe('knowledge page', () => {
     expect(screen.getByRole('dialog', { name: '上传原始资料' })).toBeTruthy()
   })
 
+  it('fixes a question to the displayed result IDs and shows the configured limit before submission', async () => {
+    const b = bench({ catalog: { ...catalog, maxWikiSources: 1 }, request: { query: '预算', collectionId } })
+    expect(b.callbacks.organizationTasks).toHaveBeenCalledWith({ collectionId, limit: 1 })
+    fireEvent.click(screen.getByRole('button', { name: '问本页前 1 份' }))
+    expect(screen.getByText('「政策库」共 2 份检索结果，本次仅使用以下 1 份')).toBeTruthy()
+    expect(screen.getByText(zh.askEvidenceWarning)).toBeTruthy()
+    act(() => { b.state.set({ ...b.state.getSnapshot(), result: { items: [wiki], total: 1 } }) })
+    fireEvent.change(screen.getByLabelText('你的问题'), { target: { value: '依据何在？' } })
+    fireEvent.click(screen.getByRole('button', { name: '开始提问' }))
+    expect(b.callbacks.askKnowledge).toHaveBeenCalledWith({ question: '依据何在？', collectionId, documentIds: [documentId] })
+    await waitFor(() => { expect(screen.queryByRole('button', { name: '开始提问' })).toBeNull() })
+    fireEvent.click(screen.getByRole('button', { name: '问本次结果' }))
+    expect(screen.getByText('「政策库」共 1 份检索结果，本次仅使用以下 1 份')).toBeTruthy()
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 预算编制' }))
+    act(() => { b.state.set({ ...b.state.getSnapshot(), result: { items: [document], total: 1 } }) })
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 支出标准' }))
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '问所选资料' }).disabled).toBe(true)
+    expect(screen.getByRole('alert').textContent).toContain('最多使用 1 份')
+  })
+
+  it('uses the issued continuation, goes back by the previous request and restarts an expired search', () => {
+    const cursor = 'page-two' as KnowledgeCursor
+    const first = { query: '绩效', collectionId, offset: 0 }
+    const second = { query: '绩效', collectionId, cursor }
+    const b = bench({ request: first, result: { items: [document], total: 2, nextCursor: cursor, nextOffset: 1 } })
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith(second)
+    act(() => { b.state.set({ ...b.state.getSnapshot(), request: second, previousPages: [first],
+      result: { items: [], total: 0 }, searchFailure: 'expired' }) })
+    fireEvent.click(screen.getByRole('button', { name: '上一页' }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith(first)
+    fireEvent.click(screen.getByRole('button', { name: '从首页重新检索' }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith(first)
+  })
+
   it('restarts sorted searches at the first page while retaining the active query and filters', () => {
     const b = bench({ request: { query: '预算', collectionId, kind: 'wiki', offset: 80, limit: 40, cursor: 'old-sort' as KnowledgeCursor } })
     const sort = screen.getByLabelText('排序方式')
@@ -449,8 +489,48 @@ describe('knowledge page', () => {
     expect(b.callbacks.createUploadBatch).toHaveBeenCalledWith({ collectionId, totalFiles: 2, parallel: true })
     expect(b.callbacks.finishUploadBatch).toHaveBeenCalledWith(batchId)
     expect(b.callbacks.uploadDocument.mock.calls).toEqual([
-      [{ collectionId, name: 'one.txt', data: 'aGVsbG8=', batchId }], [{ collectionId, name: 'two.md', data: 'd29ybGQ=', batchId }],
+      [{ collectionId, name: 'one.txt', data: 'aGVsbG8=', batchId, batchItemId: '1' }],
+      [{ collectionId, name: 'two.md', data: 'd29ybGQ=', batchId, batchItemId: '2' }],
     ])
+  })
+
+  it('skips oversize files, continues after a failed upload and retries only its original batch slot', async () => {
+    const b = bench()
+    b.callbacks.uploadDocument.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({
+      ...document, disposition: 'added', status: 'ready', error: 'Partial text',
+    })
+    fireEvent.click(screen.getByRole('button', { name: '上传资料' }))
+    const dialog = within(screen.getByRole('dialog', { name: '上传原始资料' }))
+    fireEvent.change(dialog.getByLabelText('选择文件'), { target: { files: [
+      new File(['a'.repeat(2048)], 'huge.pdf'), new File(['one'], 'one.txt'), new File(['two'], 'two.txt'),
+    ] } })
+    fireEvent.click(dialog.getByRole('button', { name: '上传并解析' }))
+    await dialog.findByText(/Partial text/u)
+    expect(dialog.getByRole('alert').textContent).toContain('huge.pdf')
+    expect(dialog.getByRole('alert').textContent).toContain('Offline')
+    expect(b.callbacks.createUploadBatch).toHaveBeenCalledWith({ collectionId, totalFiles: 2, parallel: true })
+    expect(b.callbacks.finishUploadBatch).not.toHaveBeenCalled()
+    fireEvent.click(dialog.getByRole('button', { name: '上传并解析' }))
+    await waitFor(() => { expect(b.callbacks.finishUploadBatch).toHaveBeenCalledWith(batchId) })
+    expect(b.callbacks.uploadDocument.mock.calls).toEqual([
+      [{ collectionId, name: 'one.txt', data: 'b25l', batchId, batchItemId: '2' }],
+      [{ collectionId, name: 'two.txt', data: 'dHdv', batchId, batchItemId: '3' }],
+      [{ collectionId, name: 'one.txt', data: 'b25l', batchId, batchItemId: '2' }],
+    ])
+  })
+
+  it('explains a batch retry that queued no documents', async () => {
+    const b = bench()
+    b.callbacks.listBatches.mockResolvedValue({ items: [{
+      id: batchId, collectionId, totalFiles: 1, uploadedFiles: 1, skippedFiles: 0, parallel: false, sealed: true,
+      createdAt: document.updatedAt, completed: 0, running: 0, queued: 0, failed: 1, pending: 0, unfinishedUploads: 0,
+      failures: [], failuresTruncated: true,
+    }], nextOffset: null })
+    fireEvent.click(screen.getByRole('button', { name: '整编中心' }))
+    fireEvent.click(await screen.findByText('上传批次与进度'))
+    fireEvent.click(await screen.findByRole('button', { name: '处理未完成项' }))
+    expect(await screen.findByText(zh.batchNotRetried)).toBeTruthy()
+    expect(b.callbacks.retryBatch).toHaveBeenCalledWith(batchId)
   })
 
   it('opens source and backlink actions, edits classification and starts a selected Wiki chat', async () => {
@@ -519,6 +599,25 @@ describe('knowledge page', () => {
     }
   })
 
+  it('flags stale Wiki text and opens only resolved originals with a matching excerpt', () => {
+    const original = { ...document, status: 'ready', error: 'truncated' } as const
+    const stale = { ...wiki, wikiNeedsReview: true } as const
+    const b = bench({ detail: { document: stale, links: [original], backlinks: [],
+      content: '# 测试\n\n## 原文证据\n\n〔1〕 [[policy-a]] 第 2 行\n\n    350 元\n\n〔2〕 [[unknown]] 第 1 行\n\n    500 元' },
+    result: { total: 2, items: [stale, original] } })
+    expect(screen.getByText(zh.wikiNeedsReview)).toBeTruthy()
+    expect(screen.getByText(zh.parseWarning)).toBeTruthy()
+    expect(screen.getByText(zh.wikiReviewHint)).toBeTruthy()
+    const location = { line: 2, endLine: 2, excerpt: '350 元' }
+    fireEvent.click(screen.getByRole('button', { name: '核对「支出标准」第 2 行' }))
+    expect(b.callbacks.select).toHaveBeenCalledWith(documentId, location)
+    act(() => { b.state.set({ ...b.state.getSnapshot(), location, detail: { ...detail, document: original, content: '说明\n限额 1350 元' } }) })
+    expect(screen.getByText(zh.evidenceUnavailable)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: zh.copyCitation })).toBeNull()
+    act(() => { b.state.set({ ...b.state.getSnapshot(), detail: { ...detail, document: original, content: '说明\n限额 350 元' } }) })
+    expect(screen.getByRole('button', { name: zh.copyCitation })).toBeTruthy()
+  })
+
   it('renders safe Markdown and presents extraction failures without hiding the original', () => {
     const b = bench({ detail: {
       document: wiki, content: '# 标准\n\n<script>alert(1)</script>\n\n[坏链接](javascript:alert(1))',
@@ -536,14 +635,28 @@ describe('knowledge page', () => {
     expect(b.callbacks.setView).toHaveBeenCalledWith('graph', documentId)
   })
 
+  it('distinguishes visual review from completed curation when a mixed PDF also has text', async () => {
+    const ingestion = { id: documentId, phase: 'completed', visual: true, updatedAt: document.updatedAt } as const
+    const mixed = { ...document, status: 'ready', error: 'Partial text' } as const
+    const b = bench({ selectedId: documentId, detail: { ...detail, document: mixed, ingestion },
+      result: { total: 1, items: [{ ...mixed, ingestion, curationState: 'unorganized' }] } })
+    expect(screen.getByText(zh.visualReview)).toBeTruthy()
+    expect(screen.getByText(zh.visualWikiHint)).toBeTruthy()
+    b.callbacks.organizationTasks.mockResolvedValue({ total: 1, nextOffset: null,
+      items: [{ document: mixed, ingestion, phase: 'pending', state: 'unorganized' }],
+      summary: { total: 1, pending: 1, organized: 0, queued: 0, running: 0, failed: 0, unavailable: 0, draft: 0, imported: 0 } })
+    fireEvent.click(screen.getByRole('button', { name: '整编中心' }))
+    expect(await screen.findByText(zh.visualReview)).toBeTruthy()
+  })
+
   it('shows the recognized-content Wiki for a visually organized source', () => {
     const image = { ...document, status: 'unsupported', curationState: 'unavailable',
       ingestion: { id: documentId, phase: 'completed', updatedAt: document.updatedAt } } as const
     bench({ catalog: { ...catalog, autoOrganizeUploads: true }, selectedId: documentId,
       detail: { ...detail, document: image, ingestion: image.ingestion },
       result: { items: [image, wiki], total: 2 } })
-    expect(screen.getByText('自动整编完成')).toBeTruthy()
-    expect(screen.getByText('已完成整编，识别内容可在关联的 Wiki 中检索。')).toBeTruthy()
+    expect(screen.getByText('图像识别待复核')).toBeTruthy()
+    expect(screen.getByText(zh.visualWikiHint)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '上传资料' }))
     const dialog = within(screen.getByRole('dialog', { name: '上传原始资料' }))
     expect(dialog.getByRole('button', { name: '上传并整编' })).toBeTruthy()

@@ -865,6 +865,8 @@ it('sends an uploaded image to the vision route and indexes its linked Wiki', as
   await upload.getByLabel('选择文件', { exact: true }).setInputFiles({ name: '图表原件.png', mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') })
   await upload.getByRole('button', { name: '上传并整编', exact: true }).click()
+  await upload.getByRole('status').getByText('已收录「图表原件.png」', { exact: false }).waitFor()
+  await upload.getByRole('button', { name: '取消', exact: true }).last().click()
   await upload.waitFor({ state: 'hidden' })
 
   const source = host.meridianKnowledge.search({ query: '图表原件', kind: 'source' }).items[0]!

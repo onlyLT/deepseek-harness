@@ -13,7 +13,7 @@ interface DetailProps extends PropsLocale<'meridianKnowledge'> {
   readonly detail: KnowledgeRead
   readonly location: KnowledgeDetailLocation | null
   readonly busy: boolean
-  readonly select: (id: KnowledgeId) => void
+  readonly select: (id: KnowledgeId, location?: KnowledgeDetailLocation) => void
   readonly close: () => void
   readonly returnToHealth?: () => void
   readonly parse: (id: KnowledgeId) => void
@@ -26,6 +26,36 @@ interface DetailProps extends PropsLocale<'meridianKnowledge'> {
 
 const policyFields = ['documentNumber', 'issuer', 'issueDate', 'validity'] as const
 
+/** Parse only generated topic references whose IDs also resolve to original documents. */
+function topicReferences(detail: KnowledgeRead): { document: KnowledgeDocument; location: KnowledgeDetailLocation }[] {
+  const references: { document: KnowledgeDocument; location: KnowledgeDetailLocation }[] = []
+  if (detail.document.kind !== 'wiki' || detail.links.length === 0) return references
+  const header = '\n## 原文证据\n\n'
+  const start = detail.content.lastIndexOf(header)
+  if (start < 0) return references
+  const originals = new Map(detail.links.filter(link => link.kind === 'source').map(link => [link.id, link]))
+  const lines = detail.content.slice(start + header.length).split('\n')
+  for (const [index, line] of lines.entries()) {
+    const match = /^〔\d+〕 \[\[([^\]]+)\]\] 第 (\d+)(?:–(\d+))? 行(?:，PDF 第 \d+ 页)?$/u.exec(line)
+    if (match === null || lines[index + 1] !== '') continue
+    const document = originals.get(match[1] as KnowledgeId)
+    const first = Number(match[2])
+    const end = Number(match[3] ?? match[2])
+    if (document === undefined || !Number.isSafeInteger(first) || !Number.isSafeInteger(end) || first < 1 || end < first) continue
+    const quote: string[] = []
+    for (let i = index + 2; i < lines.length; i++) {
+      const text = lines[i]
+      if (!text?.startsWith('    ')) break
+      quote.push(text.slice(4))
+    }
+    const excerpt = quote.join('\n')
+    if (quote.length === end - first + 1 && excerpt.trim() !== '') {
+      references.push({ document, location: { line: first, endLine: end, excerpt } })
+    }
+  }
+  return references
+}
+
 function extractPassage(content: string, location: KnowledgeDetailLocation, end: number): string {
   const lines = content.split('\n')
   if (end > lines.length) return ''
@@ -35,7 +65,17 @@ function extractPassage(content: string, location: KnowledgeDetailLocation, end:
     const start = content.lastIndexOf(location.excerpt, offset)
     if (start < 0 || start + location.excerpt.length <= offset) return ''
   }
-  return lines.slice(location.line - 1, end).join('\n')
+  const passage = lines.slice(location.line - 1, end).join('\n')
+  if (location.column === undefined && location.excerpt !== undefined) {
+    const quote = location.excerpt
+    const offset = passage.indexOf(quote)
+    if (offset < 0) return ''
+    const before = passage.slice(Math.max(0, offset - 2), offset).normalize('NFKC')
+    const after = passage.slice(offset + quote.length, offset + quote.length + 2).normalize('NFKC')
+    if (/^\d/u.test(quote.normalize('NFKC')) && /(?:\d[.,]?|[-+])$/u.test(before)) return ''
+    if (/\d$/u.test(quote.normalize('NFKC')) && /^[.,]?\d/u.test(after)) return ''
+  }
+  return passage
 }
 
 function SourceEvidence({ detail, location, heading, openText, t }: PropsLocale<'meridianKnowledge'> & {
@@ -85,6 +125,7 @@ export function DocumentDetail({
   detail, location, busy, select, close, returnToHealth, parse, classify, buildWiki, focusGraph, remove, organize, t,
 }: DetailProps): ReactNode {
   const document = detail.document
+  const citations = useMemo(() => topicReferences(detail), [detail])
   const heading = useRef<HTMLHeadingElement>(null)
   const evidenceHeading = useRef<HTMLHeadingElement>(null)
   const fullText = useRef<HTMLElement>(null)
@@ -93,7 +134,8 @@ export function DocumentDetail({
   const markdown = document.kind === 'wiki' || document.extension === 'md'
   const frontmatter = markdown ? /^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/u.exec(detail.content)?.[0] : undefined
   const body = frontmatter === undefined ? detail.content : detail.content.slice(frontmatter.length)
-  const visualWiki = document.status === 'unsupported' && detail.ingestion?.phase === 'completed' && detail.backlinks.some(item => item.kind === 'wiki')
+  const visualWiki = detail.ingestion?.phase === 'completed'
+    && (detail.ingestion.visual || document.status === 'unsupported') && detail.backlinks.some(item => item.kind === 'wiki')
   const refs = (items: readonly KnowledgeDocument[]): ReactNode => items.length === 0
     ? <p className={css.muted}>{t('noLinks')}</p>
     : <ul className={css.references}>{items.map(item => <li key={item.id}>
@@ -107,6 +149,17 @@ export function DocumentDetail({
         <Button size="sm" onClick={close}>{t('closeDetail')}</Button>
       </div>
     </div>
+    {document.wikiNeedsReview && <p className={css.notice}>{t('wikiReviewHint')}</p>}
+    {citations.length > 0 && <section>
+      <h3>{t('locatedEvidence')}</h3>
+      <ul className={css.references}>{citations.map((citation, index) => <li key={index}>
+        <button className={css.textButton} type="button" onClick={() => { select(citation.document.id, citation.location) }}>
+          {t('verifySource', { title: citation.document.title, location: citation.location.endLine === citation.location.line
+            ? t('sourceLine', { line: String(citation.location.line) })
+            : t('sourceLines', { start: String(citation.location.line), end: String(citation.location.endLine) }) })}
+        </button>
+      </li>)}</ul>
+    </section>}
     {location !== null && <SourceEvidence detail={detail} location={location} heading={evidenceHeading}
       openText={() => { fullText.current?.focus() }} t={t} />}
     <div className={css.actions}><Tag>{t(document.status)}</Tag>{document.readOnly && <Tag>{t('readOnly')}</Tag>}
@@ -133,7 +186,8 @@ export function DocumentDetail({
       {document.kind === 'source' && <Button size="sm" disabled={busy} onClick={() => { parse(document.id) }}>{t(document.status === 'ready' ? 'reparse' : 'parse')}</Button>}
       <Button size="sm" disabled={busy} onClick={(event) => { classify(event.currentTarget) }}>{t('classify')}</Button>
     </div></details>
-    {document.status !== 'ready' && <p className={css.notice}>{t(document.status === 'unparsed' ? 'parseHint' : document.status === 'failed' ? 'failedHint' : visualWiki ? 'visualWikiHint' : 'unsupportedHint')}</p>}
+    {visualWiki ? <p className={css.notice}>{t('visualWikiHint')}</p>
+      : document.status !== 'ready' && <p className={css.notice}>{t(document.status === 'unparsed' ? 'parseHint' : document.status === 'failed' ? 'failedHint' : 'unsupportedHint')}</p>}
     {document.error !== undefined && <section><h3>{t('documentWarning')}</h3><p className={css.error}>{document.error}</p></section>}
     <section className={css.documentContent} ref={fullText} tabIndex={location === null ? undefined : -1}
       aria-label={location === null ? undefined : t('readFullText')}>

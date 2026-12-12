@@ -11,9 +11,13 @@ export interface KnowledgeSearchFields {
   readonly content: string
 }
 
-function fingerprint(text: string, offset: number): number {
+// Common Han words need a two-character key. Use it instead of a trigram at that position
+// so indexing a long Chinese document does not consume two posting slots per character.
+function fingerprint(text: string, offset: number): number | undefined {
   const a = text.charCodeAt(offset)
   const b = text.charCodeAt(offset + 1)
+  if (a >= 0x3400 && a <= 0x9fff && b >= 0x3400 && b <= 0x9fff) return a * 65536 + b
+  if (offset + 2 >= text.length) return undefined
   const c = text.charCodeAt(offset + 2)
   return (Math.imul(a, 0x1f123bb5) ^ Math.imul(b, 0x5f356495) ^ c) >>> 0
 }
@@ -21,8 +25,10 @@ function fingerprint(text: string, offset: number): number {
 function fingerprints(fields: KnowledgeSearchFields, limit: number): Set<number> | undefined {
   const values = new Set<number>()
   for (const text of [fields.title, fields.name, fields.metadata, fields.content]) {
-    for (let offset = 0; offset <= text.length - 3; offset += 1) {
-      values.add(fingerprint(text, offset))
+    for (let offset = 0; offset <= text.length - 2; offset += 1) {
+      const key = fingerprint(text, offset)
+      if (key === undefined) continue
+      values.add(key)
       if (values.size > limit) return undefined
     }
   }
@@ -33,13 +39,13 @@ function postingSize(posting: Posting | undefined): number {
   return typeof posting === 'string' ? 1 : posting?.size ?? 0
 }
 
-/** Discard candidates only when a mandatory trigram is absent. Scoring checks the original normalized strings. */
+/** Discard candidates only when a mandatory substring key is absent. Scoring checks the original normalized strings. */
 export class KnowledgeSearchPostings {
   private readonly grams = new Map<number, Posting>()
   private readonly overflow = new Set<KnowledgeId>()
   private used = 0
 
-  /** @param maximum - maximum distinct trigram/document pairs retained, with zero disabling the accelerator. */
+  /** @param maximum - maximum distinct substring key/document pairs retained, with zero disabling the accelerator. */
   constructor(private readonly maximum: number) {}
 
   /** Drop the previous snapshot's postings and fallback documents. */
@@ -91,7 +97,7 @@ export class KnowledgeSearchPostings {
   }
 
   /**
-   * Select the rarest mandatory trigram, or one trigram for each alternative.
+   * Select the rarest mandatory key, or one key for each alternative.
    * @param terms - already normalized and tokenized query.
    * @param any - whether a single query term can match independently.
    * @param population - complete document count for choosing between postings and a sequential scan.
@@ -100,7 +106,7 @@ export class KnowledgeSearchPostings {
    */
   candidates(terms: readonly string[], any: boolean, population: number,
     policyMatches?: ReadonlySet<KnowledgeId>): Iterable<KnowledgeId> | undefined {
-    if (this.maximum === 0 || terms.length === 0 || (any && terms.some(term => term.length < 3))) return undefined
+    if (this.maximum === 0 || terms.length === 0 || (any && terms.some(term => term.length < 2))) return undefined
     const fallbackSize = this.overflow.size + (policyMatches?.size ?? 0)
     const maxCandidates = population / 2
     if (fallbackSize > maxCandidates) return undefined
@@ -108,13 +114,15 @@ export class KnowledgeSearchPostings {
     let smallest = Number.POSITIVE_INFINITY
     const union = any || this.overflow.size > 0 || (policyMatches?.size ?? 0) > 0 ? new Set(this.overflow) : undefined
     for (const term of terms) {
-      if (term.length < 3) continue
+      if (term.length < 2) continue
       if (any) {
         rarest = undefined
         smallest = Number.POSITIVE_INFINITY
       }
-      for (let offset = 0; offset <= term.length - 3 && smallest !== 0; offset += 1) {
-        const posting = this.grams.get(fingerprint(term, offset))
+      for (let offset = 0; offset <= term.length - 2 && smallest !== 0; offset += 1) {
+        const key = fingerprint(term, offset)
+        if (key === undefined) continue
+        const posting = this.grams.get(key)
         const size = postingSize(posting)
         if (size < smallest) {
           rarest = posting

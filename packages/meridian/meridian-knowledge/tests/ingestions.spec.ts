@@ -63,7 +63,7 @@ it('keeps one document interval active and makes duplicate requests idempotent',
 })
 
 it.each([
-  { description: 'one follow-up for a Wiki-only run', rulesBeforeStart: false, intervals: 2 },
+  { description: 'one follow-up for a deferred run', rulesBeforeStart: false, intervals: 2 },
   { description: 'no further turn for a run that read approved rules', rulesBeforeStart: true, intervals: 1 },
 ])('schedules $description when approval arrives during work', async ({ rulesBeforeStart, intervals }) => {
   const gate = Promise.withResolvers<undefined>()
@@ -104,7 +104,7 @@ it('keeps an approval accepted during the final progress write', async () => {
   await vi.waitFor(() => { expect(run).toHaveBeenCalledOnce() })
   const save = store.saveIngestions.getMockImplementation()!
   store.saveIngestions.mockImplementationOnce(async (items) => {
-    expect(items[0]?.phase).toBe('completed')
+    expect(items[0]?.phase).toBe('blocked')
     writeEntered.resolve(undefined)
     await writeReleased.promise
     await save(items)

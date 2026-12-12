@@ -7,6 +7,7 @@ import type { PDFDocumentProxy, PDFPageProxy, TextItem } from 'pdfjs-dist/types/
 import type { ImageAttachmentLimits, ImageMediaType, SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { OfficeSourceKey, OfficeToPdfRequest, OfficeToPdfResult } from '@deepseek-ai/dsh-office-to-pdf/types'
+import { extractWorkbook } from './workbook.ts'
 
 /** Authorized bytes and deployment limits for one extraction operation. */
 export interface ExtractRequest {
@@ -36,7 +37,8 @@ export interface ExtractResult {
 }
 
 const textExtensions = new Set(['.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.jsonl', '.xml', '.yaml', '.yml', '.log'])
-const imageExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.tif', '.tiff', '.bmp', '.heic'])
+const legacyChineseExtensions = new Set(['.txt', '.csv', '.tsv'])
+const unsupportedImages = new Set(['.tif', '.tiff', '.bmp', '.heic'])
 const visualMediaTypes = new Map<string, ImageMediaType>([
   ['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'],
   ['gif', 'image/gif'], ['webp', 'image/webp'],
@@ -54,10 +56,29 @@ function bounded(text: string, maxChars: number): { text: string; truncated: boo
   return { text: text.slice(0, end), truncated: text.length > end }
 }
 
-function decode(bytes: Uint8Array): string {
+function decode(bytes: Uint8Array, extension: string): { text: string; error?: string } {
   const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
     : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8'
-  return new TextDecoder(encoding, { fatal: true }).decode(bytes).replaceAll('\r\n', '\n')
+  const hasBom = encoding !== 'utf-8' || (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
+  let text: string
+  try {
+    text = new TextDecoder(encoding, { fatal: true }).decode(bytes)
+  } catch (error) {
+    if (hasBom || !legacyChineseExtensions.has(extension)) throw error
+    text = new TextDecoder('gb18030', { fatal: true }).decode(bytes)
+    if (!/\p{Script=Han}/u.test(text)) throw error
+    return { text: text.replaceAll('\r\n', '\n'),
+      error: 'Inferred GB18030 encoding. Verify the text against the original or upload a UTF-8 copy.' }
+  }
+  return { text: text.replaceAll('\r\n', '\n') }
+}
+
+function hasBinaryControls(text: string): boolean {
+  for (const char of text) {
+    const code = char.charCodeAt(0)
+    if (code < 32 && code !== 9 && code !== 10 && code !== 12 && code !== 13 || code >= 127 && code <= 159) return true
+  }
+  return false
 }
 
 function htmlText(html: string, maxChars: number): { text: string; truncated: boolean } {
@@ -135,19 +156,22 @@ async function hasSubstantialRaster(page: PDFPageProxy, minImagePagePercent: num
     return clipped !== null && boxArea(clipped) >= minArea
   }
   for (const [index, operation] of fnArray.entries()) {
-    const args = argsArray[index]
     switch (operation) {
       case OPS.save:
-      case OPS.paintFormXObjectBegin:
+      case OPS.paintFormXObjectBegin: {
         saved.push(matrix)
-        if (operation === OPS.paintFormXObjectBegin && args[0]) matrix = Util.transform(matrix, args[0]) as PdfMatrix
+        if (operation === OPS.paintFormXObjectBegin) {
+          const [formMatrix] = argsArray[index] as [PdfMatrix | null]
+          if (formMatrix) matrix = Util.transform(matrix, formMatrix) as PdfMatrix
+        }
         break
+      }
       case OPS.restore:
       case OPS.paintFormXObjectEnd:
         matrix = saved.pop() ?? matrix
         break
       case OPS.transform:
-        matrix = Util.transform(matrix, args) as PdfMatrix
+        matrix = Util.transform(matrix, argsArray[index] as PdfMatrix) as PdfMatrix
         break
       case OPS.paintImageXObject:
       case OPS.paintInlineImageXObject:
@@ -187,23 +211,29 @@ function pdfText(bytes: Uint8Array, request: ExtractRequest): Promise<ExtractRes
     let truncated = pdf.numPages > request.maxPages
     const blankPages: number[] = []
     const imagePages: number[] = []
+    let lastPage: number | undefined
     let hasText = false
     for (let n = 1; n <= Math.min(pdf.numPages, request.maxPages); n += 1) {
       const { text: body, visual } = await pdfPageEvidence(pdf, n, request, request.maxChars)
       if (visual === 'missing-text') { blankPages.push(n); continue }
       if (visual === 'image') imagePages.push(n)
       hasText = true
-      if (text.length >= request.maxChars) { truncated = true; continue }
-      const next = bounded(`${text}${text ? '\n\n' : ''}## Page ${n}\n\n${body}`, request.maxChars)
-      text = next.text
-      truncated ||= next.truncated || body.length > request.maxChars
+      if (lastPage !== undefined) continue
+      const label = `${text ? '\n\n' : ''}## Page ${n}\n\n`
+      const next = bounded(body, Math.max(0, request.maxChars - text.length - label.length))
+      if (next.text !== '') text += label + next.text
+      if (next.truncated) { truncated = true; lastPage = n }
     }
+    const skipped = pdf.numPages > request.maxPages
+      ? `Pages ${request.maxPages + 1}–${pdf.numPages} were not inspected (maxPdfPages).` : undefined
     if (!hasText) return { text, status: 'needs-ocr', truncated,
-      error: `${emptyPdfWarning} within the extraction limits. Scanned pages require visual recognition.` }
+      error: [`${emptyPdfWarning} within the extraction limits. Scanned pages require visual recognition.`, skipped].filter(Boolean).join(' ') }
     const warnings: string[] = []
     if (blankPages.length > 0) warnings.push(`${scanWarning} require visual recognition when scanned: ${blankPages.join(', ')}.`)
     if (imagePages.length > 0) warnings.push(`${imagePageWarning} require visual recognition alongside selectable text: ${imagePages.join(', ')}.`)
-    return { text, status: 'ready', truncated, ...warnings.length === 0 ? {} : { error: warnings.join(' ') } }
+    if (lastPage !== undefined) warnings.push(`Text is incomplete from page ${lastPage} (maxTextCharacters).`)
+    if (skipped !== undefined) warnings.push(skipped)
+    return { text, status: text ? 'ready' : 'unsupported', truncated, ...warnings.length === 0 ? {} : { error: warnings.join(' ') } }
   })
 }
 
@@ -228,20 +258,23 @@ function convertOffice(request: ExtractRequest, extension: OfficeToPdfRequest['e
  * Extract text without executing document scripts, macros, links, or embedded commands.
  * @param request - authorized source bytes, configured bounds, and optional Office converter.
  * @returns bounded text, with unsupported formats and OCR requirements recorded explicitly.
- * @throws Malformed text/PDF, input beyond the byte limit, conversion failure, or caller cancellation.
+ * @throws Malformed text, PDF or XLSX, input beyond the byte limit, conversion failure, or caller cancellation.
  */
 export async function extractDocument(request: ExtractRequest): Promise<ExtractResult> {
   request.signal.throwIfAborted()
   if (request.bytes.byteLength > request.maxBytes) throw new Error('Document exceeds the configured extraction byte limit.')
   const extension = extname(request.path).toLowerCase()
   if (textExtensions.has(extension) || extension === '.html' || extension === '.htm') {
-    const text = decode(request.bytes)
-    if (text.includes('\0')) return { text: '', status: 'unsupported', truncated: false,
-      error: 'The file contains binary data rather than supported Unicode text.' }
+    const { text, error } = decode(request.bytes, extension)
+    if (hasBinaryControls(text)) return { text: '', status: 'unsupported', truncated: false,
+      error: 'The file contains binary control characters. Export it as plain text.' }
     const result = extension === '.html' || extension === '.htm' ? htmlText(text, request.maxChars) : bounded(text, request.maxChars)
-    return { ...result, status: 'ready' }
+    if (!/[^\s\p{Cf}]/u.test(result.text)) return { text: '', status: 'unsupported', truncated: result.truncated,
+      error: 'No visible text was found within the extraction limits. Check the original and upload a readable copy.' }
+    return { ...result, status: 'ready', ...(error === undefined ? {} : { error }) }
   }
   if (extension === '.pdf') return pdfText(request.bytes, request)
+  if (extension === '.xlsx' && request.bytes[0] === 0x50 && request.bytes[1] === 0x4b) return extractWorkbook(request)
   if (officeExtensions.has(extension.slice(1))) {
     if (!request.officeToPdf) return { text: '', status: 'unsupported', truncated: false,
       error: 'Office extraction requires the configured Office-to-PDF provider.' }
@@ -249,8 +282,12 @@ export async function extractDocument(request: ExtractRequest): Promise<ExtractR
     request.signal.throwIfAborted()
     return pdfText(converted.pdf, request)
   }
-  if (imageExtensions.has(extension)) return { text: '', status: 'needs-ocr', truncated: false,
+  if (visualMediaTypes.has(extension.slice(1))) return { text: '', status: 'needs-ocr', truncated: false,
     error: 'Image originals are preserved. Visual recognition is required to read supported raster images.' }
+  if (unsupportedImages.has(extension)) return { text: '', status: 'unsupported', truncated: false,
+    error: 'Visual recognition cannot open this image format. Upload a PDF, PNG, JPEG, GIF or WebP copy.' }
+  if (extension === '.ofd' || extension === '.wps') return { text: '', status: 'unsupported', truncated: false,
+    error: `No ${extension} reader is available. Export a searchable PDF and upload it alongside the original.` }
   return { text: '', status: 'unsupported', truncated: false,
     error: 'This file format is preserved but has no configured text extractor.' }
 }

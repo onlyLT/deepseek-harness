@@ -121,8 +121,10 @@ export class KnowledgeIngestions {
       })
       controller.signal.throwIfAborted()
       const followUp = (): boolean => outcome === 'awaiting-rules' && this.approvedDuringRun.has(id) && !controller.signal.aborted
-      if (!followUp()) await this.update({ ...this.current(id), phase: 'completed' })
-      // Approval can arrive while the completed record is being saved.
+      if (!followUp()) await this.update(outcome === 'awaiting-rules'
+        ? { ...this.current(id), phase: 'blocked', error: 'Approve the library rules before organizing this document.' }
+        : { ...this.current(id), phase: 'completed' })
+      // Approval can arrive while the blocked record is being saved.
       if (followUp() && this.current(id).phase !== 'queued') {
         const { batchId } = this.current(id)
         await this.update({ id, phase: 'queued', ...batchId === undefined ? {} : { batchId } })

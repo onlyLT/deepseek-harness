@@ -38,7 +38,9 @@ The page has no plugin configuration fields. Collection roots, extraction limits
 
 **Full text and document numbers** searches the current collection, or all collections when the sidebar has no collection selected. Choose **Titles or filenames** to restrict matches to document names. The **Filters** control reports active filters and can clear them without changing the query or the collection. A collection change clears the document selection.
 
-**Ask the knowledge base** opens a new chat for the question. Its source scope is the selected documents if any, or the current collection choice. The question asks the agent for citations from that scope.
+**Ask the knowledge base** opens a chat scoped to selected documents or the current collection. After a search or filter, clear the selection to ask about the current results. The button reports how many documents it takes from this page when a page or server limit applies. Expand the list to verify the titles before sending. Cursor pagination restarts from the first page when the index changes.
+
+Review warnings identify stale Wiki pages and image recognition results. Open a topic citation to compare its excerpt with the original. The source picker filters for ready originals before pagination. Oversized files are skipped while other uploads proceed. Retries in the same batch reuse each file’s slot.
 
 The list's **Sort by** control orders the complete filtered result by relevance, name, update time, file size or extraction status before pagination. Changing the order returns to the first page and preserves the current query and filters. The [knowledge service](../meridian-knowledge/README.md) defines ordering and tie handling.
 

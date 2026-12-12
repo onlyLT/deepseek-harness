@@ -67,7 +67,9 @@
     "parse5": "8.0.1",
     "pdfjs-dist": "6.3.289",
     "re2js": "^2.10.0",
+    "saxes": "^6.0.0",
     "yaml": "^2.9.0",
+    "yauzl": "^3.4.0",
     "zod": "^4.4.3"
   },
   "peerDependencies": {
@@ -104,6 +106,8 @@
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@deepseek-ai/dsh-util-values": "workspace:^",
     "@deepseek-ai/dsh-workspace": "workspace:^",
-    "@types/mdast": "^4.0.4"
+    "@types/mdast": "^4.0.4",
+    "@types/yauzl": "^2.10.3",
+    "fflate": "^0.8.2"
   }
 }

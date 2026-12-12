@@ -32,7 +32,12 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
     collectionId, documents: [],
   })
   const selection = chosen.collectionId === collectionId ? chosen.documents : []
-  const [askOpen, setAskOpen] = useState(false)
+  const [askTarget, setAskTarget] = useState<{
+    readonly mode: 'selection' | 'results' | 'collection'
+    readonly documents: readonly KnowledgeDocument[]
+    readonly total: number
+  } | null>(null)
+  const askOpen = askTarget !== null
   const [question, setQuestion] = useState('')
   const [asking, setAsking] = useState(false)
   const [askFailure, setAskFailure] = useState<string | null>(null)
@@ -64,7 +69,10 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
     classificationTrigger.current?.focus()
     classificationTrigger.current = null
   }, [classification, state.busy])
-  if (chosen.collectionId !== collectionId) setChosen({ collectionId, documents: [] })
+  if (chosen.collectionId !== collectionId) {
+    setChosen({ collectionId, documents: [] })
+    setAskTarget(null)
+  }
   const catalog = state.catalog
   const detail = state.detail
   const returningFromDetail = health !== null && !health.open && detail !== null && !state.reading && view !== 'organization'
@@ -78,7 +86,15 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
     + Number(state.request.extension !== undefined) + Number(state.request.mode !== undefined && state.request.mode !== 'all')
   const offset = state.request.offset ?? 0
   const nextOffset = state.result.nextOffset ?? offset + PAGE_SIZE
-  const hasNext = nextOffset < state.result.total
+  const hasNext = state.result.nextCursor === undefined ? nextOffset < state.result.total : state.result.nextCursor !== null
+  const previousPage = state.previousPages.at(-1)
+  const maxSources = catalog?.maxWikiSources
+  const overLimit = maxSources !== undefined && selection.length > maxSources
+  const resultDocuments = state.result.items.slice(0, maxSources)
+  const canAskResults = (state.request.query.trim() !== '' || activeFilters > 0)
+    && !state.searching && resultDocuments.length > 0 && selection.length === 0
+  const askDocuments = askTarget?.documents ?? []
+  const askLimitExceeded = maxSources !== undefined && askDocuments.length > maxSources
   const curationLabels = { awaiting_parse: 'curationAwaitingParse', unavailable: 'curationUnavailable', imported: 'curationImported',
     unorganized: 'curationUnorganized', draft: 'curationDraft', pending_review: 'curationPendingReview', reviewed: 'curationReviewed', organized: 'curationOrganized' } as const
   const ingestionLabels = { queued: 'ingestionQueued', running: 'ingestionRunning', completed: 'ingestionCompleted',
@@ -89,7 +105,8 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
     const curated = curationState === 'reviewed' || curationState === 'organized'
     const showCuration = curationState !== undefined && !['awaiting_parse', 'unavailable', 'unorganized'].includes(curationState)
     if (ingestion !== undefined && !curated && (ingestion.phase !== 'completed' || !showCuration)) {
-      return <Tag tone={ingestion.phase === 'completed' ? 'success' : 'warning'}>{t(ingestionLabels[ingestion.phase])}</Tag>
+      const visual = ingestion.phase === 'completed' && (ingestion.visual || document.status === 'unsupported')
+      return <Tag tone="warning">{t(visual ? 'visualReview' : ingestionLabels[ingestion.phase])}</Tag>
     }
     return showCuration ? <Tag tone={curated ? 'success' : 'neutral'}>{t(curationLabels[curationState])}</Tag> : null
   }
@@ -123,7 +140,21 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
     search(next)
   }
 
+  function openQuestion(mode: 'selection' | 'results' | 'collection'): void {
+    const documents = mode === 'results' ? resultDocuments : mode === 'selection' ? selection : []
+    setAskTarget({ mode, documents, total: state.result.total })
+    setAskFailure(null)
+    askInput.current?.focus()
+  }
+
+  function nextPage(): void {
+    const { offset: _offset, cursor: _cursor, ...query } = state.request
+    const cursor = state.result.nextCursor
+    search({ ...query, ...(cursor == null ? { offset: nextOffset } : { cursor }) })
+  }
+
   function toggle(id: KnowledgeId, checked: boolean): void {
+    setAskTarget(null)
     const document = state.result.items.find(item => item.id === id)
     const rest = selection.filter(item => item.id !== id)
     setChosen({ collectionId, documents: checked && document !== undefined ? [...rest, document] : rest })
@@ -140,16 +171,16 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
   }
 
   async function submitQuestion(): Promise<void> {
-    if (asking || question.trim() === '') return
+    if (asking || question.trim() === '' || askTarget === null || askLimitExceeded) return
     setAsking(true)
     setAskFailure(null)
     try {
       await props.askKnowledge({
         question: question.trim(),
         ...(collectionId === undefined ? {} : { collectionId }),
-        ...(selection.length === 0 ? {} : { documentIds: selection.map(item => item.id) }),
+        ...(askTarget.mode === 'collection' ? {} : { documentIds: askDocuments.map(item => item.id) }),
       })
-      setAskOpen(false)
+      setAskTarget(null)
       setQuestion('')
     } catch (error) {
       setAskFailure(error instanceof Error ? error.message : String(error))
@@ -187,7 +218,8 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
       <Pill active={view === 'organization'} aria-pressed={view === 'organization'} disabled={catalog === null} onClick={() => { props.closeDetail(); showView('organization') }}>{t('organizationCenter')}</Pill>
       <Pill active={view === 'librarian'} aria-pressed={view === 'librarian'} disabled={catalog === null} onClick={() => { props.closeDetail(); showView('librarian') }}>{t('librarian')}</Pill>
     </nav>
-    {catalog !== null && view === 'list' && <OrganizationOverview actions={props} pollMs={catalog.ingestionPollMs} t={t}
+    {catalog !== null && view === 'list' && <OrganizationOverview key={collectionId ?? 'all'} actions={props} collectionId={collectionId}
+      pollMs={catalog.ingestionPollMs} t={t}
       show={() => { props.closeDetail(); showView('organization') }} />}
     {state.failure !== null && <div role="alert" className={css.error}>{t('error', { message: state.failure })}</div>}
     {state.status === 'loading' && <p role="status">{t('loading')}</p>}
@@ -211,7 +243,7 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
       </nav>
       <main className={css.content}>
         {view === 'librarian' && catalog !== null && <LibrarianCenter key={collectionId ?? 'all'}
-          actions={props} collection={activeCollection} collections={collections} pollMs={catalog.ingestionPollMs}
+          actions={props} collection={activeCollection} collections={collections} pollMs={catalog.ingestionPollMs} maxSources={maxSources}
           pickCollection={(id) => { filter('collectionId', id) }} checkHealth={startHealth} t={t} />}
         {view === 'organization' && catalog !== null && <OrganizationCenter key={state.request.collectionId ?? 'all'}
           actions={props} collections={collections}
@@ -222,22 +254,31 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
             <div className={css.scopeHeader}>
               <h2 className={css.scopeTitle}>{scopeName}</h2>
               {view === 'list' && <Button variant="outline" aria-expanded={askOpen} aria-controls={askForm}
-                disabled={catalog === null || scopeDocuments === 0 || asking}
-                onClick={() => { setAskFailure(null); setAskOpen(!askOpen) }}>{t('askKnowledge')}</Button>}
+                disabled={catalog === null || scopeDocuments === 0 || asking || overLimit}
+                onClick={() => { if (askOpen) setAskTarget(null); else openQuestion(selection.length > 0 ? 'selection' : 'collection') }}>{t('askKnowledge')}</Button>}
             </div>
             {view === 'list' && <div id={askForm} hidden={!askOpen}>
               <form className={css.askForm} onSubmit={(event) => { event.preventDefault(); void submitQuestion() }}>
-                <p className={css.askScope}>{selection.length === 0 ? t('askCollectionScope', { name: scopeName })
-                  : t('askSelectionScope', { count: String(selection.length) })}</p>
+                {askTarget?.mode === 'results'
+                  ? <details className={css.selectionDetails}><summary>{t('askResultsScope', {
+                    count: String(askDocuments.length), total: String(askTarget.total), name: scopeName,
+                  })}</summary>
+                  <ul>{askDocuments.map(item => <li key={item.id}>{item.title}</li>)}</ul>
+                  </details>
+                  : <p className={css.askScope}>{askTarget?.mode === 'selection'
+                    ? t('askSelectionScope', { count: String(askDocuments.length) }) : t('askCollectionScope', { name: scopeName })}</p>}
+                {askDocuments.some(item => item.wikiNeedsReview || item.status !== 'ready' || item.error !== undefined)
+                  && <p className={css.notice}>{t('askEvidenceWarning')}</p>}
+                {askLimitExceeded && <p role="alert" className={css.error}>{t('selectionLimit', { limit: String(maxSources) })}</p>}
                 <label htmlFor={`${askForm}-question`}>{t('askQuestion')}</label>
                 <textarea className={css.textarea} id={`${askForm}-question`} ref={askInput} rows={3} maxLength={10000} required disabled={asking}
                   placeholder={t('askQuestionPlaceholder')} value={question} onChange={(event) => { setQuestion(event.target.value) }} />
                 {askFailure !== null && <p className={css.error} role="alert">{t('askFailure', { message: askFailure })}</p>}
                 <div className={css.actions}>
-                  <Button type="submit" variant="primary" disabled={asking || question.trim() === '' || scopeDocuments === 0}>
+                  <Button type="submit" variant="primary" disabled={asking || question.trim() === '' || scopeDocuments === 0 || askLimitExceeded}>
                     {t(asking ? 'askStarting' : 'askSubmit')}
                   </Button>
-                  <Button disabled={asking} onClick={() => { setAskOpen(false) }}>{t('cancel')}</Button>
+                  <Button disabled={asking} onClick={() => { setAskTarget(null) }}>{t('cancel')}</Button>
                 </div>
               </form>
             </div>}
@@ -274,7 +315,9 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
           {view === 'list' ? <>
             {state.searchFailure !== null && <div className={css.searchFailure} role="alert">
               <p className={css.error}>{t('searchFailure', { message: state.searchFailure })}</p>
-              <Button size="sm" onClick={() => { search(state.request) }}>{t('retry')}</Button>
+              {state.request.cursor === undefined
+                ? <Button size="sm" onClick={() => { search(state.request) }}>{t('retry')}</Button>
+                : <Button size="sm" onClick={() => { searchFor(state.request.query) }}>{t('restartSearch')}</Button>}
             </div>}
             {state.result.coverage !== undefined && <details className={css.coverageDetails}><summary>{t('coverageDetails')}</summary><p className={css.muted}>{t('searchCoverage', {
               total: String(state.result.coverage.documents),
@@ -286,6 +329,10 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
             <div className={css.toolbar}>
               <span className={css.muted} role="status">{state.searching ? t('loading') : state.searchFailure === null
                 ? t('resultCount', { count: String(state.result.total) }) : null}</span>
+              {canAskResults && <Button size="sm" variant="outline" disabled={asking} aria-controls={askForm}
+                onClick={() => { openQuestion('results') }}>
+                {resultDocuments.length === state.result.total ? t('askResults') : t('askPageResults', { count: String(resultDocuments.length) })}
+              </Button>}
               <label className={css.sort}>{t('sort')}<select aria-label={t('sort')} className={css.select} value={state.request.sort ?? 'relevance'} onChange={(event) => {
                 const { cursor: _cursor, ...next } = state.request
                 search({ ...next, sort: event.target.value as NonNullable<KnowledgeSearch['sort']>, offset: 0 })
@@ -301,14 +348,11 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
               <details className={css.selectionDetails}><summary>{t('selectedCount', { count: String(selection.length) })}</summary>
                 <ul>{selection.map(item => <li key={item.id}>{item.title}</li>)}</ul>
               </details>
-              <Button size="sm" variant="primary" disabled={asking} onClick={() => {
-                setAskFailure(null)
-                if (askOpen) askInput.current?.focus()
-                else setAskOpen(true)
-              }}>{t('askSelection')}</Button>
-              <Button size="sm" variant="outline" disabled={state.busy} onClick={() => { setWikiIds(selection.map(item => item.id)) }}>{t('buildWikiSelected', { count: String(selection.length) })}</Button>
+              {overLimit && <span role="alert" className={css.error}>{t('selectionLimit', { limit: String(maxSources) })}</span>}
+              <Button size="sm" variant="primary" disabled={asking || overLimit} onClick={() => { openQuestion('selection') }}>{t('askSelection')}</Button>
+              <Button size="sm" variant="outline" disabled={state.busy || overLimit} onClick={() => { setWikiIds(selection.map(item => item.id)) }}>{t('buildWikiSelected', { count: String(selection.length) })}</Button>
               <Button size="sm" disabled={state.busy} onClick={() => { setDeletion({ kind: 'documents', documents: selection }) }}>{t('deleteSelected', { count: String(selection.length) })}</Button>
-              <Button size="sm" onClick={() => { setChosen({ collectionId, documents: [] }) }}>{t('clearSelection')}</Button>
+              <Button size="sm" onClick={() => { setChosen({ collectionId, documents: [] }); setAskTarget(null) }}>{t('clearSelection')}</Button>
             </div>}
             <div aria-busy={state.searching}>
               {state.result.items.length === 0 && !state.searching && state.searchFailure === null && <p className={css.empty}>
@@ -346,13 +390,15 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
                   </span>}
                 </button>
                 <div className={css.badges}><Tag>{t(document.kind)}</Tag><Tag tone={document.status === 'ready' ? 'success' : document.status === 'failed' ? 'danger' : 'warning'}>{t(document.status)}</Tag>
+                  {document.wikiNeedsReview && <Tag tone="warning">{t('wikiNeedsReview')}</Tag>}
+                  {document.status === 'ready' && document.error !== undefined && <Tag tone="warning">{t('parseWarning')}</Tag>}
                   {organizationBadge(document)}
                 </div>
               </li>)}</ul>
-              {(offset > 0 || hasNext) && <div className={css.pagination}>
-                <Button size="sm" disabled={state.searching || offset === 0} onClick={() => { search({ ...state.request, offset: state.pageOffsets.at(-1) ?? 0 }) }}>{t('previous')}</Button>
-                <span>{t('page', { page: String(state.pageOffsets.length + 1) })}</span>
-                <Button size="sm" disabled={state.searching || !hasNext} onClick={() => { search({ ...state.request, offset: nextOffset }) }}>{t('next')}</Button>
+              {(previousPage !== undefined || hasNext) && <div className={css.pagination}>
+                <Button size="sm" disabled={state.searching || previousPage === undefined} onClick={() => { if (previousPage !== undefined) search(previousPage) }}>{t('previous')}</Button>
+                <span>{t('page', { page: String(state.previousPages.length + 1) })}</span>
+                <Button size="sm" disabled={state.searching || !hasNext} onClick={nextPage}>{t('next')}</Button>
               </div>}
             </div>
           </> : <KnowledgeGraph graph={state.graph} loading={state.graphLoading} failure={state.graphFailure}
@@ -391,7 +437,7 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
       remove={async () => {
         const ok = deletion.kind === 'collection' ? await props.deleteCollection(deletion.collection.id)
           : await props.deleteDocuments(deletion.documents.map(item => item.id))
-        if (ok) { setDeletion(null); setChosen({ collectionId, documents: [] }); if (deletion.kind === 'collection') { setQuery(''); showView('list') } }
+        if (ok) { setDeletion(null); setAskTarget(null); setChosen({ collectionId, documents: [] }); if (deletion.kind === 'collection') { setQuery(''); showView('list') } }
       }} />}
     {trashOpen && <TrashDialog trash={state.trash} loading={state.trashLoading} busy={state.busy} failure={state.failure} t={t}
       restoreDocuments={props.restoreDocuments} restoreCollection={props.restoreCollection}

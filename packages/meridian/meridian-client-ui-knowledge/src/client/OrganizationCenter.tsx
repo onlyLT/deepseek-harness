@@ -18,9 +18,10 @@ const phases = { pending: 'curationUnorganized', queued: 'ingestionQueued', runn
  * @param props - summary reader, configured polling, navigation callback and copy.
  * @returns a compact live progress summary linking to the organization center.
  */
-export function OrganizationOverview({ actions, pollMs, show, t }: PropsLocale<'meridianKnowledge'> & {
+export function OrganizationOverview({ actions, pollMs, collectionId, show, t }: PropsLocale<'meridianKnowledge'> & {
   readonly actions: Pick<KnowledgeFace, 'organizationTasks'>
   readonly pollMs: number
+  readonly collectionId: CollectionId | undefined
   readonly show: () => void
 }): ReactNode {
   const [summary, setSummary] = useState<KnowledgeOrganizationPage['summary'] | null>(null)
@@ -30,14 +31,14 @@ export function OrganizationOverview({ actions, pollMs, show, t }: PropsLocale<'
     let timer: ReturnType<typeof setTimeout> | undefined
     const load = async (): Promise<void> => {
       try {
-        const result = await actions.organizationTasks({ limit: 1 })
+        const result = await actions.organizationTasks({ limit: 1, ...(collectionId === undefined ? {} : { collectionId }) })
         if (!disposed) { setSummary(result.summary); setFailure(null) }
       } catch (error) { if (!disposed) setFailure(error instanceof Error ? error.message : String(error)) }
       if (!disposed) timer = setTimeout(() => { void load() }, pollMs)
     }
     void load()
     return () => { disposed = true; clearTimeout(timer) }
-  }, [actions.organizationTasks, pollMs])
+  }, [actions.organizationTasks, pollMs, collectionId])
   return <section className={css.overview} aria-label={t('organizationProgress')}>
     <Button onClick={show}>{t('organizationProgress')}</Button>
     {summary !== null && <><span>{t('organizationTotals', { completed: String(summary.organized), total: String(summary.total) })}</span>
@@ -127,11 +128,14 @@ export function OrganizationCenter({ actions, collectionId, collections, pollMs,
             <div className={css.taskMeta}><span>{collections.find(collection => collection.id === item.document.collectionId)?.name}</span>
               <span>{item.document.extension.toUpperCase()}</span><UploadTime document={item.document} t={t} /></div>
           </div>
-          <Tag tone={item.phase === 'organized' ? 'success' : item.phase === 'failed' ? 'danger' : 'neutral'}>
-            {t(phases[item.phase])}</Tag>
+          {item.ingestion?.phase === 'completed' && (item.ingestion.visual || item.document.status === 'unsupported')
+            && item.state !== 'organized' && item.state !== 'reviewed'
+            ? <Tag tone="warning">{t('visualReview')}</Tag>
+            : <Tag tone={item.phase === 'organized' ? 'success' : item.phase === 'failed' ? 'danger' : 'neutral'}>
+              {t(item.ingestion?.phase === 'blocked' ? 'ingestionBlocked' : phases[item.phase])}</Tag>}
         </div>
         {(item.ingestion?.error ?? item.document.error) !== undefined && <details className={css.taskIssue}>
-          <summary>{t('taskIssueHint')}<span>{t('viewIssue')}</span></summary>
+          <summary>{t(item.ingestion?.phase === 'completed' ? 'parseWarning' : 'taskIssueHint')}<span>{t('viewIssue')}</span></summary>
           <pre>{item.ingestion?.error ?? item.document.error}</pre>
         </details>}
         <div className={css.rowActions}>{(['result', 'history', 'log'] as const).map(view => <Button key={view} size="sm" variant={view === 'result' ? 'outline' : 'ghost'}

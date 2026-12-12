@@ -81,10 +81,28 @@ describe('knowledge original extraction', () => {
   it('enforces tiny and exact character limits without leaving half a Unicode character', async () => {
     expect(await extractDocument(request('a.md', '甲😀乙', { maxChars: 2 }))).toEqual({ status: 'ready', text: '甲', truncated: true })
     expect(await extractDocument(request('a.md', '甲😀乙', { maxChars: 4 }))).toEqual({ status: 'ready', text: '甲😀乙', truncated: false })
-    expect(await extractDocument(request('a.txt', '', { maxChars: 1 }))).toEqual({ status: 'ready', text: '', truncated: false })
+    expect(await extractDocument(request('a.txt', '', { maxChars: 1 }))).toMatchObject({ status: 'unsupported', text: '', truncated: false })
     const html = await extractDocument(request('a.html', '<p>甲乙丙丁</p><p>后文</p>', { maxChars: 2 }))
     expect(html.text.length).toBeLessThanOrEqual(2)
     expect(html.truncated).toBe(true)
+  })
+
+  it.each([['a.txt', '\r\n  \u200b'], ['a.html', '<script>hidden</script><p hidden>budget</p>']])(
+    'reports empty and hidden-only .%s sources without indexing them', async (path, text) => {
+      const result = await extractDocument(request(path, text))
+      expect(result).toMatchObject({ text: '', status: 'unsupported' })
+      expect(result.error).toContain('visible text')
+    })
+
+  it('reads Chinese Excel CSV exports with an explicit encoding warning and rejects binary or incorrectly marked inputs', async () => {
+    const csv = Buffer.from('cfeec4bf2cbdf0b6ee0d0ac5e0d1b52c333530', 'hex')
+    const result = await extractDocument(request('sample.csv', csv))
+    expect(result).toMatchObject({ text: '项目,金额\n培训,350', status: 'ready', truncated: false })
+    expect(result.error).toContain('GB18030')
+    await expect(extractDocument(request('sample.json', csv))).rejects.toThrow()
+    await expect(extractDocument(request('sample.txt', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), csv])))).rejects.toThrow()
+    await expect(extractDocument(request('sample.txt', Buffer.from([0xa1, 0xa1])))).rejects.toThrow()
+    expect(await extractDocument(request('sample.csv', Buffer.concat([csv, Buffer.from([1])])))).toMatchObject({ status: 'unsupported' })
   })
 
   it('rejects a multibyte original exceeding its byte allowance', async () => {
@@ -97,15 +115,22 @@ describe('knowledge original extraction', () => {
     await expect(extractDocument(request('a.txt', Uint8Array.of(0xff)))).rejects.toThrow()
   })
 
-  it.each(['wps', 'zip', 'unknown'])('preserves .%s as explicitly unsupported', async (extension) => {
+  it.each(['wps', 'ofd', 'zip', 'unknown'])('preserves .%s as explicitly unsupported', async (extension) => {
     expect(await extractDocument(request(`original.${extension}`, 'bytes'))).toMatchObject({ status: 'unsupported', text: '', truncated: false })
   })
 
-  it.each(['png', 'jpg', 'tiff'])('reports visual recognition requirements for .%s', async (extension) => {
+  it.each(['png', 'jpg'])('reports visual recognition requirements for .%s', async (extension) => {
     const result = await extractDocument(request(`scan.${extension}`, 'bytes'))
     expect(result).toMatchObject({ status: 'needs-ocr', text: '' })
     expect(result.error).toContain('Visual recognition')
-    expect(needsVisualSource({ extension })).toBe(extension !== 'tiff')
+    expect(needsVisualSource({ extension })).toBe(true)
+  })
+
+  it.each(['tiff', 'tif', 'bmp', 'heic'])('offers an accepted conversion target for unsupported .%s images', async (extension) => {
+    const result = await extractDocument(request('scan.' + extension, 'bytes'))
+    expect(result.status).toBe('unsupported')
+    expect(result.error).toContain('PNG')
+    expect(needsVisualSource({ extension })).toBe(false)
   })
 
   it('extracts actual PDF text with original page numbers and retains owned input bytes', async () => {
@@ -130,7 +155,8 @@ describe('knowledge original extraction', () => {
       3: '200 0 0 60 190 0',
     }))
     const extracted = await extractDocument(input)
-    expect(extracted).toMatchObject({ status: 'ready', text: expect.stringContaining('## Page 1\n\nSelectable header') })
+    expect(extracted.status).toBe('ready')
+    expect(extracted.text).toContain('## Page 1\n\nSelectable header')
     expect(extracted.error).toBe('Pages with substantial raster images require visual recognition alongside selectable text: 1.')
     expect(needsVisualSource({ extension: 'pdf', error: extracted.error! })).toBe(true)
     await withVisualSource(input, 'annex.pdf', imageLimits, 180, async (source) => {
@@ -159,10 +185,19 @@ describe('knowledge original extraction', () => {
 
   it('bounds PDF page traversal and text including page labels', async () => {
     const bytes = pdf(['Page one', 'Page two'])
-    expect(await extractDocument(request('large.pdf', bytes, { maxPages: 1 }))).toEqual({ status: 'ready', text: '## Page 1\n\nPage one', truncated: true })
+    const limited = await extractDocument(request('large.pdf', bytes, { maxPages: 1 }))
+    expect(limited).toMatchObject({ status: 'ready', text: '## Page 1\n\nPage one', truncated: true })
+    expect(limited.error).toContain('maxPdfPages')
+    const mixed = await extractDocument(request('mixed.pdf', pdf([null, 'Text', 'Skipped', 'Skipped']), { maxPages: 2 }))
+    expect(mixed.error).toContain('visual recognition when scanned: 1.')
+    expect(mixed.error).toContain('Pages 3–4 were not inspected')
+    expect(needsVisualSource({ extension: 'pdf', error: mixed.error! })).toBe(true)
     const short = await extractDocument(request('large.pdf', bytes, { maxChars: 5 }))
-    expect(short.text).toHaveLength(5)
-    expect(short.truncated).toBe(true)
+    expect(short).toMatchObject({ text: '', status: 'unsupported', truncated: true })
+    expect(short.error).toContain('maxTextCharacters')
+    const part = await extractDocument(request('large.pdf', bytes, { maxChars: 21 }))
+    expect(part).toMatchObject({ text: limited.text, status: 'ready', truncated: true })
+    expect(part.error).toContain('incomplete from page 2')
     expect(await extractDocument(request('scan.pdf', pdf([null, 'Later text']), { maxPages: 1 }))).toMatchObject({ status: 'needs-ocr', truncated: true })
   })
 

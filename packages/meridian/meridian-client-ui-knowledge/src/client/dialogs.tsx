@@ -153,7 +153,9 @@ export function UploadDialog({ catalog, initialCollection, upload, createBatch, 
     readonly close: () => void
   }): ReactNode {
   const [collection, setCollection] = useState<CollectionId | ''>(initialCollection ?? catalog.collections[0]?.id ?? '')
-  const [files, setFiles] = useState<readonly File[]>([])
+  const [files, setFiles] = useState<readonly { file: File; slot: string }[]>([])
+  const [uploadFailures, setUploadFailures] = useState<readonly string[]>([])
+  const [parseIssues, setParseIssues] = useState<readonly { name: string; message: string }[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [progress, setProgress] = useState<string | null>(null)
@@ -175,25 +177,44 @@ export function UploadDialog({ catalog, initialCollection, upload, createBatch, 
   }
 
   async function submit(): Promise<void> {
+    if (busy) return
     if (files.length === 0 || collection === '') { setError(t('uploadEmpty')); return }
-    const oversized = files.find(file => file.size > catalog.uploadBytes)
-    if (oversized !== undefined) { setError(t('uploadTooLarge', { name: oversized.name })); return }
-    setBusy(true)
+    const eligible = files.filter(item => item.file.size <= catalog.uploadBytes)
+    const oversized = files.filter(item => item.file.size > catalog.uploadBytes)
     setError(null)
-    let completed = 0
-    let hasFeedback = duplicates.length > 0 || organizationFailures.length > 0
+    setUploadFailures(oversized.map(({ file }) => t('uploadTooLarge', { name: file.name })))
+    if (eligible.length === 0) return
+    setBusy(true)
+    const completed = new Set<string>()
+    let hasFeedback = duplicates.length > 0 || organizationFailures.length > 0 || parseIssues.length > 0 || oversized.length > 0
     try {
       let batch = batchId
-      if (batch === null && files.length > 1) {
-        batch = (await createBatch({ collectionId: collection, totalFiles: files.length, parallel })).id
+      if (batch === null && eligible.length > 1) {
+        batch = (await createBatch({ collectionId: collection, totalFiles: eligible.length, parallel })).id
         setBatchId(batch)
       }
-      for (const file of files) {
-        setProgress(t('uploadProgress', { name: file.name, done: String(completed + 1), total: String(files.length) }))
-        const data = await readBase64(file, t('uploadReadError', { name: file.name }))
-        const result = await upload({ collectionId: collection, name: file.name, data,
-          ...(batch === null ? {} : { batchId: batch }) })
-        if (result === null) return
+      for (const [index, { file, slot }] of eligible.entries()) {
+        setProgress(t('uploadProgress', { name: file.name, done: String(index + 1), total: String(eligible.length) }))
+        let result: KnowledgeUploadResult | null
+        try {
+          const data = await readBase64(file, t('uploadReadError', { name: file.name }))
+          result = await upload({ collectionId: collection, name: file.name, data,
+            ...(batch === null ? {} : { batchId: batch, batchItemId: slot }) })
+          if (result === null) {
+            setUploadFailures(current => [...current, t('uploadRetryFile', { name: file.name })])
+            continue
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          setUploadFailures(current => [...current, t('uploadFileError', { name: file.name, message })])
+          continue
+        }
+        completed.add(slot)
+        if (result.error !== undefined || result.status === 'failed' || result.status === 'unsupported') {
+          hasFeedback = true
+          const message = result.error ?? t(result.status)
+          setParseIssues(current => [...current, { name: file.name, message }])
+        }
         if (result.disposition === 'duplicate') {
           hasFeedback = true
           setDuplicates(current => [...current, { name: file.name, result }])
@@ -203,8 +224,8 @@ export function UploadDialog({ catalog, initialCollection, upload, createBatch, 
           const message = result.organizationError
           setOrganizationFailures(current => [...current, { name: file.name, message }])
         }
-        completed += 1
       }
+      if (completed.size !== eligible.length) return
       if (batch !== null) {
         await finishBatch(batch)
         setBatchId(null)
@@ -213,7 +234,7 @@ export function UploadDialog({ catalog, initialCollection, upload, createBatch, 
       if (!hasFeedback) close()
     } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)) }
     finally {
-      setFiles(files.slice(completed))
+      setFiles(eligible.filter(item => !completed.has(item.slot)))
       setProgress(null)
       setBusy(false)
     }
@@ -229,10 +250,17 @@ export function UploadDialog({ catalog, initialCollection, upload, createBatch, 
       <label>{t('uploadCollection')}<select aria-label={t('uploadCollection')} className={css.select} value={collection} disabled={busy || batchId !== null} onChange={(event) => { setCollection(catalog.collections.find(item => item.id === event.target.value)?.id ?? '') }}>
         {catalog.collections.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
-      <label>{t('chooseFiles')}<input aria-label={t('chooseFiles')} type="file" multiple disabled={busy || batchId !== null} onChange={(event) => { setFiles(Array.from(event.target.files ?? [])); setError(null) }} /></label>
+      <label>{t('chooseFiles')}<input aria-label={t('chooseFiles')} type="file" multiple disabled={busy || batchId !== null} onChange={(event) => { setFiles(Array.from(event.target.files ?? [], (file, index) => ({ file, slot: String(index + 1) })))
+        setUploadFailures([]); setError(null) }} /></label>
       {files.length > 1 && <label className={css.confirmation}><input type="checkbox" checked={parallel} disabled={busy || batchId !== null} onChange={(event) => { setParallel(event.target.checked) }} />{t('parallelOrganization')}</label>}
       {files.length > 1 && <p className={css.muted}>{t('parallelOrganizationHint')}</p>}
-      <ul className={css.fileNames}>{files.map((file, index) => <li key={`${index}-${file.name}`}>{file.name}</li>)}</ul>
+      <ul className={css.fileNames}>{files.map(({ file, slot }) => <li key={slot}>{file.name}</li>)}</ul>
+      {uploadFailures.length > 0 && <ul className={css.error} role="alert">
+        {uploadFailures.map((message, index) => <li key={index}>{message}</li>)}
+      </ul>}
+      {parseIssues.length > 0 && <ul className={css.notice} role="status">
+        {parseIssues.map((item, index) => <li key={index}>{t('uploadParseIssue', item)}</li>)}
+      </ul>}
       {duplicates.map((item, index) => <p className={css.notice} key={index}>{t('duplicateUploadSkipped', { name: item.name, collection: catalog.collections.find(entry => entry.id === item.result.collectionId)?.name ?? '', title: item.result.title })}</p>)}
       {organizationFailures.length > 0 && <div className={css.notice}>
         <div role="status">

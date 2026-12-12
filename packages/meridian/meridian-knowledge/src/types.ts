@@ -26,6 +26,8 @@ export type KnowledgeProfile = 'general' | 'policy' | 'project' | 'standard' | '
 export type KnowledgeCurationState = 'awaiting_parse' | 'unavailable' | 'unorganized' | 'imported' | 'draft' | 'pending_review' | 'reviewed' | 'organized'
 /** Durable progress for one document's dedicated organization Agent. */
 export interface KnowledgeIngestion {
+  /** A recognition pass still needs verification against the visual original. */
+  readonly visual?: true
   readonly id: KnowledgeId
   readonly phase: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted' | 'blocked'
   readonly sessionId?: SessionId
@@ -227,6 +229,7 @@ export interface KnowledgePurgeRequest {
 
 /** Server limits and current collection counts. */
 export interface KnowledgeCatalog {
+  readonly maxWikiSources?: number
   readonly collections: readonly KnowledgeCollection[]
   readonly uploadBytes: number
   readonly documentTextCharacters: number
@@ -238,6 +241,7 @@ export interface KnowledgeCatalog {
 
 /** Search filters; an empty query lists the selected documents. */
 export interface KnowledgeSearch {
+  readonly status?: KnowledgeStatus
   readonly query: string
   readonly collectionId?: CollectionId
   readonly kind?: KnowledgeKind
@@ -592,6 +596,8 @@ export interface KnowledgeGraph {
 
 /** Original upload; data is canonical base64 and name is a leaf filename. */
 export interface KnowledgeUpload {
+  /** Stable client file slot within this batch, retained across transport retries. */
+  readonly batchItemId?: string
   readonly collectionId: CollectionId
   readonly name: string
   readonly data: string

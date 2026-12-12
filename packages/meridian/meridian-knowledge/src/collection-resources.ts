@@ -13,7 +13,7 @@ const digest = (text: string): string => createHash('sha256').update(text).diges
 const label = (text: string): string => text.replaceAll(/[\\`*_[\]<>#|]/gu, character => `\\${character}`).replaceAll(/[\r\n]/gu, ' ')
 const topicOrder = new Intl.Collator('zh-CN')
 
-type TopicDocument = Pick<KnowledgeDocument, 'id' | 'title' | 'kind' | 'status' | 'excerpt'>
+type TopicDocument = Pick<KnowledgeDocument, 'id' | 'title' | 'kind' | 'status' | 'excerpt' | 'wikiNeedsReview'>
 type Topic = {
   readonly id: string
   readonly title: string
@@ -57,7 +57,8 @@ function topicWindow<T, View extends { readonly revision: string }>(view: View, 
 
 function topicPreview(document: KnowledgeSearchHit): TopicDocument {
   const { id, title, kind, status, excerpt } = document
-  return { id, title: shortLabel(title), kind, status, excerpt: shortLabel(excerpt) }
+  return { id, title: shortLabel(title), kind, status, excerpt: shortLabel(excerpt),
+    ...(document.wikiNeedsReview ? { wikiNeedsReview: true as const } : {}) }
 }
 
 function shortLabel(text: string): string {
@@ -184,21 +185,21 @@ export class KnowledgeCollectionResources {
       const topicId = `topic-${digest(JSON.stringify([id, category]))}`
       const items = group.map(topicPreview)
       const wikis = items.filter(document => document.kind === 'wiki')
-      const preview = wikis.find(document => document.status === 'ready' && document.excerpt.length > 0)
+      const preview = wikis.find(document => !document.wikiNeedsReview && document.status === 'ready' && document.excerpt.length > 0)
       topics.push({ id: topicId, title: shortLabel(category), documents: group.length, wikiPages: wikis.length,
         ...(preview === undefined ? {} : { preview }) })
       topicDocuments.set(topicId, { category: category.length <= 200 && group.every(document => document.category === category)
         ? category : null, items })
       lines.push(`### ${label(category)}`, '')
       for (const document of group) {
-        lines.push(`- [${label(document.title)}](documents/${document.id}.md) · ${document.kind === 'wiki' ? 'Wiki' : '原文'} · ${document.status} · ${document.curationState ?? 'unorganized'}${document.tags.length === 0 ? '' : ` · ${document.tags.map(label).join('、')}`} · ID: ${document.id}`)
+        lines.push(`- [${label(document.title)}](documents/${document.id}.md) · ${document.kind === 'wiki' ? 'Wiki' : '原文'} · ${document.status}${document.wikiNeedsReview ? ' · 待复核' : ''} · ${document.curationState ?? 'unorganized'}${document.tags.length === 0 ? '' : ` · ${document.tags.map(label).join('、')}`} · ID: ${document.id}`)
       }
       lines.push('')
     }
     lines.push('## 待处理资料', '')
-    const pending = documents.filter(document => document.status !== 'ready' || document.error !== undefined
+    const pending = documents.filter(document => document.wikiNeedsReview || document.status !== 'ready' || document.error !== undefined
       || document.curationState === 'unorganized' || document.curationState === 'draft' || document.curationState === 'pending_review')
-    lines.push(...(pending.length === 0 ? ['暂无解析待处理项。'] : pending.map(document => `- ${label(document.title)} · ${document.status} · ID: ${document.id}`)), '')
+    lines.push(...(pending.length === 0 ? ['暂无解析待处理项。'] : pending.map(document => `- ${label(document.title)} · ${document.status}${document.wikiNeedsReview ? ' · 待复核' : ''} · ID: ${document.id}`)), '')
     const content = lines.join('\n')
     const directory = this.directory(id)
     await mkdir(directory, { recursive: true, mode: 0o700 })
