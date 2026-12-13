@@ -222,11 +222,14 @@ export class KnowledgeCollectionResources {
    * @param revision - expected Markdown revision for continuing a read.
    * @returns content and an explicit continuation, never an implicit full-library claim.
    */
-  async readIndex(id: CollectionId, offset: number, limit: number, revision?: string): Promise<KnowledgeCollectionIndex> {
-    const page = this.requireIndex(id)
-    if (revision !== undefined && page.file.revision !== revision) throw new Error('Library index changed. Start at offset zero.')
-    const content = page.content.slice(offset, offset + limit)
-    return { ...page.file, content, offset, nextOffset: offset + content.length < page.file.characters ? offset + content.length : null }
+  readIndex(id: CollectionId, offset: number, limit: number, revision?: string): Promise<KnowledgeCollectionIndex> {
+    return new Promise((resolve) => {
+      const page = this.requireIndex(id)
+      if (revision !== undefined && page.file.revision !== revision) throw new Error('Library index changed. Start at offset zero.')
+      const content = page.content.slice(offset, offset + limit)
+      const next = offset + content.length
+      resolve({ ...page.file, content, offset, nextOffset: next < page.file.characters ? next : null })
+    })
   }
 
   /**

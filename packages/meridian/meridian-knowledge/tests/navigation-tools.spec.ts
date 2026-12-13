@@ -91,12 +91,14 @@ it('opens compact topics and rejects continuations after their published revisio
   const request = { collection_id: collection, view: 'topic', topic_id: topic.id, limit: 1 }
   expect(overview.view).toBe('topics')
   expect(topic).toMatchObject({ documents: 2, wikiPages: 2 })
+  const topicRequest = { id: collection, topicId: topic.id, limit: 1, revision: overview.revision }
   const first = await call('knowledge_index', { ...request, revision: overview.revision })
   expect(first.value).toMatchObject({ view: 'topic', topicId: topic.id, category: '公共采购', total: 2, revision: overview.revision,
-    nextOffset: 1, items: [expect.objectContaining({ excerpt: expect.any(String), title: expect.any(String) })] })
+    nextOffset: 1, items: ctx.meridianKnowledge.collectionTopics(topicRequest).items })
   expect(JSON.stringify(first.value)).not.toContain(source)
   const second = await call('knowledge_index', { ...request, offset: 1, revision: overview.revision })
-  expect(second.value).toMatchObject({ total: 2, nextOffset: null, items: [expect.objectContaining({ id: expect.any(String) })] })
+  expect(second.value).toMatchObject({ total: 2, nextOffset: null,
+    items: ctx.meridianKnowledge.collectionTopics({ ...topicRequest, offset: 1 }).items })
   expect(second.value).not.toEqual(first.value)
   expect((await call('knowledge_index', { collection_id: collection, view: 'topic' })).isError).toBe(true)
   expect((await call('knowledge_index', { ...request, view: 'topics' })).isError).toBe(true)
@@ -112,5 +114,5 @@ it('opens compact topics and rejects continuations after their published revisio
   expect((await call('knowledge_index', { ...request, offset: 1, revision: overview.revision })).isError).toBe(true)
   const current = ctx.meridianKnowledge.collectionTopics({ id: collection, topicId: topic.id })
   expect(current.revision).not.toBe(overview.revision)
-  expect(current.items).toEqual(expect.arrayContaining([expect.objectContaining({ excerpt: expect.stringContaining('更正申请范围') })]))
+  expect(current.items.find(item => item.title === '主题一')?.excerpt).toContain('更正申请范围')
 })
