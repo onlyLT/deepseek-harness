@@ -278,7 +278,7 @@ Each run starts a new Session. Its input and subsequent tool results append thro
 The library preserves unsupported originals and makes these limits visible to its consumers.
 
 - **Shared authorization** — authenticated users share read and write access. There are no individual accounts, collection permissions, or per-user records; one server process owns the writable directory.
-- **Extraction coverage** — Search indexes selectable text and the generated Wiki. Vision recognition requires an image-capable model. Office extraction depends on the configured converter, and extraction bounds can omit content.
+- **Extraction coverage** — Search indexes selectable text, locally recognized text and the generated Wiki. Local OCR works offline after setup. Visual review requires an image-capable model. Office extraction depends on the configured converter, and extraction bounds can omit content.
 - **Keyword retrieval** — search uses available text and metadata; no embedding service, semantic similarity index, or policy-validity assessment is performed.
 - **Source refresh** — a manual refresh or a configured inspection detects updates to mounted files.
 - **Managed writes only** — tools can create and update managed Wiki pages but cannot rewrite mounted originals or imported Wiki pages. Automatic checks cover recorded fields and citations; they do not assess legal authority or semantic policy validity.
