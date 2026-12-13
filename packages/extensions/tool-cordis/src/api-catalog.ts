@@ -1527,10 +1527,34 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'settings with the approved instructions; stale approvals reject.',
       },
       {
-        signature: '@Remote readCollectionIndex(request: { id: CollectionId; offset?: number; limit?: number }): Promise<KnowledgeCollectionIndex>',
+        signature: '@Remote readCollectionIndex(request: { id: CollectionId offset?: number limit?: number revision?: string }): Promise<KnowledgeCollectionIndex>',
         description: 'Read the generated library index; directory links identify live knowledge documents.',
         parameters: [{ name: 'request', description: 'library identity and bounded character pagination.' }],
         returns: 'directory Markdown, content hash and explicit continuation.',
+      },
+      {
+        signature: '@Remote collectionTopics(request: { id: CollectionId topicId?: string offset?: number limit?: number revision?: string }): KnowledgeCollectionTopics',
+        description: 'Read compact topic cards or one topic\'s document cards from a single published library revision.',
+        parameters: [{ name: 'request', description: 'library, optional topic, and revision-pinned item pagination.' }],
+        returns: 'the requested page of topic or document cards.',
+      },
+      {
+        signature: '@Remote legacySourcePreview(request: KnowledgeLegacySourcePreviewRequest): KnowledgeLegacySourcePreview',
+        description: 'Inspect the source paths declared by imported Wiki pages without modifying their files.',
+        parameters: [{ name: 'request', description: 'visible library and bounded pagination.' }],
+        returns: 'resolved originals, uncertain matches and the next page offset.',
+      },
+      {
+        signature: '@Remote librarianStatus(request: { collectionId: CollectionId }): KnowledgeLibrarianStatus',
+        description: 'Read the latest inspection state for a visible library.',
+        parameters: [{ name: 'request', description: 'the library to inspect.' }],
+        returns: 'durable inspection counts together with current scan progress.',
+      },
+      {
+        signature: '@Remote runLibrarian(request: { collectionId: CollectionId }): Promise<KnowledgeLibrarianStatus>',
+        description: 'Rescan mounted sources and reconcile one visible library against its last inspection.',
+        parameters: [{ name: 'request', description: 'library to inspect.' }],
+        returns: 'committed inspection counts and the number of Wiki pages requiring review.',
       },
       {
         signature: '@Remote prepareCollectionRules(id: CollectionId): Promise<KnowledgeRuleDraft>',
@@ -1675,6 +1699,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Start an ordinary logged chat that reads selected sources and creates cited Wiki pages through tools.',
         parameters: [{ name: 'request', description: 'selected source identities and optional user directions.' }, { name: 'signal', description: 'caller cancellation before the chat has accepted its first message.' }],
         returns: 'the normal session identity used by the UI to open the chat.',
+      },
+      {
+        signature: '@Remote runTopicWiki(request: KnowledgeTopicWikiRequest, signal: AbortSignal): Promise<KnowledgeTopicWikiResult>',
+        description: 'Run a scoped Agent and commit a topic revision after validating its evidence and live source versions.',
+        parameters: [{ name: 'request', description: 'library, category and exact original sources to use.' }, { name: 'signal', description: 'caller cancellation through completion of the evidence draft.' }],
+        returns: 'the published managed topic and its logged Agent session.',
       },
       {
         signature: '@Remote askKnowledge(request: KnowledgeAsk, signal: AbortSignal): Promise<{ sessionId: SessionId }>',
@@ -5426,6 +5456,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface KnowledgeCollectionSettings {\n    readonly id: CollectionId;\n    readonly purpose: string;\n    readonly profile: KnowledgeProfile;\n    readonly rules: readonly KnowledgeRuleApproval[];\n    readonly tags: readonly string[];\n    readonly managedRule?: KnowledgeRuleDraft;\n}',
   },
   {
+    name: 'KnowledgeCollectionTopics',
+    declaration: 'export type KnowledgeCollectionTopics = TopicPage & ({\n    readonly view: \'topics\';\n    readonly items: readonly Topic[];\n} | {\n    readonly view: \'topic\';\n    readonly topicId: string;\n    readonly category: string | null;\n    readonly items: readonly TopicDocument[];\n});',
+  },
+  {
     name: 'KnowledgeCoverage',
     declaration: 'export interface KnowledgeCoverage {\n    readonly documents: number;\n    readonly ready: number;\n    readonly warned: number;\n    readonly unparsed: number;\n    readonly unsupported: number;\n    readonly failed: number;\n}',
   },
@@ -5459,7 +5493,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeDocument',
-    declaration: 'export interface KnowledgeDocument {\n    readonly id: KnowledgeId;\n    readonly collectionId: CollectionId;\n    readonly title: string;\n    readonly name: string;\n    readonly relativePath: string;\n    readonly kind: KnowledgeKind;\n    readonly status: KnowledgeStatus;\n    readonly extension: string;\n    readonly category: string;\n    readonly tags: readonly string[];\n    readonly bytes: number;\n    readonly uploadedAt?: string;\n    readonly updatedAt: string;\n    readonly readOnly: boolean;\n    readonly excerpt: string;\n    readonly error?: string;\n    readonly importedStatus?: string;\n}',
+    declaration: 'export interface KnowledgeDocument {\n    readonly id: KnowledgeId;\n    readonly collectionId: CollectionId;\n    readonly title: string;\n    readonly name: string;\n    readonly relativePath: string;\n    readonly kind: KnowledgeKind;\n    readonly status: KnowledgeStatus;\n    readonly extension: string;\n    readonly category: string;\n    readonly tags: readonly string[];\n    readonly bytes: number;\n    readonly uploadedAt?: string;\n    readonly updatedAt: string;\n    readonly readOnly: boolean;\n    readonly excerpt: string;\n    readonly error?: string;\n    readonly importedStatus?: string;\n    readonly wikiNeedsReview?: true;\n}',
   },
   {
     name: 'KnowledgeEvidence',
@@ -5540,6 +5574,30 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'KnowledgeKind',
     declaration: 'export type KnowledgeKind = \'source\' | \'wiki\';',
+  },
+  {
+    name: 'KnowledgeLegacySourcePreview',
+    declaration: 'export interface KnowledgeLegacySourcePreview {\n    readonly collectionId: CollectionId;\n    readonly offset: number;\n    readonly total: number;\n    readonly nextOffset?: number;\n    readonly summary: Readonly<Record<KnowledgeLegacySourceRow[\'state\'], number>>;\n    readonly items: readonly KnowledgeLegacySourceRow[];\n}',
+  },
+  {
+    name: 'KnowledgeLegacySourcePreviewRequest',
+    declaration: 'export interface KnowledgeLegacySourcePreviewRequest {\n    readonly collectionId: CollectionId;\n    readonly offset?: number;\n    readonly limit?: number;\n}',
+  },
+  {
+    name: 'KnowledgeLegacySourceReference',
+    declaration: 'export interface KnowledgeLegacySourceReference {\n    readonly field: \'原文\' | \'来源\';\n    readonly label: string;\n    readonly status: KnowledgeLegacySourceStatus;\n    readonly candidates: readonly Pick<KnowledgeDocument, \'id\' | \'title\' | \'relativePath\'>[];\n}',
+  },
+  {
+    name: 'KnowledgeLegacySourceRow',
+    declaration: 'export interface KnowledgeLegacySourceRow {\n    readonly id: KnowledgeId;\n    readonly title: string;\n    readonly relativePath: string;\n    readonly state: \'linked\' | \'needs_review\' | \'missing_metadata\' | \'invalid_metadata\';\n    readonly nativeSourceIds: readonly KnowledgeId[];\n    readonly suggestedSourceIds: readonly KnowledgeId[];\n    readonly references: readonly KnowledgeLegacySourceReference[];\n    readonly omittedReferences: number;\n}',
+  },
+  {
+    name: 'KnowledgeLegacySourceStatus',
+    declaration: 'export type KnowledgeLegacySourceStatus = \'matched\' | \'candidate\' | \'ambiguous\' | \'missing\' | \'invalid\' | \'outside\';',
+  },
+  {
+    name: 'KnowledgeLibrarianStatus',
+    declaration: 'export interface KnowledgeLibrarianStatus {\n    readonly collectionId: CollectionId;\n    readonly phase: \'idle\' | \'running\' | \'ready\' | \'failed\';\n    readonly checkedAt: string | null;\n    readonly sources: number;\n    readonly wikiPages: number;\n    readonly changed: number;\n    readonly removed: number;\n    readonly staleWiki: number;\n    readonly rulesChanged: boolean;\n}',
   },
   {
     name: 'KnowledgeLocation',
@@ -5632,6 +5690,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'KnowledgeStatus',
     declaration: 'export type KnowledgeStatus = \'ready\' | \'unparsed\' | \'unsupported\' | \'failed\';',
+  },
+  {
+    name: 'KnowledgeTopicWikiRequest',
+    declaration: 'export interface KnowledgeTopicWikiRequest {\n    readonly collectionId: CollectionId;\n    readonly category: string;\n    readonly documentIds: readonly KnowledgeId[];\n    readonly instruction?: string;\n}',
+  },
+  {
+    name: 'KnowledgeTopicWikiResult',
+    declaration: 'export interface KnowledgeTopicWikiResult {\n    readonly document: KnowledgeDocument;\n    readonly sessionId: SessionId;\n}',
   },
   {
     name: 'KnowledgeTrash',
