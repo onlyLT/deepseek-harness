@@ -150,6 +150,7 @@ function splitMatches(fields: KnowledgeSearchFields, term: Term, titleOnly: bool
 export class SearchTerms {
   private readonly terms: readonly Term[]
   private readonly evidence: readonly Term[]
+  /** Required substrings for narrowing the index. An empty term retains all candidates for that alternative. */
   readonly candidates: readonly string[]
 
   /** @param request - query, field and matching mode for a single prepared search. */

@@ -83,7 +83,7 @@ export interface Config {
   readonly pdfVisionMinImagePagePercent: number
   /** Preferred scan rendering resolution before attachment limits are applied. */
   readonly pdfVisionDpi: number
-  /** Local OCR provider, enabled on Windows when the packaged helper is available. */
+  /** Local OCR provider. Automatic selection prefers registered RapidOCR, then the Windows helper. */
   readonly ocrEngine: string
   /** Windows OCR language tag. */
   readonly ocrLanguage: string
@@ -93,9 +93,11 @@ export interface Config {
   readonly ocrModelRoot?: string
   /** Confidence percentage below which recognition needs review. */
   readonly ocrMinConfidence: number
-  /** Local OCR work limits for a single original. */
+  /** Maximum pages to recognize with local OCR per original. */
   readonly ocrMaxPages: number
+  /** Maximum pixels in one image submitted to local OCR. */
   readonly ocrMaxPixels: number
+  /** Local OCR time limit per original, in milliseconds. */
   readonly ocrTimeoutMs: number
   /** Permit visual Agent review of flagged pages during automatic organization. */
   readonly ocrVisionReview: boolean

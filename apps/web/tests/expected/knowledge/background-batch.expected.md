@@ -9,3 +9,4 @@
   - paragraph: subagent 批量整编
   - paragraph: 已收录 2 · 选中文件 2 · 已整编 2 · 运行中 0 · 排队 0 · 异常 0 · 待处理 0
   - button "处理未完成项" [disabled]
+  - status: 已提交 1 份资料重新整编。

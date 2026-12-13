@@ -19,7 +19,9 @@ const pageSchema = z.object({
     text: z.string().trim().min(1).max(8192), confidence: z.number().min(0).max(1).optional(),
   })).max(MAX_OCR_BLOCKS),
 })
+/** A recognized raster and its text blocks in source pixel coordinates. */
 export type OcrInputPage = z.infer<typeof pageSchema>
+/** A private worker that recognizes the pages of one original in sequence. */
 export interface OcrSession {
   /** Recognize one bounded raster, returning coordinates in source pixels. */
   read(image: Uint8Array): Promise<OcrInputPage>
@@ -27,6 +29,7 @@ export interface OcrSession {
   close(): void
 }
 
+/** A local OCR provider with the configured limits for recognizing each original. */
 export interface LocalOcr {
   readonly engine: 'windows' | 'paddle' | 'rapid'
   readonly threshold: number

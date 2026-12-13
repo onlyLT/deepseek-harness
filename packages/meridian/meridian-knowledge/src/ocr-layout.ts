@@ -82,6 +82,7 @@ export class OcrDocument {
   }
 
   /**
+   * Add available text and review evidence for one page of the original.
    * @param page - one-based original page.
    * @param native - selectable text, which always takes precedence over OCR.
    * @param raster - lazy renderer for missing or mixed text only.
@@ -141,7 +142,11 @@ export class OcrDocument {
         : uncertain ? { issue: 'uncertain' as const } : {}) })
   }
 
-  /** @returns searchable text, compact quality status and durable evidence for recognized spans. */
+  /**
+   * Package the extracted text and review evidence for the original.
+   * @param incomplete - whether the caller stopped before all pages were available.
+   * @returns searchable text, quality status and durable evidence for recognized spans.
+   */
   result(incomplete: boolean): {
     text: string
     truncated: boolean

@@ -1779,6 +1779,24 @@ export interface Config {
   readonly pdfVisionMinImagePagePercent: number
   /** Preferred scan rendering resolution before attachment limits are applied. */
   readonly pdfVisionDpi: number
+  /** Local OCR provider. Automatic selection prefers registered RapidOCR, then the Windows helper. */
+  readonly ocrEngine: string
+  /** Windows OCR language tag. */
+  readonly ocrLanguage: string
+  /** Absolute path to an isolated Python environment with PaddleOCR. */
+  readonly ocrPython?: string
+  /** Absolute parent of both local PP-OCRv5 mobile models. */
+  readonly ocrModelRoot?: string
+  /** Confidence percentage below which recognition needs review. */
+  readonly ocrMinConfidence: number
+  /** Maximum pages to recognize with local OCR per original. */
+  readonly ocrMaxPages: number
+  /** Maximum pixels in one image submitted to local OCR. */
+  readonly ocrMaxPixels: number
+  /** Local OCR time limit per original, in milliseconds. */
+  readonly ocrTimeoutMs: number
+  /** Permit visual Agent review of flagged pages during automatic organization. */
+  readonly ocrVisionReview: boolean
   /** Maximum combined source and owned document count. */
   readonly maxDocuments: number
   /** Maximum records in one search response. */
@@ -1816,7 +1834,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/meridian/meridian-knowledge/src/index.ts:61`](../packages/meridian/meridian-knowledge/src/index.ts)
+Source: [`packages/meridian/meridian-knowledge/src/index.ts:64`](../packages/meridian/meridian-knowledge/src/index.ts)
 
 <a id="deepseek-aidsh-meridian-skills"></a>
 

@@ -1503,6 +1503,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'matching document metadata and total count.',
       },
       {
+        signature: 'searchForAgent(request: KnowledgeSearch, sessionId: SessionId | undefined): KnowledgeSearchResult',
+        description: 'Search within the selection captured by a live question.',
+        parameters: [{ name: 'request', description: 'filters and pagination.' }, { name: 'sessionId', description: 'tool caller, absent for shared catalog queries.' }],
+        returns: 'selected documents and coverage for only those documents.',
+      },
+      {
         signature: '@Remote async openCollection(id: CollectionId): Promise<KnowledgeCollectionGuide>',
         description: 'Open a visible collection\'s purpose, approved rules, index sections and extraction coverage.',
         parameters: [{ name: 'id', description: 'visible collection identity.' }],
@@ -1579,6 +1585,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Search live indexed text with literal terms or bounded RE2 expressions and source positions.',
         parameters: [{ name: 'request', description: 'expression, filters, context and continuation.' }, { name: 'signal', description: 'caller cancellation.' }],
         returns: 'a bounded match page and extraction coverage, excluding recycle-bin entries.',
+      },
+      {
+        signature: 'grepForAgent(request: KnowledgeGrep, signal: AbortSignal, sessionId: SessionId | undefined): Promise<KnowledgeGrepResult>',
+        description: 'Search original lines within the selection captured by a live question.',
+        parameters: [{ name: 'request', description: 'line filters and pagination.' }, { name: 'signal', description: 'caller cancellation.' }, { name: 'sessionId', description: 'tool caller, absent for shared catalog queries.' }],
+        returns: 'matching lines and coverage within the selection.',
       },
       {
         signature: '@Remote outline(request: { id: KnowledgeId; offset?: number; limit?: number }): KnowledgeOutline',
@@ -5425,7 +5437,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeCatalog',
-    declaration: 'export interface KnowledgeCatalog {\n    readonly collections: readonly KnowledgeCollection[];\n    readonly uploadBytes: number;\n    readonly documentTextCharacters: number;\n    readonly categories: readonly string[];\n    readonly extensions: readonly string[];\n    readonly autoOrganizeUploads: boolean;\n    readonly ingestionPollMs: number;\n}',
+    declaration: 'export interface KnowledgeCatalog {\n    readonly maxWikiSources?: number;\n    readonly collections: readonly KnowledgeCollection[];\n    readonly uploadBytes: number;\n    readonly documentTextCharacters: number;\n    readonly categories: readonly string[];\n    readonly extensions: readonly string[];\n    readonly autoOrganizeUploads: boolean;\n    readonly ingestionPollMs: number;\n}',
   },
   {
     name: 'KnowledgeClassification',
@@ -5493,7 +5505,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeDocument',
-    declaration: 'export interface KnowledgeDocument {\n    readonly id: KnowledgeId;\n    readonly collectionId: CollectionId;\n    readonly title: string;\n    readonly name: string;\n    readonly relativePath: string;\n    readonly kind: KnowledgeKind;\n    readonly status: KnowledgeStatus;\n    readonly extension: string;\n    readonly category: string;\n    readonly tags: readonly string[];\n    readonly bytes: number;\n    readonly uploadedAt?: string;\n    readonly updatedAt: string;\n    readonly readOnly: boolean;\n    readonly excerpt: string;\n    readonly error?: string;\n    readonly importedStatus?: string;\n    readonly wikiNeedsReview?: true;\n}',
+    declaration: 'export interface KnowledgeDocument {\n    readonly id: KnowledgeId;\n    readonly collectionId: CollectionId;\n    readonly title: string;\n    readonly name: string;\n    readonly relativePath: string;\n    readonly kind: KnowledgeKind;\n    readonly status: KnowledgeStatus;\n    readonly extension: string;\n    readonly category: string;\n    readonly tags: readonly string[];\n    readonly bytes: number;\n    readonly uploadedAt?: string;\n    readonly updatedAt: string;\n    readonly readOnly: boolean;\n    readonly excerpt: string;\n    readonly error?: string;\n    readonly importedStatus?: string;\n    readonly ocr?: KnowledgeOcrSummary;\n    readonly wikiNeedsReview?: true;\n}',
   },
   {
     name: 'KnowledgeEvidence',
@@ -5565,7 +5577,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeIngestion',
-    declaration: 'export interface KnowledgeIngestion {\n    readonly id: KnowledgeId;\n    readonly phase: \'queued\' | \'running\' | \'completed\' | \'failed\' | \'interrupted\' | \'blocked\';\n    readonly sessionId?: SessionId;\n    readonly batchId?: KnowledgeBatchId;\n    readonly error?: string;\n    readonly updatedAt: string;\n}',
+    declaration: 'export interface KnowledgeIngestion {\n    readonly visual?: true;\n    readonly id: KnowledgeId;\n    readonly phase: \'queued\' | \'running\' | \'completed\' | \'failed\' | \'interrupted\' | \'blocked\';\n    readonly sessionId?: SessionId;\n    readonly batchId?: KnowledgeBatchId;\n    readonly error?: string;\n    readonly updatedAt: string;\n}',
   },
   {
     name: 'KnowledgeIngestionLog',
@@ -5602,6 +5614,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'KnowledgeLocation',
     declaration: 'export interface KnowledgeLocation {\n    readonly line: number;\n    readonly endLine: number;\n    readonly column: number;\n    readonly heading?: string;\n    readonly page?: number;\n    readonly excerpt: string;\n}',
+  },
+  {
+    name: 'KnowledgeOcrBlock',
+    declaration: 'export interface KnowledgeOcrBlock {\n    readonly start: number;\n    readonly end: number;\n    readonly x: number;\n    readonly y: number;\n    readonly width: number;\n    readonly height: number;\n    readonly tableRow?: number | undefined;\n    readonly tableColumn?: number | undefined;\n    readonly confidence?: number | undefined;\n    readonly suspect?: true | undefined;\n}',
+  },
+  {
+    name: 'KnowledgeOcrPage',
+    declaration: 'export interface KnowledgeOcrPage {\n    readonly page: number;\n    readonly width: number;\n    readonly height: number;\n    readonly blocks: readonly KnowledgeOcrBlock[];\n    readonly tableRows: number;\n    readonly issue?: \'empty\' | \'failed\' | \'limit\' | \'uncertain\' | undefined;\n}',
+  },
+  {
+    name: 'KnowledgeOcrSummary',
+    declaration: 'export type KnowledgeOcrSummary = {\n    readonly engine: \'windows\' | \'paddle\' | \'rapid\';\n    readonly pages: number;\n    readonly reviewPages: number;\n    readonly unscored: boolean;\n    readonly vision: boolean;\n};',
   },
   {
     name: 'KnowledgeOrganizationPage',
@@ -5649,7 +5673,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeRead',
-    declaration: 'export interface KnowledgeRead {\n    readonly document: KnowledgeDocument;\n    readonly policy?: KnowledgePolicyMetadata;\n    readonly content: string;\n    readonly links: readonly KnowledgeDocument[];\n    readonly backlinks: readonly KnowledgeDocument[];\n    readonly unresolvedLinks?: readonly string[];\n    readonly referenceIssues?: readonly {\n        target: string;\n        reason: \'missing\' | \'outside\' | \'ambiguous\' | \'invalid\';\n        line?: number;\n    }[];\n    readonly ingestion?: KnowledgeIngestion;\n}',
+    declaration: 'export interface KnowledgeRead {\n    readonly ocrPages?: readonly KnowledgeOcrPage[];\n    readonly document: KnowledgeDocument;\n    readonly policy?: KnowledgePolicyMetadata;\n    readonly content: string;\n    readonly links: readonly KnowledgeDocument[];\n    readonly backlinks: readonly KnowledgeDocument[];\n    readonly unresolvedLinks?: readonly string[];\n    readonly referenceIssues?: readonly {\n        target: string;\n        reason: \'missing\' | \'outside\' | \'ambiguous\' | \'invalid\';\n        line?: number;\n    }[];\n    readonly ingestion?: KnowledgeIngestion;\n}',
   },
   {
     name: 'KnowledgeRule',
@@ -5669,7 +5693,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeSearch',
-    declaration: 'export interface KnowledgeSearch {\n    readonly query: string;\n    readonly collectionId?: CollectionId;\n    readonly kind?: KnowledgeKind;\n    readonly category?: string;\n    readonly extension?: string;\n    readonly limit?: number;\n    readonly offset?: number;\n    readonly mode?: KnowledgeQueryMode;\n    readonly field?: \'all\' | \'title\';\n    readonly sort?: KnowledgeSort;\n    readonly cursor?: KnowledgeCursor;\n    readonly maxBytes?: number;\n}',
+    declaration: 'export interface KnowledgeSearch {\n    readonly status?: KnowledgeStatus;\n    readonly query: string;\n    readonly collectionId?: CollectionId;\n    readonly kind?: KnowledgeKind;\n    readonly category?: string;\n    readonly extension?: string;\n    readonly limit?: number;\n    readonly offset?: number;\n    readonly mode?: KnowledgeQueryMode;\n    readonly field?: \'all\' | \'title\';\n    readonly sort?: KnowledgeSort;\n    readonly cursor?: KnowledgeCursor;\n    readonly maxBytes?: number;\n}',
   },
   {
     name: 'KnowledgeSearchHit',
@@ -5705,7 +5729,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeUpload',
-    declaration: 'export interface KnowledgeUpload {\n    readonly collectionId: CollectionId;\n    readonly name: string;\n    readonly data: string;\n    readonly batchId?: KnowledgeBatchId;\n}',
+    declaration: 'export interface KnowledgeUpload {\n    readonly batchItemId?: string;\n    readonly collectionId: CollectionId;\n    readonly name: string;\n    readonly data: string;\n    readonly batchId?: KnowledgeBatchId;\n}',
   },
   {
     name: 'KnowledgeUploadResult',

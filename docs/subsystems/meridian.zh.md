@@ -180,6 +180,14 @@ Shared knowledge service with serialized metadata changes and confirmed permanen
 @Remote search(request: KnowledgeSearch): KnowledgeSearchResult
 
 /**
+ * Search within the selection captured by a live question.
+ * @param request - filters and pagination.
+ * @param sessionId - tool caller, absent for shared catalog queries.
+ * @returns selected documents and coverage for only those documents.
+ */
+searchForAgent(request: KnowledgeSearch, sessionId: SessionId | undefined): KnowledgeSearchResult
+
+/**
  * Open a visible collection's purpose, approved rules, index sections and extraction coverage.
  * @param id - visible collection identity.
  * @returns the library entry; changed instruction files lose their approved status.
@@ -271,6 +279,15 @@ Shared knowledge service with serialized metadata changes and confirmed permanen
  * @returns a bounded match page and extraction coverage, excluding recycle-bin entries.
  */
 @Remote grep(request: KnowledgeGrep, signal: AbortSignal): Promise<KnowledgeGrepResult>
+
+/**
+ * Search original lines within the selection captured by a live question.
+ * @param request - line filters and pagination.
+ * @param signal - caller cancellation.
+ * @param sessionId - tool caller, absent for shared catalog queries.
+ * @returns matching lines and coverage within the selection.
+ */
+grepForAgent(request: KnowledgeGrep, signal: AbortSignal, sessionId: SessionId | undefined): Promise<KnowledgeGrepResult>
 
 /**
  * Read section locations without returning the complete body of a large index page.

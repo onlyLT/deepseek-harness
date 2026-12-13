@@ -4,17 +4,19 @@
     - heading "政策库" [level=3]
     - button "查看体检"
     - button "检查来源变化"
-    - status: 等待首次检查
+    - status:
+      - text: 来源检查完成 上次检查
+      - time: {{checked-at}}
     - term: 原件
-    - definition: "0"
+    - definition: "1"
     - term: Wiki 页面
-    - definition: "0"
+    - definition: "2"
     - term: 变化的条目
-    - definition: "0"
+    - definition: "2"
     - term: 缺失的条目
     - definition: "0"
     - term: 待核对 Wiki
-    - definition: "0"
+    - definition: "1"
   - button "主题目录"
   - button "预览旧来源" [expanded]
   - term: 原件可定位

@@ -3,6 +3,7 @@ import type { SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
 import type { KnowledgeOcrPage } from './types.ts'
 
 /**
+ * Crop flagged OCR rows with the adjacent text needed for visual review.
  * @param image - original raster or a rendering of the same page at the attachment resolution.
  * @param page - local OCR coordinates at extraction resolution.
  * @param signal - cancellation of the visual task.

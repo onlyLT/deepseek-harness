@@ -116,6 +116,7 @@ beforeEach(async () => {
   await writeFile(overlayPath, JSON.stringify([{ insert: [
     { id: 'meridian-knowledge', name: '@deepseek-ai/dsh-meridian-knowledge', config: {
       roots: [{ id: 'projects', name: '项目库', path: projects }, { id: 'policies', name: '政策库', path: policies }], dataDir, autoOrganizeUploads: false,
+      ocrEngine: 'off',
     } },
     { id: 'meridian-knowledge-tools', name: '@deepseek-ai/dsh-meridian-knowledge/tools' },
     { id: 'meridian-knowledge-download', name: '@deepseek-ai/dsh-meridian-knowledge/download' },
@@ -254,7 +255,9 @@ it('maintains a library through topic navigation, legacy source evidence and a s
   await panel.getByRole('button', { name: '图书管理员', exact: true }).click()
   const librarian = page.locator('[data-knowledge-librarian]')
   const detail = panel.locator('[data-knowledge-detail]')
-  await librarian.getByText('等待首次检查', { exact: true }).waitFor()
+  await librarian.getByText('来源检查完成', { exact: true }).waitFor()
+  const checkedAt = await librarian.locator('time').textContent()
+  expect(checkedAt).toBeTruthy()
   await librarian.getByRole('button', { name: '预览旧来源', exact: true }).click()
   const finding = librarian.getByRole('listitem').filter({ has: page.getByRole('button', { name: '打开「应急报备旧页」', exact: true }) })
   await finding.getByText('原件可定位', { exact: true }).waitFor()
@@ -262,15 +265,17 @@ it('maintains a library through topic navigation, legacy source evidence and a s
   await finding.getByText('展开来源记录', { exact: true }).click()
   await finding.getByText('已匹配原件', { exact: true }).waitFor()
   await compareOrRefreshGolden(join(dirname(EXPECTED), 'librarian.expected.md'),
-    await captureStableAria(page, '[data-knowledge-librarian]', scaffold.workspaceCwd), MODE)
+    await captureStableAria(page, '[data-knowledge-librarian]', scaffold.workspaceCwd, {
+      replacements: [[checkedAt!, '{{checked-at}}']],
+    }), MODE)
   await finding.getByRole('button', { name: '打开「应急报备规定」', exact: true }).click()
   await detail.getByRole('heading', { name: '应急报备规定', exact: true, level: 2 }).waitFor()
   await detail.getByText(quote, { exact: true }).waitFor()
   await detail.getByRole('button', { name: '关闭资料详情', exact: true }).click()
   await librarian.getByRole('button', { name: '检查来源变化', exact: true }).click()
   await librarian.getByText('来源检查完成', { exact: true }).waitFor()
-  const inspection = host.meridianKnowledge.librarianStatus({ collectionId: source.collectionId })
-  expect(inspection).toMatchObject({ phase: 'ready', sources: 1, changed: 0 })
+  await expect.poll(() => host.meridianKnowledge.librarianStatus({ collectionId: source.collectionId }))
+    .toMatchObject({ phase: 'ready', sources: 1, changed: 0 })
 
   await librarian.getByRole('button', { name: '主题目录', exact: true }).click()
   const topics = librarian.getByRole('region', { name: '主题目录', exact: true })
