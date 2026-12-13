@@ -212,7 +212,35 @@ Shared knowledge service with serialized metadata changes and confirmed permanen
  * @param request - library identity and bounded character pagination.
  * @returns directory Markdown, content hash and explicit continuation.
  */
-@Remote readCollectionIndex(request: { id: CollectionId; offset?: number; limit?: number }): Promise<KnowledgeCollectionIndex>
+@Remote readCollectionIndex(request: { id: CollectionId offset?: number limit?: number revision?: string }): Promise<KnowledgeCollectionIndex>
+
+/**
+ * Read compact topic cards or one topic's document cards from a single published library revision.
+ * @param request - library, optional topic, and revision-pinned item pagination.
+ * @returns the requested page of topic or document cards.
+ */
+@Remote collectionTopics(request: { id: CollectionId topicId?: string offset?: number limit?: number revision?: string }): KnowledgeCollectionTopics
+
+/**
+ * Inspect the source paths declared by imported Wiki pages without modifying their files.
+ * @param request - visible library and bounded pagination.
+ * @returns resolved originals, uncertain matches and the next page offset.
+ */
+@Remote legacySourcePreview(request: KnowledgeLegacySourcePreviewRequest): KnowledgeLegacySourcePreview
+
+/**
+ * Read the latest inspection state for a visible library.
+ * @param request - the library to inspect.
+ * @returns durable inspection counts together with current scan progress.
+ */
+@Remote librarianStatus(request: { collectionId: CollectionId }): KnowledgeLibrarianStatus
+
+/**
+ * Rescan mounted sources and reconcile one visible library against its last inspection.
+ * @param request - library to inspect.
+ * @returns committed inspection counts and the number of Wiki pages requiring review.
+ */
+@Remote runLibrarian(request: { collectionId: CollectionId }): Promise<KnowledgeLibrarianStatus>
 
 /**
  * Prepare a starter draft for an existing library without replacing an existing draft or approval.
@@ -386,6 +414,14 @@ async readForAgent(id: KnowledgeId, sessionId: SessionId | undefined): Promise<K
  * @returns the normal session identity used by the UI to open the chat.
  */
 @Remote runWiki(request: KnowledgeWikiRun, signal: AbortSignal): Promise<KnowledgeWikiRunResult>
+
+/**
+ * Run a scoped Agent and commit a topic revision after validating its evidence and live source versions.
+ * @param request - library, category and exact original sources to use.
+ * @param signal - caller cancellation through completion of the evidence draft.
+ * @returns the published managed topic and its logged Agent session.
+ */
+@Remote runTopicWiki(request: KnowledgeTopicWikiRequest, signal: AbortSignal): Promise<KnowledgeTopicWikiResult>
 
 /**
  * Start a logged Agent question with read-only knowledge tools scoped to the requested sources.
