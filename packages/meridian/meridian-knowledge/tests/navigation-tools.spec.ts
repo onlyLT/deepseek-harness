@@ -1,4 +1,5 @@
 /** Logged navigation and draft tools against a real temporary knowledge store. */
+import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -114,5 +115,6 @@ it('opens compact topics and rejects continuations after their published revisio
   expect((await call('knowledge_index', { ...request, offset: 1, revision: overview.revision })).isError).toBe(true)
   const current = ctx.meridianKnowledge.collectionTopics({ id: collection, topicId: topic.id })
   expect(current.revision).not.toBe(overview.revision)
+  assert(current.view === 'topic')
   expect(current.items.find(item => item.title === '主题一')?.excerpt).toContain('更正申请范围')
 })
