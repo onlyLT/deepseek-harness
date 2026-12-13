@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { OfficeToPdfRequest, OfficeToPdfResult } from '@deepseek-ai/dsh-office-to-pdf/types'
+import type { LocalOcr, OcrInputPage } from '../src/ocr-engine.ts'
 import { extractDocument, needsVisualSource, withVisualSource, type ExtractRequest } from '../src/extract.ts'
 
 const imageLimits = { maxImageBytes: 1_048_576, maxImagesPerMessage: 1, maxMessageImageBytes: 1_048_576,
@@ -260,5 +261,83 @@ describe('knowledge original extraction', () => {
     const controller = new AbortController()
     const convert = vi.fn(async () => { controller.abort(reason); return conversion(pdf(['Text'])) })
     await expect(extractDocument(request('a.doc', 'bytes', { signal: controller.signal, officeToPdf: { convert } }))).rejects.toBe(reason)
+  })
+})
+
+function localProvider(read: (image: Uint8Array) => Promise<OcrInputPage>, overrides: Partial<LocalOcr> = {}): LocalOcr {
+  return { engine: 'paddle', pixels: 90_000, pages: 10, dpi: 120, threshold: 0.9, vision: true, timeout: 10_000,
+    start: async () => ({ read, close: () => {} }), ...overrides }
+}
+function box(text: string, x: number, y: number, confidence = 0.99) {
+  return { text, x, y, width: 45, height: 12, confidence }
+}
+
+describe('offline recognition', () => {
+  it('reads only raster pages, suppresses duplicate embedded text and limits visual review to the one uncertain row', async () => {
+    const read = vi.fn().mockResolvedValueOnce({ width: 200, height: 100, blocks: [
+      box('Selectable header', 10, 12), box('资金分配', 10, 50),
+    ] }).mockResolvedValueOnce({ width: 200, height: 100, blocks: [
+      box('标准', 120, 20), box('项目', 10, 20), box('350元', 120, 45, 0.61), box('住宿', 10, 45),
+    ] })
+    const input = request('mix.pdf', pdf(['Selectable header', 'Native text', null], false, { 1: '170 0 0 65 15 10' }),
+      { ocr: localProvider(read) })
+    const result = await extractDocument(input)
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(result.text).toBe('## Page 1\n\nSelectable header\n资金分配\n\n## Page 2\n\nNative text\n\n## Page 3\n\n项目 | 标准\n住宿 | 350元')
+    expect(result.ocr).toMatchObject({ engine: 'paddle', pages: 2, reviewPages: 1, vision: true })
+    expect(result.ocrPages?.[1]).toMatchObject({ page: 3, tableRows: 2, issue: 'uncertain' })
+    const block = result.ocrPages![1]!.blocks.find(b => b.suspect)!
+    expect(block.confidence).toBe(0.61)
+    expect(result.text.slice(block.start, block.end)).toBe('350元')
+    await withVisualSource(input, 'mix.pdf', imageLimits, 180, async (source) => {
+      expect(source.pages).toEqual([3])
+      await expect(source.image(1, input.signal)).rejects.toThrow('not selected')
+      const image = await source.image(3, input.signal)
+      expect(image.name).toBe('OCR review 3.png')
+      expect(Buffer.from(image.data).readUInt32BE(20)).toBeLessThan(150)
+    }, result.ocrPages)
+  })
+
+  it('keeps native PDFs entirely local without starting a worker or inventing confidence', async () => {
+    const start = vi.fn()
+    const input = request('text.pdf', pdf(['Budget 2026']), { ocr: localProvider(vi.fn(), { start }) })
+    expect(await extractDocument(input)).toEqual({ status: 'ready', text: '## Page 1\n\nBudget 2026', truncated: false })
+    expect(start).not.toHaveBeenCalled()
+    const image = await extractDocument(request('photo.png', 'example', { ocr: localProvider(async () =>
+      ({ width: 200, height: 100, blocks: [box('预算', 10, 10)] })) }))
+    expect(needsVisualSource({ extension: 'png', ocr: image.ocr! })).toBe(false)
+    expect(image.ocr?.reviewPages).toBe(0)
+  })
+
+  it('keeps successful pages searchable and closes the worker on a failed or blank page', async () => {
+    const close = vi.fn()
+    const read = vi.fn().mockRejectedValueOnce(new Error('bad image')).mockResolvedValueOnce({ width: 100, height: 100, blocks: [] })
+    const result = await extractDocument(request('partial.pdf', pdf(['Good', null, null]), { ocr: localProvider(read,
+      { vision: false, start: async () => ({ read, close }) }) }))
+    expect(result.text).toBe('## Page 1\n\nGood')
+    expect(result.ocrPages?.map(p => p.issue)).toEqual(['failed','empty'])
+    expect(result.error).toContain('2, 3')
+    expect(needsVisualSource({ extension: 'pdf', ocr: result.ocr! })).toBe(false)
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it('stops at page and text limits without sending skipped pages to a model', async () => {
+    const read = vi.fn().mockResolvedValue({ width: 150, height: 100, blocks: [box('测试金额', 10, 5)] })
+    const result = await extractDocument(request('large.pdf', pdf([null, null, 'Last page']), { ocr: localProvider(read, { pages: 1 }) }))
+    expect(read).toHaveBeenCalledOnce()
+    expect(result.text).toContain('Last page')
+    expect(result).toMatchObject({ truncated: true, ocr: { pages: 1, vision: false } })
+    const short = await extractDocument(request('small.png', 'image', { maxChars: 3, ocr: localProvider(read) }))
+    expect(short).toMatchObject({ text: '', truncated: true, ocr: { vision: false } })
+    expect(short.ocrPages?.[0]?.blocks).toEqual([])
+  })
+
+  it('propagates cancellation while reading a page and closes the OCR session', async () => {
+    const controller = new AbortController()
+    const close = vi.fn()
+    const read = vi.fn().mockImplementation(async () => { controller.abort(new Error('cancel OCR')); throw controller.signal.reason })
+    await expect(extractDocument(request('scan.jpg', 'image', { signal: controller.signal,
+      ocr: localProvider(read, { start: async () => ({ read, close }) }) }))).rejects.toThrow('cancel OCR')
+    expect(close).toHaveBeenCalledOnce()
   })
 })

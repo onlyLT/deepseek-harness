@@ -7,6 +7,10 @@ import type { PDFDocumentProxy, PDFPageProxy, TextItem } from 'pdfjs-dist/types/
 import type { ImageAttachmentLimits, ImageMediaType, SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { OfficeSourceKey, OfficeToPdfRequest, OfficeToPdfResult } from '@deepseek-ai/dsh-office-to-pdf/types'
+import { cropOcrReview } from './ocr-crop.ts'
+import { OcrDocument } from './ocr-layout.ts'
+import type { LocalOcr } from './ocr-engine.ts'
+import type { KnowledgeOcrPage, KnowledgeOcrSummary } from './types.ts'
 import { extractWorkbook } from './workbook.ts'
 
 /** Authorized bytes and deployment limits for one extraction operation. */
@@ -18,6 +22,7 @@ export interface ExtractRequest {
   readonly maxPages: number
   readonly minImagePagePercent: number
   readonly signal: AbortSignal
+  readonly ocr?: LocalOcr
   readonly officeToPdf?: {
     /**
      * @param request - source identity and deferred byte read.
@@ -30,6 +35,8 @@ export interface ExtractRequest {
 
 /** Selectable text and formats that require visual recognition. */
 export interface ExtractResult {
+  readonly ocr?: KnowledgeOcrSummary
+  readonly ocrPages?: readonly KnowledgeOcrPage[]
   readonly text: string
   readonly status: 'ready' | 'needs-ocr' | 'unsupported'
   readonly truncated: boolean
@@ -207,6 +214,21 @@ async function pdfPageEvidence(
 
 function pdfText(bytes: Uint8Array, request: ExtractRequest): Promise<ExtractResult> {
   return withPdf(bytes, request.signal, async (pdf) => {
+    if (request.ocr) {
+      const ocr = new OcrDocument(request.ocr, request.signal, request.maxChars)
+      const provider = request.ocr
+      try {
+        for (let n = 1; n <= Math.min(pdf.numPages, request.maxPages); n += 1) {
+          const page = await pdfPageEvidence(pdf, n, request, request.maxChars)
+          await ocr.add(n, page.text, page.visual === undefined ? undefined : async () => {
+            const image = await renderPage(pdf, n, 'scan', { maxImagePixels: provider.pixels,
+              maxImageDimension: Math.min(provider.pixels, 10_000) }, provider.dpi, request.signal)
+            return image.data
+          })
+        }
+        return ocr.result(pdf.numPages > request.maxPages)
+      } finally { ocr.close() }
+    }
     let text = ''
     let truncated = pdf.numPages > request.maxPages
     const blankPages: number[] = []
@@ -282,6 +304,13 @@ export async function extractDocument(request: ExtractRequest): Promise<ExtractR
     request.signal.throwIfAborted()
     return pdfText(converted.pdf, request)
   }
+  if (request.ocr && visualMediaTypes.has(extension.slice(1))) {
+    const ocr = new OcrDocument(request.ocr, request.signal, request.maxChars)
+    try {
+      await ocr.add(1, '', async () => request.bytes)
+      return ocr.result(false)
+    } finally { ocr.close() }
+  }
   if (visualMediaTypes.has(extension.slice(1))) return { text: '', status: 'needs-ocr', truncated: false,
     error: 'Image originals are preserved. Visual recognition is required to read supported raster images.' }
   if (unsupportedImages.has(extension)) return { text: '', status: 'unsupported', truncated: false,
@@ -297,7 +326,8 @@ export async function extractDocument(request: ExtractRequest): Promise<ExtractR
  * @param document - indexed source metadata, with its latest extraction diagnostic when available.
  * @returns whether automatic organization can open the image or render scanned pages.
  */
-export function needsVisualSource(document: { extension: string; error?: string }): boolean {
+export function needsVisualSource(document: { extension: string; error?: string; ocr?: KnowledgeOcrSummary }): boolean {
+  if (document.ocr) return document.ocr.vision
   return visualMediaTypes.has(document.extension) || (
     (document.extension === 'pdf' || officeExtensions.has(document.extension)) &&
     (document.error?.startsWith(scanWarning) === true || document.error?.startsWith(emptyPdfWarning) === true
@@ -321,7 +351,7 @@ interface PdfSurface {
 }
 
 async function renderPage(
-  pdf: PDFDocumentProxy, number: number, name: string, limits: ImageAttachmentLimits, dpi: number, signal: AbortSignal,
+  pdf: PDFDocumentProxy, number: number, name: string, limits: Pick<ImageAttachmentLimits, 'maxImagePixels' | 'maxImageDimension'>, dpi: number, signal: AbortSignal,
 ): Promise<SaveImageAttachment> {
   signal.throwIfAborted()
   const page = await pdf.getPage(number)
@@ -359,16 +389,30 @@ async function renderPage(
  * @param limits - existing attachment pixel and dimension limits.
  * @param dpi - preferred PDF raster resolution.
  * @param use - owner of the visual source, which closes when the callback settles.
+ * @param review - recognition evidence limiting visual review to unresolved pages.
  * @returns callback result.
  */
 export async function withVisualSource<T>(
   request: ExtractRequest, displayName: string, limits: ImageAttachmentLimits, dpi: number, use: (source: VisualSource) => Promise<T>,
+  review?: readonly KnowledgeOcrPage[],
 ): Promise<T> {
   request.signal.throwIfAborted()
   if (request.bytes.byteLength > request.maxBytes) throw new Error('Document exceeds the configured extraction byte limit.')
   const extension = extname(request.path).slice(1).toLowerCase()
+  const selected = review?.filter(p => p.issue !== undefined)
+  const inspect = (source: VisualSource): Promise<T> => {
+    if (!selected) return use(source)
+    if (!selected.length || selected.some(p => !source.pages.includes(p.page))) throw new Error('Review pages changed. Parse the original again.')
+    return use({ pages: selected.map(p => p.page), image: async (number, signal) => {
+      const page = selected.find(p => p.page === number)
+      if (!page) throw new Error('Page is not selected for OCR review.')
+      const input = await source.image(number, signal)
+      if (page.issue !== 'uncertain') return input
+      return cropOcrReview(input, page, signal)
+    } })
+  }
   const mediaType = visualMediaTypes.get(extension)
-  if (mediaType !== undefined) return use({ pages: [1], image: (_page, signal) => {
+  if (mediaType !== undefined) return inspect({ pages: [1], image: (_page, signal) => {
     signal.throwIfAborted()
     return Promise.resolve({ mediaType, data: request.bytes, name: displayName })
   } })
@@ -384,6 +428,6 @@ export async function withVisualSource<T>(
     for (let n = 1; n <= pdf.numPages; n += 1) {
       if ((await pdfPageEvidence(pdf, n, request, 1)).visual !== undefined) pages.push(n)
     }
-    return use({ pages, image: (page, signal) => renderPage(pdf, page, displayName, limits, dpi, signal) })
+    return inspect({ pages, image: (page, signal) => renderPage(pdf, page, displayName, limits, dpi, signal) })
   })
 }

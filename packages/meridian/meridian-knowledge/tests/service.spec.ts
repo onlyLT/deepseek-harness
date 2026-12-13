@@ -62,6 +62,86 @@ async function mount(paths: Awaited<ReturnType<typeof fixture>>, config: Partial
   return { ...host, service: host.ctx.meridianKnowledge }
 }
 
+it.skipIf(process.env.DSH_OCR_SMOKE !== '1')('indexes Chinese scans locally and reloads exact coordinates with OCR offline', async () => {
+  const { createCanvas } = await import('@napi-rs/canvas')
+  const paths = await fixture()
+  const page = createCanvas(1300, 420)
+  const ink = page.getContext('2d')
+  ink.fillStyle = 'white'
+  ink.fillRect(0, 0, 1300, 420)
+  ink.fillStyle = 'black'
+  ink.font = '56px "Microsoft YaHei"'
+  ink.fillText('示例财政局 差旅费管理办法', 45, 95)
+  ink.fillText('住宿费限额每人每天350元', 45, 191)
+  ink.fillText('2026年度预算执行情况', 45, 296)
+  const bytes = page.toBuffer('image/png')
+  const first = await mount(paths, { ocrEngine: 'windows' })
+  expect((await first.service.openCollection(collection)).capabilities.ocr).toBe(true)
+  const source = await first.service.upload({ collectionId: collection, name: '无标题.png', data: bytes.toString('base64') })
+  expect(source, source.error).toMatchObject({ status: 'ready', ocr: { engine: 'windows', unscored: true, reviewPages: 0 } })
+  const original = await first.service.read(source.id)
+  expect(original.content).toContain('住宿费限额每人每天350元')
+  const match = original.ocrPages![0]!.blocks.find(b => original.content.slice(b.start,b.end).includes('350元'))
+  expect(match?.y).toBeGreaterThan(50)
+  expect(match?.confidence).toBeUndefined()
+  expect(first.service.search({ query: '预算执行情况' }).items[0]?.match?.page).toBe(1)
+  expect(first.create).not.toHaveBeenCalled()
+  await first.ctx.fiber.dispose()
+  const second = await mount(paths, { ocrEngine: 'off' })
+  expect((await second.service.read(source.id)).ocrPages).toEqual(original.ocrPages)
+  expect(second.service.search({ query: '350元' }).items[0]?.id).toBe(source.id)
+  await expect(second.service.parse(source.id)).rejects.toThrow('retained')
+  expect((await second.service.read(source.id)).content).toBe(original.content)
+  expect(await readFile((await second.service.sourceFile(source.id)).path)).toEqual(bytes)
+}, 20_000)
+
+it.skipIf(process.env.DSH_RAPID_SMOKE !== '1')('indexes an offline PP-OCR scan with table rows, page numbers and scores', async () => {
+  const { createCanvas } = await import('@napi-rs/canvas')
+  const { deflateSync } = await import('node:zlib')
+  const page = createCanvas(1250, 480)
+  const ink = page.getContext('2d')
+  ink.fillStyle = 'white'
+  ink.fillRect(0, 0, 1250, 480)
+  ink.fillStyle = 'black'
+  ink.font = '54px "Microsoft YaHei"'
+  for (const [j, row] of [['项目名称', '预算金额', '资金来源'], ['培训费', '350元', '一般预算'], ['住宿费', '860元', '专项资金']].entries()) {
+    for (const [i, value] of row.entries()) ink.fillText(value, 50 + 410 * i, 110 + 130 * j)
+  }
+  const rgba = ink.getImageData(0, 0, 1250, 480).data
+  const pixels = Buffer.alloc(1250 * 480)
+  for (let i = 0; i < pixels.length; i++) pixels[i] = rgba[i * 4]!
+  const scan = deflateSync(pixels).toString('latin1')
+  const draw = 'q 500 0 0 192 0 0 cm /Scan Do Q'
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 192] /Resources << /XObject << /Scan 5 0 R >> >> /Contents 4 0 R >>',
+    '<< /Length ' + draw.length + ' >>\nstream\n' + draw + '\nendstream',
+    '<< /Type /XObject /Subtype /Image /Width 1250 /Height 480 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length '
+      + scan.length + ' >>\nstream\n' + scan + '\nendstream',
+  ]
+  let pdf = '%PDF-1.4\n'
+  const offsets = objects.map((o,i) => {
+    const p = pdf.length
+    pdf += String(i + 1) + ' 0 obj\n' + o + '\nendobj\n'
+    return String(p).padStart(10,'0') + ' 00000 n \n'
+  })
+  pdf += 'xref\n0 6\n0000000000 65535 f \n' + offsets.join('') + 'trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n' + pdf.length + '\n%%EOF\n'
+  const paths = await fixture()
+  const { service, create } = await mount(paths, { ocrEngine: 'auto', ocrMinConfidence: 99, ocrVisionReview: false })
+  const source = await service.upload({ collectionId: collection, name: '扫描.pdf', data: Buffer.from(pdf,'latin1').toString('base64') })
+  const detail = await service.read(source.id)
+  expect(source, source.error).toMatchObject({ status: 'ready', ocr: { engine: 'rapid', unscored: false, vision: false, reviewPages: 1 } })
+  expect(detail.content).toContain('培训费 | 350元 | 一般预算')
+  expect(detail.content).toContain('住宿费 | 860元 | 专项资金')
+  expect(detail.ocrPages?.[0]?.tableRows).toBe(3)
+  const amount = detail.ocrPages![0]!.blocks.find(b => detail.content.slice(b.start,b.end) === '350元')
+  expect(amount?.confidence).toBeGreaterThan(0)
+  expect(amount).toMatchObject({ suspect: true, tableRow: 2, tableColumn: 2 })
+  expect(service.search({ query: '860元' }).items[0]?.match?.page).toBe(1)
+  expect(create).not.toHaveBeenCalled()
+}, 30_000)
+
 function questionTools(ctx: Context) {
   const tools = { presentAs: vi.fn(), restrict: vi.fn(),
     guard: vi.fn<(policy: (execution: Pick<ToolExecution, 'name' | 'arguments'>) => string | undefined) => void>() }

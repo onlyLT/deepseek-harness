@@ -28,7 +28,7 @@ async function fixture() {
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(MeridianKnowledge, {
-    roots: [{ id: 'fiscal', name: '财政测试库', path: source }], dataDir: join(root, 'managed'),
+    ocrEngine: 'off', roots: [{ id: 'fiscal', name: '财政测试库', path: source }], dataDir: join(root, 'managed'),
   })
   await ctx.plugin(KnowledgeTools, { readCharacters: 8 })
   let sequence = 0

@@ -106,8 +106,42 @@ export interface KnowledgeDocument {
   readonly excerpt: string
   readonly error?: string
   readonly importedStatus?: string
+  readonly ocr?: KnowledgeOcrSummary
   /** The most recent librarian inspection found evidence that needs review. */
   readonly wikiNeedsReview?: true
+}
+
+/** OCR text positions are UTF-16 offsets in the indexed content, coordinates are pixels of the rendered page. */
+export interface KnowledgeOcrBlock {
+  readonly start: number
+  readonly end: number
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly tableRow?: number | undefined
+  readonly tableColumn?: number | undefined
+  readonly confidence?: number | undefined
+  readonly suspect?: true | undefined
+}
+
+/** One visual page handled locally. Empty blocks with a failure require the original page. */
+export interface KnowledgeOcrPage {
+  readonly page: number
+  readonly width: number
+  readonly height: number
+  readonly blocks: readonly KnowledgeOcrBlock[]
+  readonly tableRows: number
+  readonly issue?: 'empty' | 'failed' | 'limit' | 'uncertain' | undefined
+}
+
+/** Compact extraction state exposed with search hits and ingestion records. */
+export type KnowledgeOcrSummary = {
+  readonly engine: 'windows' | 'paddle' | 'rapid'
+  readonly pages: number
+  readonly reviewPages: number
+  readonly unscored: boolean
+  readonly vision: boolean
 }
 
 /** Upload outcome. A duplicate returns the existing document without changing or organizing it. */
@@ -475,6 +509,7 @@ export interface KnowledgeCurationReview {
 
 /** Text and resolved outgoing/incoming references for one document. */
 export interface KnowledgeRead {
+  readonly ocrPages?: readonly KnowledgeOcrPage[]
   readonly document: KnowledgeDocument
   readonly policy?: KnowledgePolicyMetadata
   readonly content: string

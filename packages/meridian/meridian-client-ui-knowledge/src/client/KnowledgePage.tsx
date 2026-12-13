@@ -267,7 +267,7 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
                   </details>
                   : <p className={css.askScope}>{askTarget?.mode === 'selection'
                     ? t('askSelectionScope', { count: String(askDocuments.length) }) : t('askCollectionScope', { name: scopeName })}</p>}
-                {askDocuments.some(item => item.wikiNeedsReview || item.status !== 'ready' || item.error !== undefined)
+                {askDocuments.some(item => item.wikiNeedsReview || item.ocr?.unscored || item.status !== 'ready' || item.error !== undefined)
                   && <p className={css.notice}>{t('askEvidenceWarning')}</p>}
                 {askLimitExceeded && <p role="alert" className={css.error}>{t('selectionLimit', { limit: String(maxSources) })}</p>}
                 <label htmlFor={`${askForm}-question`}>{t('askQuestion')}</label>
@@ -391,6 +391,7 @@ export function KnowledgePage(props: KnowledgePageProps): ReactNode {
                 </button>
                 <div className={css.badges}><Tag>{t(document.kind)}</Tag><Tag tone={document.status === 'ready' ? 'success' : document.status === 'failed' ? 'danger' : 'warning'}>{t(document.status)}</Tag>
                   {document.wikiNeedsReview && <Tag tone="warning">{t('wikiNeedsReview')}</Tag>}
+                  {document.ocr && <Tag>{t('ocrLabel')}</Tag>}
                   {document.status === 'ready' && document.error !== undefined && <Tag tone="warning">{t('parseWarning')}</Tag>}
                   {organizationBadge(document)}
                 </div>

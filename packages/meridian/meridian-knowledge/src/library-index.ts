@@ -21,6 +21,7 @@ export interface IndexedKnowledge {
   readonly path: string
   readonly content: string
   readonly sourceIds: readonly KnowledgeId[]
+  readonly ocrPages?: KnowledgeRead['ocrPages']
   readonly legacySources?: LegacySources
 }
 
@@ -684,6 +685,7 @@ export class KnowledgeIndex {
     const related = (ids: Iterable<KnowledgeId>): KnowledgeDocument[] => [...ids]
       .map(key => this.documents.get(key)?.document).filter((value): value is KnowledgeDocument => value !== undefined)
     return { document: record.document, content: record.content,
+      ...(record.ocrPages === undefined ? {} : { ocrPages: record.ocrPages }),
       links: related(references.outgoing.get(id)?.keys() ?? []),
       backlinks: related(references.incoming.get(id)?.keys() ?? []),
       unresolvedLinks: references.unresolved.get(id) ?? [],

@@ -21,6 +21,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import { stringify as stringifyYaml } from 'yaml'
 import { knowledgeDataDirectory } from './config.ts'
+import { openLocalOcr, type LocalOcr } from './ocr-engine.ts'
 import { extractDocument, needsVisualSource, withVisualSource, type ExtractRequest } from './extract.ts'
 import { registerUploadIngestionTools, trackUploadRead, validateUploadWiki, type UploadIngestion, type UploadWikiDraft } from './ingestion-tools.ts'
 import { KnowledgeIndex, scanKnowledgeRoots, type IndexedKnowledge, type KnowledgeRoot } from './library-index.ts'
@@ -82,6 +83,22 @@ export interface Config {
   readonly pdfVisionMinImagePagePercent: number
   /** Preferred scan rendering resolution before attachment limits are applied. */
   readonly pdfVisionDpi: number
+  /** Local OCR provider, enabled on Windows when the packaged helper is available. */
+  readonly ocrEngine: string
+  /** Windows OCR language tag. */
+  readonly ocrLanguage: string
+  /** Absolute path to an isolated Python environment with PaddleOCR. */
+  readonly ocrPython?: string
+  /** Absolute parent of both local PP-OCRv5 mobile models. */
+  readonly ocrModelRoot?: string
+  /** Confidence percentage below which recognition needs review. */
+  readonly ocrMinConfidence: number
+  /** Local OCR work limits for a single original. */
+  readonly ocrMaxPages: number
+  readonly ocrMaxPixels: number
+  readonly ocrTimeoutMs: number
+  /** Permit visual Agent review of flagged pages during automatic organization. */
+  readonly ocrVisionReview: boolean
   /** Maximum combined source and owned document count. */
   readonly maxDocuments: number
   /** Maximum records in one search response. */
@@ -130,6 +147,15 @@ export const Config: z<Partial<Config>, Config> = z.object({
   maxPdfPages: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(500),
   pdfVisionMinImagePagePercent: z.natural().min(1).max(100).default(25),
   pdfVisionDpi: z.natural().min(1).max(600).default(180),
+  ocrEngine: z.string().pattern(/^(auto|off|windows|paddle|rapid)$/u).default('auto'),
+  ocrLanguage: z.string().pattern(/^[a-zA-Z0-9-]+$/u).default('zh-CN'),
+  ocrPython: z.string().min(1),
+  ocrModelRoot: z.string().min(1),
+  ocrMinConfidence: z.natural().min(1).max(100).default(90),
+  ocrMaxPages: z.natural().min(1).max(500).default(60),
+  ocrMaxPixels: z.natural().min(1).max(100_000_000).default(16_000_000),
+  ocrTimeoutMs: z.natural().min(1).max(2_147_483_647).default(120_000),
+  ocrVisionReview: z.boolean().default(true),
   maxDocuments: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(30_000),
   maxSearchResults: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(100),
   maxSearchIndexPostings: z.natural().min(0).max(Number.MAX_SAFE_INTEGER).default(4_194_304),
@@ -176,6 +202,7 @@ export class MeridianKnowledge extends TypertRemoteService {
   static Config = Config
   static inject = ['agents', 'agentDefaultModel', 'workspaceRegistry']
 
+  private ocr: LocalOcr | undefined
   private readonly index: KnowledgeIndex
   private readonly store: KnowledgeStore
   private readonly organization: KnowledgeOrganization
@@ -249,6 +276,7 @@ export class MeridianKnowledge extends TypertRemoteService {
 
   /** Create owned storage and build the source index before publishing the service. */
   protected async [Service.init](): Promise<void> {
+    this.ocr = await openLocalOcr(this.config, this.lifetime.signal)
     this.dataRoot = await this.store.open()
     this.purge = new KnowledgePurge(this.dataRoot, this.roots)
     await this.purge.initialize()
@@ -650,7 +678,7 @@ export class MeridianKnowledge extends TypertRemoteService {
       ...(navigation === undefined ? {} : { navigation }), capabilities: {
         queryModes: ['all', 'any', 'phrase'], navigation: ['grep', 'outline', 'read_lines'],
         textExtraction: true, pdfExtraction: true, officeToPdf: this.ctx.get('officeToPdf') !== undefined,
-        ocr: false, sourceWrites: false, review: 'automatic_validation',
+        ocr: this.ocr !== undefined, sourceWrites: false, review: 'automatic_validation',
       } }
   }
 
@@ -1563,7 +1591,7 @@ export class MeridianKnowledge extends TypertRemoteService {
       const record = this.requireDocument(id)
       const request = this.extractionRequest(record.path, await this.sourceBytes(id, upstream), upstream)
       return withVisualSource(request, document.name, store.imageLimits, this.config.pdfVisionDpi, async source =>
-        this.organizeSource(record, upstream, started, selection, { source, store, seen: new Set() }))
+        this.organizeSource(record, upstream, started, selection, { source, store, seen: new Set() }), record.ocrPages)
     }
     return this.organizeSource(this.requireDocument(id), upstream, started, selection)
   }
@@ -1703,7 +1731,8 @@ export class MeridianKnowledge extends TypertRemoteService {
   }
 
   private canOrganize(document: KnowledgeDocument): boolean {
-    return document.status === 'ready' && document.error === undefined || this.uploadedSource(document) && needsVisualSource(document)
+    return document.status === 'ready' && document.error === undefined
+      || this.config.ocrVisionReview && this.uploadedSource(document) && needsVisualSource(document)
   }
 
   private uploadedSource(document: KnowledgeDocument): boolean {
@@ -1816,7 +1845,7 @@ export class MeridianKnowledge extends TypertRemoteService {
     const sources = this.index.get(document.id)?.sourceIds ?? []
     const needsReview = this.librarian.isWikiStale(document.collectionId, document.id) || sources.some((id) => {
       const source = this.index.get(id)?.document
-      return source === undefined || source.status !== 'ready' || source.error !== undefined
+      return source === undefined || source.status !== 'ready' || source.error !== undefined || source.ocr?.unscored
         || this.librarian.isWikiStale(source.collectionId, id)
     })
     return needsReview ? { ...document, wikiNeedsReview: true } : document
@@ -1888,7 +1917,9 @@ export class MeridianKnowledge extends TypertRemoteService {
       return { ...record, document: { ...(unchanged ? document : record.document),
         category: overlay.document.category, tags: overlay.document.tags,
         ...(unchanged ? { status: overlay.document.status, excerpt: overlay.document.excerpt,
+          ...(overlay.document.ocr ? { ocr: overlay.document.ocr } : {}),
           ...(overlay.document.error === undefined ? {} : { error: overlay.document.error }) } : {}) },
+      ...(unchanged && overlay.ocrPages ? { ocrPages: overlay.ocrPages } : {}),
       content: unchanged ? overlay.content : record.content, sourceIds: unchanged ? overlay.sourceIds : record.sourceIds }
     })
     for (const record of stored) {
@@ -1913,23 +1944,33 @@ export class MeridianKnowledge extends TypertRemoteService {
   }
 
   private async extracted(previous: IndexedKnowledge, bytes: Uint8Array): Promise<IndexedKnowledge> {
-    const { error: _error, ...document } = previous.document
+    const { error: _error, ocr: _priorOcr, ...document } = previous.document
+    const { ocrPages: _priorPages, ...original } = previous
     try {
       const result = await extractDocument(this.extractionRequest(previous.path, bytes, this.lifetime.signal))
       this.lifetime.signal.throwIfAborted()
       const error = [result.error, result.truncated ? 'Extracted text was truncated at the configured document limit.' : undefined]
         .filter(Boolean).join(' ') || undefined
-      return { ...previous, document: { ...document, status: result.status === 'ready' ? 'ready' : 'unsupported', excerpt: excerpt(result.text),
-        ...(error === undefined ? {} : { error }) }, content: result.text }
+      if (previous.document.ocr && previous.content && (!result.ocr || !result.text || result.truncated
+        || result.ocrPages?.some(p => p.issue === 'failed' || p.issue === 'empty' && previous.ocrPages?.some(old =>
+          old.page === p.page && old.blocks.length > 0)))) {
+        throw new Error('Reparsing failed. The existing OCR text was retained.')
+      }
+      return { ...original, ...(result.ocrPages ? { ocrPages: result.ocrPages } : {}),
+        document: { ...document, ...(result.ocr ? { ocr: result.ocr } : {}),
+          status: result.status === 'ready' ? 'ready' : 'unsupported', excerpt: excerpt(result.text),
+          ...(error === undefined ? {} : { error }) }, content: result.text }
     } catch (error) {
       this.lifetime.signal.throwIfAborted()
-      return { ...previous, document: { ...document, status: 'failed', error: diagnostic(error), excerpt: '' }, content: '' }
+      if (previous.document.ocr && previous.content) throw error
+      return { ...original, document: { ...document, status: 'failed', error: diagnostic(error), excerpt: '' }, content: '' }
     }
   }
 
   private extractionRequest(path: string, bytes: Uint8Array, signal: AbortSignal): ExtractRequest {
     const officeToPdf = this.ctx.get('officeToPdf')
-    return { path, bytes, signal, maxBytes: this.config.maxUploadBytes, maxChars: this.config.maxTextCharacters,
+    return { path, bytes, signal, ...(this.ocr ? { ocr: this.ocr } : {}),
+      maxBytes: this.config.maxUploadBytes, maxChars: this.config.maxTextCharacters,
       maxPages: this.config.maxPdfPages, minImagePagePercent: this.config.pdfVisionMinImagePagePercent,
       ...officeToPdf === undefined ? {} : { officeToPdf } }
   }
@@ -1959,6 +2000,7 @@ export class MeridianKnowledge extends TypertRemoteService {
     const sourcePath = fileRelative ?? existing?.fileRelative
     const stored: StoredKnowledge = { version: 1, recordType: record.document.readOnly ? 'overlay' : 'owned',
       document: record.document, content: record.content, sourceIds: record.sourceIds,
+      ...(record.ocrPages ? { ocrPages: record.ocrPages } : {}),
       ...(sourcePath === undefined ? {} : { fileRelative: sourcePath }),
       ...(record.document.readOnly ? { sourceVersion: sourceVersion(record.document) } : {}) }
     await this.store.save(stored)
@@ -1999,6 +2041,7 @@ function ingestionPrompt(document: KnowledgeDocument, settlement: UploadIngestio
       '调用 knowledge_curate 保存当前资料 id 的草稿，附准确行号和逐字原文摘录。已有修订先读取并传入 revision。',
       '发生求和、乘法或换算时提供明确单位和十进制校验。修正草稿返回的校验问题，无法解决则保留草稿并说明原因。不要调用 complete，服务会在本轮结束后完成校验。',
     ] : [],
+    ...document.ocr ? ['正文含本地 OCR 识别文字。重点核实金额、文号和单位。仅有局部图像时不得据此推断整页，识别不确定的结论须注明待核实。'] : [],
     ...settlement.visual === undefined ? [] : [
       `用 knowledge_read_upload_image 逐页查看以下图像页：${settlement.visual.source.pages.join('、')}。每页记录可读信息及页码。读不清的内容注明待核实；没有文字的页可说明为空白或图示。`,
       '在 Wiki 标明哪些信息来自模型识别。列出识别内容、页码和疑点，以便回看原件。',

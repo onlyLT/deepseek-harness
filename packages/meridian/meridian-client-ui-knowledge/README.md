@@ -36,6 +36,8 @@ The page has no plugin configuration fields. Collection roots, extraction limits
 
 ### Find and organize documents
 
+The local OCR label identifies recognized sources. In the detail panel, expand a page to check uncertain text, pixel bounds, inferred table cells and available confidence scores. Use the original to verify amounts. Reparse older documents from advanced operations.
+
 **Full text and document numbers** searches the current collection, or all collections when the sidebar has no collection selected. Choose **Titles or filenames** to restrict matches to document names. The **Filters** control reports active filters and can clear them without changing the query or the collection. A collection change clears the document selection.
 
 **Ask the knowledge base** opens a chat scoped to selected documents or the current collection. After a search or filter, clear the selection to ask about the current results. The button reports how many documents it takes from this page when a page or server limit applies. Expand the list to verify the titles before sending. Cursor pagination restarts from the first page when the index changes.

@@ -46,6 +46,11 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "ocr/WindowsOcr.cs",
+    "ocr/build-windows.mjs",
+    "ocr/configure-rapid.mjs",
+    "ocr/paddle_worker.py",
+    "lib/ocr/WindowsOcr.exe",
     "lib/index.js",
     "lib/types/**/*.js",
     "lib/types/**/*.d.ts",
@@ -62,6 +67,7 @@
     "@deepseek-ai/dsh-office-to-pdf": "workspace:^",
     "@deepseek-ai/dsh-subagent-in-process-driver": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:^",
+    "@napi-rs/canvas": "1.0.8",
     "decimal.js": "^10.6.0",
     "mdast-util-from-markdown": "^2.0.3",
     "parse5": "8.0.1",

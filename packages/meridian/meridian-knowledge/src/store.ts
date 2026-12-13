@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { z } from 'zod'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import { MAX_OCR_BLOCKS } from './ocr-engine.ts'
 import type { Config } from './index.ts'
 import type { IndexedKnowledge } from './library-index.ts'
 import type {
@@ -13,14 +14,30 @@ import type {
 } from './types.ts'
 
 const idSchema = z.string().regex(/^(?:src-[a-f0-9]{64}|doc-[a-f0-9-]{36})$/u)
+const pixel = z.number().int().min(0).max(100_000)
+const ocrSummary = z.object({
+  engine: z.enum(['windows', 'paddle', 'rapid']), pages: z.number().int().min(1).max(500),
+  reviewPages: z.number().int().min(0).max(500), unscored: z.boolean(), vision: z.boolean(),
+})
+const ocrPages = z.array(z.object({
+  page: z.number().int().positive(), width: pixel, height: pixel, tableRows: z.number().int().nonnegative(),
+  issue: z.enum(['empty','failed','limit','uncertain']).optional(),
+  blocks: z.array(z.object({
+    start: z.number().int().nonnegative(), end: z.number().int().positive(),
+    x: pixel, y: pixel, width: pixel.min(1), height: pixel.min(1),
+    tableRow: z.number().int().positive().optional(), tableColumn: z.number().int().positive().optional(),
+    confidence: z.number().min(0).max(1).optional(), suspect: z.literal(true).optional(),
+  })).max(MAX_OCR_BLOCKS),
+})).max(500)
 const documentSchema = z.object({
   id: idSchema, collectionId: z.string().min(1), title: z.string(), name: z.string(), relativePath: z.string(),
   kind: z.enum(['source', 'wiki']), status: z.enum(['ready', 'unparsed', 'unsupported', 'failed']),
   extension: z.string(), category: z.string(), tags: z.array(z.string()), bytes: z.number().int().nonnegative(),
   updatedAt: z.string(), readOnly: z.boolean(), excerpt: z.string(), error: z.string().optional(), importedStatus: z.string().optional(),
-  uploadedAt: z.iso.datetime().optional(),
+  uploadedAt: z.iso.datetime().optional(), ocr: ocrSummary.optional(),
 })
 const recordSchema = z.object({
+  ocrPages: ocrPages.optional(),
   version: z.literal(1), recordType: z.enum(['owned', 'overlay']), document: documentSchema,
   content: z.string(), sourceIds: z.array(idSchema), fileRelative: z.string().optional(), sourceVersion: z.string().optional(),
 })
@@ -74,6 +91,7 @@ export interface KnowledgeRemovals {
 /** One versioned, atomically replaced record; text and classification commit together. */
 export interface StoredKnowledge {
   readonly version: 1
+  readonly ocrPages?: IndexedKnowledge['ocrPages']
   readonly recordType: 'owned' | 'overlay'
   readonly document: KnowledgeDocument
   readonly content: string
@@ -170,13 +188,26 @@ export class KnowledgeStore {
       if (!entry.isFile() || entry.isSymbolicLink() || !entry.name.endsWith('.json')) throw new Error(`Invalid knowledge record: ${entry.name}`)
       if (removed.documents.has(entry.name.slice(0, -5) as KnowledgeId)) continue
       const location = await confinedKnowledgeFile(this.root, join(this.root, 'records', entry.name))
-      if (location.bytes > this.config.maxTextCharacters * 6 + 131_072) throw new Error(`Knowledge record exceeds its text limit: ${entry.name}`)
+      if (location.bytes > this.config.maxTextCharacters * 6 + 131_072 + MAX_OCR_BLOCKS * 192) throw new Error(`Knowledge record exceeds its text limit: ${entry.name}`)
       const parsed = recordSchema.parse(JSON.parse(await readFile(location.path, { encoding: 'utf8', signal })) as unknown)
       if (removed.collections.has(parsed.document.collectionId as CollectionId)) continue
       if (`${parsed.document.id}.json` !== entry.name) throw new Error(`Knowledge record identity does not match its filename: ${entry.name}`)
       if (parsed.content.length > this.config.maxTextCharacters) throw new Error(`Knowledge text exceeds maxTextCharacters: ${entry.name}`)
-      const { error, importedStatus, uploadedAt, ...document } = parsed.document
-      output.push({ ...parsed, document: { ...document,
+      const { error, importedStatus, uploadedAt, ocr, ...document } = parsed.document
+      let end = 0
+      let blocks = 0
+      const invalid = parsed.ocrPages?.some((p, i, pages) => (pages[i - 1]?.page ?? 0) >= p.page
+        || (p.issue === 'uncertain' && !p.blocks.some(b => b.suspect))
+        || p.blocks.some((b) => {
+          if (++blocks > MAX_OCR_BLOCKS || b.start < end || b.end <= b.start || b.end > parsed.content.length
+            || b.x + b.width > p.width || b.y + b.height > p.height
+            || (b.tableRow === undefined) !== (b.tableColumn === undefined) || (b.tableRow ?? 0) > p.tableRows) return true
+          end = b.end
+          return false
+        }))
+      if (invalid || ocr?.pages !== parsed.ocrPages?.length || ocr?.reviewPages !== parsed.ocrPages?.filter(p => p.issue).length
+        || (ocr && document.kind !== 'source')) throw new Error('Invalid stored OCR evidence: ' + entry.name)
+      output.push({ ...parsed, document: { ...document, ...(ocr ? { ocr } : {}),
         id: document.id as KnowledgeId, collectionId: document.collectionId as CollectionId,
         ...(error === undefined ? {} : { error }), ...(importedStatus === undefined ? {} : { importedStatus }),
         ...(uploadedAt === undefined ? {} : { uploadedAt }) },
@@ -213,7 +244,8 @@ export class KnowledgeStore {
     const value = await this.readRegistry('removals')
     if (value === undefined) return { documents: new Map(), collections: new Map() }
     const parsed = removalsSchema.parse(value)
-    const documents = parsed.documents.map(({ error, importedStatus, uploadedAt, ...document }): KnowledgeDocument => ({ ...document,
+    const documents = parsed.documents.map(({ error, importedStatus, uploadedAt, ocr, ...document }): KnowledgeDocument => ({ ...document,
+      ...(ocr ? { ocr } : {}),
       id: document.id as KnowledgeId, collectionId: document.collectionId as CollectionId,
       ...(error === undefined ? {} : { error }), ...(importedStatus === undefined ? {} : { importedStatus }),
       ...(uploadedAt === undefined ? {} : { uploadedAt }) }))
@@ -388,6 +420,7 @@ export class KnowledgeStore {
   async owned(record: StoredKnowledge): Promise<IndexedKnowledge> {
     if (record.recordType !== 'owned' || record.fileRelative === undefined || record.document.readOnly) throw new Error('Invalid owned knowledge record.')
     const file = await confinedKnowledgeFile(this.root, resolve(this.root, record.fileRelative))
-    return { document: record.document, path: file.path, content: record.content, sourceIds: record.sourceIds }
+    return { document: record.document, path: file.path, content: record.content, sourceIds: record.sourceIds,
+      ...(record.ocrPages ? { ocrPages: record.ocrPages } : {}) }
   }
 }

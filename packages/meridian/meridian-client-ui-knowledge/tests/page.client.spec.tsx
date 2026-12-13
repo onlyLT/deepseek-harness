@@ -558,6 +558,18 @@ describe('knowledge page', () => {
     expect(b.callbacks.buildWiki).toHaveBeenCalledWith({ documentIds: [documentId], instruction: '提取申报流程' })
   })
 
+  it('expands OCR evidence and highlights uncertain text at its original position', async () => {
+    const original = { ...document, status: 'ready', ocr: { engine: 'paddle', pages: 1, reviewPages: 1, vision: true, unscored: false } } as const
+    bench({ detail: { ...detail, document: original, content: '350元', ocrPages: [
+      { page: 1, width: 900, height: 400, issue: 'uncertain', tableRows: 0,
+        blocks: [{ start: 0, end: 4, x: 2, y: 3, width: 40, height: 15, confidence: 0.62, suspect: true }] },
+    ] }, result: { total: 1, items: [original] } })
+    fireEvent.click(screen.getByText(/PaddleOCR 识别了 1 页/u))
+    fireEvent.click(await screen.findByText(/第 1 页 · 1 个文本框/u))
+    expect((await screen.findByText(/置信度 62%/u)).textContent).toContain('(2, 3)')
+    expect(screen.getByText('350元', { selector: 'mark' })).toBeTruthy()
+  })
+
   it('opens a search match at the extracted passage and gives a selectable citation when clipboard access fails', async () => {
     const file = { ...document, status: 'ready' } as const
     const content = '# 附件\n## Page 5\n示例条款一。\n示例条款二。\n附注。'

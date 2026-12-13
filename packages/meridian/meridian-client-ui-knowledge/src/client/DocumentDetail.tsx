@@ -24,6 +24,38 @@ interface DetailProps extends PropsLocale<'meridianKnowledge'> {
   readonly organize: () => void
 }
 
+function OcrEvidence({ detail, t }: Pick<DetailProps, 'detail' | 't'>): ReactNode {
+  const [open, setOpen] = useState(false)
+  const [page, setPage] = useState<number>()
+  const [limit, setLimit] = useState(40)
+  const info = detail.document.ocr
+  if (!info || !detail.ocrPages) return null
+  const issues = { empty: 'ocrEmpty', failed: 'ocrFailed', limit: 'ocrLimited', uncertain: 'ocrUncertain' } as const
+  return <details onToggle={(event) => { setOpen(event.currentTarget.open) }}>
+    <summary>{t('ocrSummary', { engine: info.engine === 'windows' ? 'Windows OCR' : info.engine === 'rapid' ? 'RapidOCR' : 'PaddleOCR',
+      pages: String(info.pages), count: String(info.reviewPages) })}</summary>
+    {info.unscored && <p className={css.notice}>{t('ocrNoScore')}</p>}
+    {open && detail.ocrPages.map(item => <details key={item.page} open={page === item.page} onToggle={(event) => {
+      if (event.currentTarget.open) { setPage(item.page); setLimit(40) }
+      else setPage(current => current === item.page ? undefined : current)
+    }}>
+      <summary>{t('ocrPage', { page: String(item.page), blocks: String(item.blocks.length), rows: String(item.tableRows) })}
+        {item.issue && <Tag tone="warning">{t('wikiNeedsReview')}</Tag>}</summary>
+      {item.issue && <p className={css.notice}>{t(issues[item.issue])}</p>}
+      {page === item.page && <><ol>{item.blocks.slice(0, limit).map((block) => {
+        const text = detail.content.slice(block.start, block.end)
+        return <li key={block.start}>{block.suspect ? <mark>{text}</mark> : text}
+          <div className={css.muted}>{t('ocrPosition', { x: String(block.x), y: String(block.y),
+            width: String(block.width), height: String(block.height) })}
+          {block.tableRow && block.tableColumn && <> · {t('ocrCell', { row: String(block.tableRow), column: String(block.tableColumn) })}</>}
+          {block.confidence !== undefined && <> · {t('ocrConfidence', { score: String(Math.round(block.confidence * 100)) })}</>}</div>
+        </li>
+      })}</ol>
+      {item.blocks.length > limit && <Button size="sm" onClick={() => { setLimit(limit + 40) }}>{t('ocrMore')}</Button>}</>}
+    </details>)}
+  </details>
+}
+
 const policyFields = ['documentNumber', 'issuer', 'issueDate', 'validity'] as const
 
 /** Parse only generated topic references whose IDs also resolve to original documents. */
@@ -190,6 +222,7 @@ export function DocumentDetail({
       {document.kind === 'source' && <Button size="sm" disabled={busy} onClick={() => { parse(document.id) }}>{t(document.status === 'ready' ? 'reparse' : 'parse')}</Button>}
       <Button size="sm" disabled={busy} onClick={(event) => { classify(event.currentTarget) }}>{t('classify')}</Button>
     </div></details>
+    <OcrEvidence key={document.id} detail={detail} t={t} />
     {visualWiki ? <p className={css.notice}>{t('visualWikiHint')}</p>
       : document.status !== 'ready' && <p className={css.notice}>{t(document.status === 'unparsed' ? 'parseHint' : document.status === 'failed' ? 'failedHint' : 'unsupportedHint')}</p>}
     {document.error !== undefined && <section><h3>{t('documentWarning')}</h3><p className={css.error}>{document.error}</p></section>}
