@@ -32,7 +32,8 @@ function bench(overrides: Partial<KnowledgeState> = {}) {
   const state = createSnapshotStore<KnowledgeState>({
     status: 'ready', catalog, request: { query: '', offset: 0, limit: 40 },
     result: { items: [document, wiki], total: 2 }, searching: false, searchFailure: null, selectedId: null, location: null, detail: null,
-    reading: false, graph: null, graphLoading: false, graphFocus: null, graphOptions: {}, graphFailure: null, busy: false, failure: null,
+    reading: false, previousDocuments: [], graph: null, graphLoading: false, graphFocus: null, graphOptions: {}, graphFailure: null,
+    busy: false, failure: null,
     trash: null, trashLoading: false, previousPages: [], ...overrides,
   })
   const callbacks = {
@@ -107,6 +108,9 @@ describe('knowledge page', () => {
     expect(await screen.findByRole('button', { name: '打开「另一页旧 Wiki」' })).toBeTruthy()
     expect(b.callbacks.legacySourcePreview).toHaveBeenLastCalledWith({ collectionId, offset: 1, limit: 24 })
     expect(b.callbacks.runLibrarian).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: zh.reviewWiki }))
+    expect(b.callbacks.search).toHaveBeenCalledWith({ collectionId, query: '', offset: 0, kind: 'wiki', quality: 'review' })
+    expect(b.callbacks.setView).toHaveBeenLastCalledWith('list')
   })
 
   it('pins topic pages to the published revision and submits only selected originals', async () => {
@@ -186,6 +190,25 @@ describe('knowledge page', () => {
     expect(await dialog.findByText('已清理 1 项。')).toBeTruthy()
     expect(dialog.queryByText('missing.md')).toBeNull()
     expect(dialog.getByText('资料文件缺失')).toBeTruthy()
+  })
+
+  it('returns from a located document to the same health check without discarding selected repairs', async () => {
+    const b = bench()
+    b.callbacks.scanHealth.mockResolvedValueOnce({ ...healthy, totalFindings: 1, repairableFindings: 1,
+      filteredFindings: 1, findings: [brokenLink] })
+    fireEvent.click(screen.getByRole('button', { name: zh.healthCheck }))
+    const dialog = within(screen.getByRole('dialog', { name: '知识库体检' }))
+    fireEvent.click(await dialog.findByRole('checkbox', { name: /missing\.md/u }))
+    fireEvent.click(dialog.getByRole('button', { name: '查看资料：预算编制' }))
+    expect(b.callbacks.select).toHaveBeenCalledWith(otherId, { line: 3 })
+    act(() => { b.state.set({ ...b.state.getSnapshot(), location: { line: 3 },
+      detail: { document: wiki, links: [], backlinks: [], content: '# 预算编制\n\n[[missing.md]]' } }) })
+    const back = screen.getByRole('button', { name: zh.healthResume })
+    fireEvent.keyDown(back, { key: 'Tab' })
+    expect(b.callbacks.closeDetail).not.toHaveBeenCalled()
+    fireEvent.click(back)
+    expect(dialog.getByRole<HTMLInputElement>('checkbox', { name: /missing\.md/u }).checked).toBe(true)
+    expect(b.callbacks.scanHealth).toHaveBeenCalledOnce()
   })
 
   it('keeps the selected findings across filtered pages and sends both for cleanup', async () => {
@@ -376,8 +399,8 @@ describe('knowledge page', () => {
 
   it('uses the issued continuation, goes back by the previous request and restarts an expired search', () => {
     const cursor = 'page-two' as KnowledgeCursor
-    const first = { query: '绩效', collectionId, offset: 0 }
-    const second = { query: '绩效', collectionId, cursor }
+    const first = { query: '绩效', collectionId, offset: 0, passageLimit: 3 }
+    const second = { query: '绩效', collectionId, cursor, passageLimit: 3 }
     const b = bench({ request: first, result: { items: [document], total: 2, nextCursor: cursor, nextOffset: 1 } })
     fireEvent.click(screen.getByRole('button', { name: '下一页' }))
     expect(b.callbacks.search).toHaveBeenLastCalledWith(second)
@@ -459,7 +482,7 @@ describe('knowledge page', () => {
     expect(b.callbacks.ensure).toHaveBeenCalledOnce()
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '绩效' } })
     fireEvent.click(screen.getByRole('button', { name: '搜索' }))
-    expect(b.callbacks.search).toHaveBeenLastCalledWith({ query: '绩效', offset: 0, limit: 40 })
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ query: '绩效', offset: 0, limit: 40, passageLimit: 3 })
     fireEvent.change(screen.getByLabelText('财政领域'), { target: { value: '部门预算' } })
     expect(b.callbacks.search).toHaveBeenLastCalledWith({ query: '', offset: 0, limit: 40, category: '部门预算' })
     fireEvent.change(screen.getByLabelText('文件格式'), { target: { value: 'pdf' } })
@@ -570,14 +593,169 @@ describe('knowledge page', () => {
     expect(screen.getByText('350元', { selector: 'mark' })).toBeTruthy()
   })
 
+  it('keeps unscored OCR table cells attached to their page while paging through results', async () => {
+    const ocr = { engine: 'windows', pages: 2, reviewPages: 1, vision: false, unscored: true } as const
+    const original = { ...document, status: 'ready', ocr } as const
+    const blocks = Array.from({ length: 41 }, (_, index) => ({ start: index * 5, end: index * 5 + 4, x: 4, y: index * 20,
+      width: 30, height: 16, tableRow: index + 1, tableColumn: 2 }))
+    const source = { ...detail, document: original, content: '350元\n'.repeat(blocks.length),
+      ocrPages: [{ page: 1, width: 900, height: 900, tableRows: 41, blocks },
+        { page: 2, width: 900, height: 900, tableRows: 0, issue: 'empty' as const, blocks: [] }] }
+    const b = bench({ detail: source })
+    fireEvent.click(screen.getByText(/Windows OCR 识别了 2 页/u))
+    expect(screen.getByText(zh.ocrNoScore)).toBeTruthy()
+    const first = await screen.findByText(/第 1 页 · 41 个文本框/u)
+    fireEvent.click(first)
+    fireEvent.click(await screen.findByRole('button', { name: zh.ocrMore }))
+    expect(screen.getByText(/第 41 行第 2 列/u)).toBeTruthy()
+    fireEvent.click(screen.getByText(/第 2 页 · 0 个文本框/u))
+    expect(await screen.findByText(zh.ocrEmpty)).toBeTruthy()
+    await waitFor(() => { expect(screen.queryByText(/第 41 行第 2 列/u)).toBeNull() })
+    fireEvent.click(first)
+    expect(await screen.findByRole('button', { name: zh.ocrMore })).toBeTruthy()
+    fireEvent.click(first)
+    await waitFor(() => { expect(screen.queryByRole('button', { name: zh.ocrMore })).toBeNull() })
+    act(() => { b.state.set({ ...b.state.getSnapshot(), detail: { ...source,
+      document: { ...original, ocr: { ...ocr, unscored: false, engine: 'rapid' } } } }) })
+    expect(screen.getByText(/RapidOCR 识别了 2 页/u)).toBeTruthy()
+    expect(screen.queryByText(zh.ocrNoScore)).toBeNull()
+  })
+
+  it('looks up exact recorded numbers independently of keyword modes and offers full-text recovery', () => {
+    const b = bench({ request: { query: '示财〔2099〕17号', mode: 'any', collectionId } })
+    fireEvent.change(screen.getByLabelText(zh.searchField), { target: { value: 'number' } })
+    const request = { query: '示财〔2099〕17号', field: 'number' as const, collectionId, offset: 0 }
+    expect(b.callbacks.search).toHaveBeenLastCalledWith(request)
+    act(() => { b.state.set({ ...b.state.getSnapshot(), request, result: { items: [], total: 0 } }) })
+    expect(screen.getByText(zh.numberHelp)).toBeTruthy()
+    expect(screen.queryByLabelText(zh.queryMode)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: zh.searchAllFields }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ ...request, field: 'all' })
+  })
+
+  it('shows global text status counts, restarts filtered results and offers direct ways out of incomplete searches', () => {
+    const b = bench({ request: { query: '年度 评审', collectionId, cursor: 'old' as KnowledgeCursor, field: 'title', category: '申报' },
+      result: { items: [], total: 0, outcome: 'incomplete', qualityCounts: { readable: 32, review: 4, unavailable: 8 },
+        coverage: { documents: 90, ready: 81, warned: 4, unparsed: 8, unsupported: 0, failed: 1 } } })
+    const groups = within(screen.getByRole('group', { name: zh.qualityGroup }))
+    expect(groups.getByRole('button', { name: '全部 44' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(groups.getByRole('button', { name: '需核对 4' }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ query: '年度 评审', collectionId, field: 'title', category: '申报', quality: 'review', offset: 0 })
+    fireEvent.click(screen.getByRole('button', { name: zh.searchAllFields }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ query: '年度 评审', collectionId, field: 'all', category: '申报', offset: 0 })
+    fireEvent.click(screen.getByRole('button', { name: zh.searchAnyWords }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ query: '年度 评审', collectionId, field: 'title', category: '申报', mode: 'any', offset: 0 })
+    fireEvent.click(screen.getByRole('button', { name: zh.showUnavailable }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ query: '', collectionId, field: 'title', category: '申报', quality: 'unavailable', offset: 0 })
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('')
+  })
+
+  it('compares selected sources from different pages and sends only the retained documents', () => {
+    const b = bench({ request: { query: '支出', collectionId },
+      result: { items: [{ ...document, matchedBy: 'title', excerpt: '无关首页内容' }], total: 2 } })
+    expect(screen.getByText(zh.matchedTitle)).toBeTruthy()
+    expect(screen.queryByText('无关首页内容')).toBeNull()
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 支出标准' }))
+    act(() => { b.state.set({ ...b.state.getSnapshot(), result: { items: [wiki], total: 2 } }) })
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 预算编制' }))
+    fireEvent.click(screen.getByText('已选择 2 份资料'))
+    const selected = within(screen.getByRole('region', { name: zh.selectionReview }))
+    expect(selected.getByText(/raw\/支出标准\.pdf/u)).toBeTruthy()
+    fireEvent.click(selected.getByRole('button', { name: '核对 支出标准' }))
+    expect(b.callbacks.select).toHaveBeenCalledWith(documentId)
+    fireEvent.click(selected.getByRole('button', { name: '从已选资料移除 支出标准' }))
+    expect(selected.queryByText('支出标准')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: zh.askSelection }))
+    fireEvent.change(screen.getByLabelText(zh.askQuestion), { target: { value: '请比较条件' } })
+    fireEvent.click(screen.getByRole('button', { name: zh.askSubmit }))
+    expect(b.callbacks.askKnowledge).toHaveBeenCalledWith({ question: '请比较条件', collectionId, documentIds: [otherId] })
+  })
+
+  it('shows recorded numbers and metadata matches without treating them as evidence in the body', () => {
+    const policy = { documentNumber: '示财〔2099〕17号', issueDate: '2099年3月1日', issuer: '示例机关', validity: '试行' }
+    const b = bench({ result: { items: [{ ...document, policy, matchedBy: 'policy' }, { ...wiki, matchedBy: 'metadata' }], total: 2 } })
+    expect(screen.getByText(zh.matchedPolicy)).toBeTruthy()
+    expect(screen.getByText(zh.matchedMetadata)).toBeTruthy()
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 支出标准' }))
+    fireEvent.click(screen.getByText('已选择 1 份资料'))
+    expect(screen.getByText(/示例机关 · 2099年3月1日 · 试行/u)).toBeTruthy()
+    const match = { heading: '例外', line: 2, endLine: 2, column: 1, excerpt: '另行规定', highlights: [], excerptColumn: 1 }
+    act(() => { b.state.set({ ...b.state.getSnapshot(), result: { items: [{ ...wiki, match }], total: 1 } }) })
+    expect(screen.getByText('例外')).toBeTruthy()
+  })
+
+  it('refuses shifted, missing and partial numeric excerpts, and returns to the preceding source', () => {
+    const source = { ...detail, content: '总额 12.5 元。\n## 说明\n仅作示例。' }
+    const b = bench({ detail: source, location: { line: 1, excerpt: '12' },
+      previousDocuments: [{ id: otherId, title: wiki.title, location: { line: 6 } }] })
+    const evidence = within(screen.getByRole('region', { name: zh.sourceEvidence }))
+    expect(evidence.queryByRole('button', { name: zh.copyCitation })).toBeNull()
+    for (const location of [{ line: 1, excerpt: '100元' }, { line: 4 }, { line: 1, excerpt: '总额', excerptColumn: 1 },
+      { line: 1, excerpt: '12', excerptColumn: 2, clipped: true as const },
+      { line: 1, excerpt: '2.5 元。', excerptColumn: 5, clipped: true as const },
+      { line: 1, excerpt: '总额 12', excerptColumn: 1, clipped: true as const }]) {
+      act(() => { b.state.set({ ...b.state.getSnapshot(), location }) })
+      expect(screen.getByText(zh.evidenceUnavailable)).toBeTruthy()
+    }
+    fireEvent.click(screen.getByRole('button', { name: zh.readFullText }))
+    expect(globalThis.document.activeElement).toBe(screen.getByRole('region', { name: zh.readFullText }))
+    act(() => { b.state.set({ ...b.state.getSnapshot(), location: { line: 1, heading: document.title } }) })
+    expect(screen.getByText('第 1 行')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: zh.readFullText }))
+    expect(globalThis.document.activeElement?.textContent).toBe('总额 12.5 元。')
+    fireEvent.click(screen.getByRole('button', { name: zh.backToPassage }))
+    fireEvent.click(screen.getByRole('button', { name: '返回「预算编制」' }))
+    expect(b.callbacks.select).toHaveBeenCalledWith(otherId, { line: 6 })
+    act(() => { b.state.set({ ...b.state.getSnapshot(), previousDocuments: [{ id: otherId, title: wiki.title, location: null }] }) })
+    fireEvent.click(screen.getByRole('button', { name: '返回「预算编制」' }))
+    expect(b.callbacks.select).toHaveBeenLastCalledWith(otherId, undefined)
+  })
+
+  it('checks and copies only the selected passage, and disables copying after a document revision', async () => {
+    const file = { ...document, status: 'ready' } as const
+    const match = { page: 1, line: 2, endLine: 2, column: 1, excerpt: '甲条款', excerptColumn: 1,
+      highlights: [{ start: 0, end: 1 }], partial: true } as const
+    const next = { ...match, page: 5, line: 6, endLine: 6, excerpt: '乙条款', clipped: true, column: 3, excerptColumn: 3 } as const
+    const location = { ...match, sourceUpdatedAt: file.updatedAt, additionalMatches: [next] }
+    const revised = { ...detail, document: file, content: '## Page 1\n甲条款\n补充说明\n## Page 5\n例外条件\n附录乙条款后文\n表尾' }
+    const b = bench({ result: { items: [{ ...file, match, additionalMatches: [next] }], total: 1 } })
+    expect(b.view.container.querySelector('mark')?.textContent).toBe('甲')
+    fireEvent.click(screen.getByRole('button', { name: '查看 支出标准' }))
+    expect(b.callbacks.select).toHaveBeenCalledWith(documentId, location)
+    act(() => { b.state.set({ ...b.state.getSnapshot(), location, detail: revised }) })
+    const evidence = within(screen.getByRole('region', { name: zh.sourceEvidence }))
+    expect(evidence.getByText(zh.partialHint)).toBeTruthy()
+    expect(evidence.queryByText('例外条件')).toBeNull()
+    fireEvent.click(evidence.getByRole('button', { name: zh.nextMatch }))
+    expect(evidence.getByText(zh.clippedHint)).toBeTruthy()
+    expect(evidence.getByText('第 5 页 · 第 6 行 · 第 3 列')).toBeTruthy()
+    fireEvent.click(evidence.getByRole('button', { name: zh.showContext }))
+    expect(evidence.getByText(/例外条件/u)).toBeTruthy()
+    fireEvent.click(evidence.getByRole('button', { name: zh.hideContext }))
+    expect(evidence.queryByText(/例外条件/u)).toBeNull()
+    fireEvent.click(evidence.getByRole('button', { name: zh.readFullText }))
+    expect(globalThis.document.activeElement?.textContent).toBe('乙条款')
+    fireEvent.click(screen.getByRole('button', { name: zh.backToPassage }))
+    expect(evidence.getByText('第 5 页 · 第 6 行 · 第 3 列')).toBeTruthy()
+    fireEvent.click(evidence.getByRole('button', { name: zh.copyCitation }))
+    expect((await evidence.findByRole<HTMLTextAreaElement>('textbox')).value)
+      .toBe('支出标准 · 第 5 页 · 第 6 行 · 第 3 列\nraw/支出标准.pdf\n\n乙条款')
+    fireEvent.click(evidence.getByRole('button', { name: zh.previousMatch }))
+    expect(evidence.queryByRole('textbox')).toBeNull()
+    act(() => { b.state.set({ ...b.state.getSnapshot(), detail: { ...revised, document: { ...file, updatedAt: '2099-01-01' } } }) })
+    expect(evidence.queryByRole('button', { name: zh.copyCitation })).toBeNull()
+    expect(evidence.getByText(zh.evidenceUnavailable)).toBeTruthy()
+  })
+
   it('opens a search match at the extracted passage and gives a selectable citation when clipboard access fails', async () => {
     const file = { ...document, status: 'ready' } as const
     const content = '# 附件\n## Page 5\n示例条款一。\n示例条款二。\n附注。'
-    const match = { page: 5, heading: 'Page 5', line: 3, endLine: 4, column: 1, excerpt: content }
+    const match = { page: 5, heading: 'Page 5', line: 3, endLine: 4, column: 1, excerptColumn: 1,
+      highlights: [], excerpt: '示例条款一。\n示例条款二。' }
     const revised = { ...detail, document: file, content, policy: { documentNumber: '示财〔2099〕12号', issuer: '示例财政局' } }
     const b = bench({ result: { items: [{ ...file, match }], total: 1 } })
     fireEvent.click(screen.getByRole('button', { name: '查看 支出标准' }))
-    expect(b.callbacks.select).toHaveBeenCalledWith(documentId, match)
+    expect(b.callbacks.select).toHaveBeenCalledWith(documentId, { ...match, sourceUpdatedAt: file.updatedAt })
     act(() => { b.state.set({ ...b.state.getSnapshot(), selectedId: documentId, location: match, detail: revised }) })
 
     const evidence = within(screen.getByRole('region', { name: '原文定位' }))
@@ -600,7 +778,12 @@ describe('knowledge page', () => {
       expect(manual.value).toBe(expected)
       expect(manual.selectionEnd).toBe(expected.length)
       fireEvent.click(evidence.getByRole('button', { name: '阅读全文' }))
-      expect(globalThis.document.activeElement).toBe(screen.getByRole('region', { name: '阅读全文' }))
+      const full = screen.getByRole('region', { name: '阅读全文' })
+      expect(full.textContent).toBe(content)
+      expect(globalThis.document.activeElement).toBe(full.querySelector('mark'))
+      expect(globalThis.document.activeElement?.textContent).toBe(match.excerpt)
+      fireEvent.click(screen.getByRole('button', { name: zh.backToPassage }))
+      expect(globalThis.document.activeElement).toBe(evidence.getByRole('heading'))
 
       act(() => { b.state.set({ ...b.state.getSnapshot(), detail: { ...revised, content: content.replace('示例条款一', '修改后的条款') } }) })
       expect(evidence.queryByRole('button', { name: '复制引用' })).toBeNull()
@@ -611,9 +794,9 @@ describe('knowledge page', () => {
     }
   })
 
-  it('flags stale Wiki text and opens only resolved originals with a matching excerpt', () => {
-    const original = { ...document, status: 'ready', error: 'truncated' } as const
-    const stale = { ...wiki, wikiNeedsReview: true } as const
+  it('flags stale Wiki text and opens only resolved originals with a matching excerpt', async () => {
+    const original = { ...document, status: 'ready', quality: 'review', error: 'truncated' } as const
+    const stale = { ...wiki, quality: 'review', wikiNeedsReview: true } as const
     const b = bench({ detail: { document: stale, links: [original], backlinks: [],
       content: '# 测试\n\n## 原文证据\n\n〔1〕 [[policy-a]] 第 2 行\n\n    350 元\n\n〔2〕 [[unknown]] 第 1 行\n\n    500 元' },
     result: { total: 2, items: [stale, original] } })
@@ -626,8 +809,43 @@ describe('knowledge page', () => {
     act(() => { b.state.set({ ...b.state.getSnapshot(), location, detail: { ...detail, document: original, content: '说明\n限额 1350 元' } }) })
     expect(screen.getByText(zh.evidenceUnavailable)).toBeTruthy()
     expect(screen.queryByRole('button', { name: zh.copyCitation })).toBeNull()
-    act(() => { b.state.set({ ...b.state.getSnapshot(), detail: { ...detail, document: original, content: '说明\n限额 350 元' } }) })
+    act(() => { b.state.set({ ...b.state.getSnapshot(), detail: { ...detail, document: original, content: '说明\n限额 350 元，另有 350 元' } }) })
+    expect(screen.queryByRole('button', { name: zh.copyCitation })).toBeNull()
+    act(() => { b.state.set({ ...b.state.getSnapshot(), detail: { ...detail, document: original, content: '说明\n限额 350 元，其他费用另计' } }) })
+    fireEvent.click(screen.getByRole('button', { name: zh.copyCitation }))
+    const evidence = within(screen.getByRole('region', { name: zh.sourceEvidence }))
+    expect((await evidence.findByRole<HTMLTextAreaElement>('textbox')).value)
+      .toBe('支出标准 · 第 2 行 · 第 4 列\nraw/支出标准.pdf\n\n350 元')
+  })
+
+  it('opens multi-line Wiki citations and distinguishes unresolved reference reasons from verified sources', () => {
+    const original = { ...document, status: 'ready' as const }
+    const b = bench({ detail: { document: wiki, content: '# 条款\n[[支出标准]]', links: [original], backlinks: [],
+      unresolvedLinks: ['旧版', '附件', '路径', '语法'], referenceIssues: [
+        { target: '旧版', reason: 'missing', line: 7 }, { target: '附件', reason: 'ambiguous' },
+        { target: '路径', reason: 'outside' }, { target: '语法', reason: 'invalid' },
+      ] } })
+    expect(screen.queryByText(zh.locatedEvidence)).toBeNull()
+    expect(screen.getByText('旧版 · 目标尚未收录 · 第 7 行')).toBeTruthy()
+    expect(screen.getByText('附件 · ' + zh.referenceAmbiguous)).toBeTruthy()
+    expect(screen.getByText('路径 · ' + zh.referenceOutside)).toBeTruthy()
+    expect(screen.getByText('语法 · ' + zh.referenceInvalid)).toBeTruthy()
+    const content = '# 示例\n## 原文证据\n\n〔1〕 [[policy-a]] 第 2–3 行，PDF 第 3 页\n\n    住宿费\n    每晚 350 元'
+      + '\n\n〔2〕 [[policy-a]] 第 4–5 行\n\n    缺少一行'
+    act(() => { b.state.set({ ...b.state.getSnapshot(), detail: { document: wiki, content, links: [original], backlinks: [] } }) })
+    fireEvent.click(screen.getByRole('button', { name: '核对「支出标准」第 2–3 行' }))
+    const location = { page: 3, line: 2, endLine: 3, excerpt: '住宿费\n每晚 350 元' }
+    expect(b.callbacks.select).toHaveBeenCalledWith(documentId, location)
+    expect(screen.queryByRole('button', { name: /核对.*第 4–5 行/u })).toBeNull()
+    const source = { ...detail, document: original, content: '## Page 3\n住宿费\n每晚 350 元' }
+    act(() => { b.state.set({ ...b.state.getSnapshot(), detail: source, location }) })
+    expect(screen.getByText('第 3 页 · 第 2–3 行')).toBeTruthy()
     expect(screen.getByRole('button', { name: zh.copyCitation })).toBeTruthy()
+    act(() => { b.state.set({ ...b.state.getSnapshot(), detail: { ...source, content: '## Page 4\n住宿费\n每晚 350 元' } }) })
+    expect(screen.queryByRole('button', { name: zh.copyCitation })).toBeNull()
+    act(() => { b.state.set({ ...b.state.getSnapshot(), location: null,
+      detail: { ...detail, document: { ...document, status: 'unsupported' } } }) })
+    expect(screen.getByText(zh.unsupportedHint)).toBeTruthy()
   })
 
   it('renders safe Markdown and presents extraction failures without hiding the original', () => {
@@ -649,7 +867,7 @@ describe('knowledge page', () => {
 
   it('distinguishes visual review from completed curation when a mixed PDF also has text', async () => {
     const ingestion = { id: documentId, phase: 'completed', visual: true, updatedAt: document.updatedAt } as const
-    const mixed = { ...document, status: 'ready', error: 'Partial text' } as const
+    const mixed = { ...document, status: 'ready', quality: 'review', error: 'Partial text' } as const
     const b = bench({ selectedId: documentId, detail: { ...detail, document: mixed, ingestion },
       result: { total: 1, items: [{ ...mixed, ingestion, curationState: 'unorganized' }] } })
     expect(screen.getByText(zh.visualReview)).toBeTruthy()

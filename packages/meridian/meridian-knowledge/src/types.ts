@@ -85,6 +85,8 @@ export interface KnowledgeIngestionLog {
 export type KnowledgeKind = 'source' | 'wiki'
 /** Text availability; originals remain available when extraction fails. */
 export type KnowledgeStatus = 'ready' | 'unparsed' | 'unsupported' | 'failed'
+/** Text availability and recorded warnings, independent of a policy's legal status. */
+export type KnowledgeQuality = 'readable' | 'review' | 'unavailable'
 
 /** Metadata returned by lists, searches, imports, and mutations. */
 export interface KnowledgeDocument {
@@ -276,6 +278,9 @@ export interface KnowledgeCatalog {
 /** Search filters; an empty query lists the selected documents. */
 export interface KnowledgeSearch {
   readonly status?: KnowledgeStatus
+  readonly quality?: KnowledgeQuality
+  /** Number of local passages requested per document. Defaults to one. */
+  readonly passageLimit?: number
   readonly query: string
   readonly collectionId?: CollectionId
   readonly kind?: KnowledgeKind
@@ -284,8 +289,8 @@ export interface KnowledgeSearch {
   readonly limit?: number
   readonly offset?: number
   readonly mode?: KnowledgeQueryMode
-  /** Search all indexed fields by default, or restrict matches to titles and filenames. */
-  readonly field?: 'all' | 'title'
+  /** Search all fields, only titles and filenames, or complete document numbers from current policy records. */
+  readonly field?: 'all' | 'title' | 'number'
   /** Defaults to relevance, with title order when the query is empty. */
   readonly sort?: KnowledgeSort
   readonly cursor?: KnowledgeCursor
@@ -310,9 +315,22 @@ export interface KnowledgePolicyMetadata {
   readonly validity?: string
 }
 
-/** Document metadata plus its first located keyword match. */
+/** One verbatim search excerpt. Highlight offsets are zero-based UTF-16 ranges within the excerpt. */
+export interface KnowledgePassage extends KnowledgeLocation {
+  readonly excerptColumn: number
+  readonly highlights: readonly { readonly start: number; readonly end: number }[]
+  /** Some query terms are outside this passage. */
+  readonly partial?: true
+  /** Only part of a long line fits in the excerpt. */
+  readonly clipped?: true
+}
+
+/** A document matched by its body or by a named field when there is no local passage. */
 export interface KnowledgeSearchHit extends KnowledgeDocument {
-  readonly match?: KnowledgeLocation
+  readonly quality: KnowledgeQuality
+  readonly match?: KnowledgePassage
+  readonly additionalMatches?: readonly KnowledgePassage[]
+  readonly matchedBy?: 'title' | 'policy' | 'metadata'
   readonly policy?: KnowledgePolicyMetadata
   readonly curationState?: KnowledgeCurationState
   readonly ingestion?: KnowledgeIngestion
@@ -332,6 +350,8 @@ export interface KnowledgeCoverage {
 export interface KnowledgeSearchResult {
   readonly items: readonly KnowledgeSearchHit[]
   readonly total: number
+  /** Counts after the query and all other filters, before quality selection and pagination. */
+  readonly qualityCounts?: Readonly<Record<KnowledgeQuality, number>>
   readonly nextOffset?: number
   readonly nextCursor?: KnowledgeCursor | null
   readonly truncated?: boolean
@@ -340,7 +360,7 @@ export interface KnowledgeSearchResult {
 }
 
 /** Controlled text search over live indexed documents; removed documents are never candidates. */
-export interface KnowledgeGrep extends Omit<KnowledgeSearch, 'query' | 'offset' | 'mode' | 'field' | 'sort'> {
+export interface KnowledgeGrep extends Omit<KnowledgeSearch, 'query' | 'offset' | 'mode' | 'field' | 'sort' | 'quality' | 'passageLimit'> {
   readonly pattern: string
   readonly regex?: boolean
   readonly caseSensitive?: boolean
@@ -586,6 +606,7 @@ export interface KnowledgeHealthRepairResult {
 /** Scope for a bounded visualization of actual document references. */
 export interface KnowledgeGraphQuery {
   readonly collectionId?: CollectionId
+  readonly quality?: KnowledgeQuality
   readonly query?: string
   readonly kind?: KnowledgeKind
   readonly category?: string

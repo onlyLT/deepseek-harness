@@ -57,7 +57,8 @@ function hostContext() {
 async function mount(paths: Awaited<ReturnType<typeof fixture>>, config: Partial<Config> = {}) {
   const host = hostContext()
   await host.ctx.plugin(MeridianKnowledge, {
-    roots: [{ id: collection, name: '政策库', path: paths.sources }], dataDir: paths.dataDir, autoOrganizeUploads: false, ...config,
+    roots: [{ id: collection, name: '政策库', path: paths.sources }], dataDir: paths.dataDir,
+    autoOrganizeUploads: false, ocrEngine: 'off', ...config,
   })
   return { ...host, service: host.ctx.meridianKnowledge }
 }
@@ -81,6 +82,7 @@ it.skipIf(process.env.DSH_OCR_SMOKE !== '1')('indexes Chinese scans locally and 
   expect(source, source.error).toMatchObject({ status: 'ready', ocr: { engine: 'windows', unscored: true, reviewPages: 0 } })
   const original = await first.service.read(source.id)
   expect(original.content).toContain('住宿费限额每人每天350元')
+  expect(first.service.search({ query: '350元', quality: 'review' }).items[0]?.id).toBe(source.id)
   const match = original.ocrPages![0]!.blocks.find(b => original.content.slice(b.start,b.end).includes('350元'))
   expect(match?.y).toBeGreaterThan(50)
   expect(match?.confidence).toBeUndefined()
@@ -116,9 +118,9 @@ it.skipIf(process.env.DSH_RAPID_SMOKE !== '1')('indexes an offline PP-OCR scan w
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 192] /Resources << /XObject << /Scan 5 0 R >> >> /Contents 4 0 R >>',
-    '<< /Length ' + draw.length + ' >>\nstream\n' + draw + '\nendstream',
+    '<< /Length ' + String(draw.length) + ' >>\nstream\n' + draw + '\nendstream',
     '<< /Type /XObject /Subtype /Image /Width 1250 /Height 480 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length '
-      + scan.length + ' >>\nstream\n' + scan + '\nendstream',
+      + String(scan.length) + ' >>\nstream\n' + scan + '\nendstream',
   ]
   let pdf = '%PDF-1.4\n'
   const offsets = objects.map((o,i) => {
@@ -126,7 +128,8 @@ it.skipIf(process.env.DSH_RAPID_SMOKE !== '1')('indexes an offline PP-OCR scan w
     pdf += String(i + 1) + ' 0 obj\n' + o + '\nendobj\n'
     return String(p).padStart(10,'0') + ' 00000 n \n'
   })
-  pdf += 'xref\n0 6\n0000000000 65535 f \n' + offsets.join('') + 'trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n' + pdf.length + '\n%%EOF\n'
+  pdf += 'xref\n0 6\n0000000000 65535 f \n' + offsets.join('') + 'trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n'
+    + String(pdf.length) + '\n%%EOF\n'
   const paths = await fixture()
   const { service, create } = await mount(paths, { ocrEngine: 'auto', ocrMinConfidence: 99, ocrVisionReview: false })
   const source = await service.upload({ collectionId: collection, name: '扫描.pdf', data: Buffer.from(pdf,'latin1').toString('base64') })
@@ -134,6 +137,10 @@ it.skipIf(process.env.DSH_RAPID_SMOKE !== '1')('indexes an offline PP-OCR scan w
   expect(source, source.error).toMatchObject({ status: 'ready', ocr: { engine: 'rapid', unscored: false, vision: false, reviewPages: 1 } })
   expect(detail.content).toContain('培训费 | 350元 | 一般预算')
   expect(detail.content).toContain('住宿费 | 860元 | 专项资金')
+  const result = service.search({ query: '860 元', quality: 'review' })
+  expect(result.items[0]?.match?.page).toBe(1)
+  expect(result.items[0]?.match?.excerpt).toContain('住宿费 | 860元 | 专项资金')
+  expect(service.search({ query: '860 元', quality: 'readable' }).total).toBe(0)
   expect(detail.ocrPages?.[0]?.tableRows).toBe(3)
   const amount = detail.ocrPages![0]!.blocks.find(b => detail.content.slice(b.start,b.end) === '350元')
   expect(amount?.confidence).toBeGreaterThan(0)
@@ -205,6 +212,11 @@ describe('shared fiscal knowledge service', () => {
     expect(await service.runLibrarian(request)).toMatchObject({ changed: 1, staleWiki: 1 })
     expect(await service.read(page.id)).toMatchObject({ document: { wikiNeedsReview: true }, links: [{ id: original.id }] })
     expect(service.search({ ...request, query: '', kind: 'wiki' }).items).toMatchObject([{ id: page.id, wikiNeedsReview: true }])
+    const review = { ...request, query: '', quality: 'review' as const }
+    expect(service.search(review)).toMatchObject({ total: 1, items: [{ id: page.id, quality: 'review' }], coverage: { warned: 1 } })
+    expect(service.graph(review).nodes.map(node => node.id)).toEqual([page.id])
+    expect((await service.openCollection(collection)).coverage.warned).toBe(1)
+    expect((await service.grep({ ...request, pattern: '示例' }, new AbortController().signal)).coverage.warned).toBe(1)
     expect(await service.runLibrarian(request)).toMatchObject({ changed: 0, staleWiki: 1 })
     expect(create).not.toHaveBeenCalled()
     expect(await readFile(paths.wiki, 'utf8')).toBe(imported)
@@ -951,7 +963,7 @@ describe('shared fiscal knowledge service', () => {
     expect(guard({ name: 'knowledge_search', arguments: { query: '' } })).toBeUndefined()
     expect(guard({ name: 'knowledge_index', arguments: { collection_id: collection } })).toContain('read-only knowledge tools')
     expect(host.service.searchForAgent({ query: '' }, result.sessionId)).toMatchObject({
-      total: 1, items: [{ id: source.id }], coverage: { documents: 1 },
+      total: 1, items: [{ id: source.id }], coverage: { documents: 1 }, qualityCounts: { readable: 1, review: 0, unavailable: 0 },
     })
     const grep = await host.service.grepForAgent({ pattern: '.', regex: true }, new AbortController().signal, result.sessionId)
     expect(grep.coverage.documents).toBe(1)
@@ -964,6 +976,8 @@ describe('shared fiscal knowledge service', () => {
     expect(message.source.kind).toBe('user')
     expect(message.content[0]?.text).toContain(source.id)
     expect(message.content[0]?.text).toContain('页码或行号')
+    expect(message.content[0]?.text).toContain('"quality":"readable"')
+    expect(message.content[0]?.text).toContain('分散命中不能拼成一条依据')
     expect(message.content[0]?.text).toContain('这份文件对适用年度有什么要求？')
     await host.ctx.fiber.dispose()
     expect((await host.service.readForAgent(source.id, result.sessionId)).backlinks).toEqual([expect.objectContaining({ id: wiki.id })])

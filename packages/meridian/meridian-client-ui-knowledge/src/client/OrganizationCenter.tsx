@@ -39,6 +39,7 @@ export function OrganizationOverview({ actions, pollMs, collectionId, show, t }:
     void load()
     return () => { disposed = true; clearTimeout(timer) }
   }, [actions.organizationTasks, pollMs, collectionId])
+  if (!summary?.total && failure === null) return null
   return <section className={css.overview} aria-label={t('organizationProgress')}>
     <Button onClick={show}>{t('organizationProgress')}</Button>
     {summary !== null && <><span>{t('organizationTotals', { completed: String(summary.organized), total: String(summary.total) })}</span>

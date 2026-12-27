@@ -35,7 +35,7 @@ async function mount(files: Awaited<ReturnType<typeof paths>>) {
   ctx.provide('agentDefaultModel', {})
   ctx.provide('workspaceRegistry', {})
   await ctx.plugin(MeridianKnowledge, { roots: [{ id: collection, name: '政策库', path: files.source }], dataDir: files.managed,
-    autoOrganizeUploads: false })
+    ocrEngine: 'off', autoOrganizeUploads: false })
   return { ctx, service: ctx.meridianKnowledge }
 }
 
@@ -195,7 +195,7 @@ describe('knowledge organization', () => {
     const guide = await service.openCollection(collection)
     await service.saveCollectionSettings({ ...guide.settings, profile: 'policy' })
     const items = service.search({ query: '样例', field: 'title' }).items
-    const request = { query: '样例财 【２０９９】 １７号', collectionId: collection, limit: 1 }
+    const request = { query: '样例财 【２０９９】 １７号', field: 'number' as const, collectionId: collection, limit: 1 }
     const policy = { documentNumber, issuer: '样例机关', issueDate: '2099年3月1日', validity: '试行' }
     const fields = [...Object.entries(policy).map(([key, value]) => ({ key, value })),
       { key: 'budgetClauses', value: '相关条款参阅附件。' }, { key: 'sourceLocation', value: '第2行' },
@@ -204,12 +204,19 @@ describe('knowledge organization', () => {
       const draft = await service.saveCuration({ id, fields, evidence: [{ id, line: 2, endLine: 2, quote: line }],
         calculations: [], note: '' })
       expect(service.search({ ...request, limit: 10 }).items.some(item => item.id === id)).toBe(false)
+      const raw = service.search({ ...request, field: 'all', limit: 10 }).items.find(item => item.id === id)
+      expect(raw?.match?.excerpt).toBe(line)
+      expect(raw?.policy).toBeUndefined()
       expect((await service.read(id)).policy).toBeUndefined()
       await service.completeCuration({ id, revision: draft.record!.revision })
     }
     const first = service.search(request)
     expect(first.total).toBe(2)
     expect(first.items[0]?.policy).toEqual(policy)
+    expect(first.items[0]?.matchedBy).toBe('policy')
+    expect(first.items[0]?.match).toBeUndefined()
+    expect(service.search({ ...request, query: '' }).total).toBe(2)
+    expect(service.search({ ...request, query: '样例财〔2099〕17号 试行' }).total).toBe(0)
     expect(service.search({ ...request, field: 'title' }).total).toBe(0)
     expect(service.graph(request).nodes).toHaveLength(1)
     const id = first.items[0]!.id
@@ -218,6 +225,7 @@ describe('knowledge organization', () => {
       evidence: [{ id, line: 2, endLine: 2, quote: line }], calculations: [], note: '' })
     expect(() => service.search({ ...request, cursor: first.nextCursor! })).toThrow('another query')
     expect(service.search(request).total).toBe(1)
+    expect(service.search({ ...request, field: 'all' }).total).toBe(2)
     expect((await service.read(id)).policy).toBeUndefined()
     await ctx.fiber.dispose()
     const restarted = await mount(files)

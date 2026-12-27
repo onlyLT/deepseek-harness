@@ -2,14 +2,14 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import type { KnowledgeLegacySourcePreview, KnowledgeLibrarianStatus } from '@deepseek-ai/dsh-meridian-knowledge/types'
+import type { KnowledgeCollection, KnowledgeLegacySourcePreview, KnowledgeLibrarianStatus } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { KnowledgeFace } from './controller.ts'
 import { TopicBrowser } from './TopicBrowser.tsx'
 import css from './KnowledgePage.module.css'
 
 type Localized = PropsLocale<'meridianKnowledge'>
 type LegacyRow = KnowledgeLegacySourcePreview['items'][number]
-type Collection = { readonly id: KnowledgeLibrarianStatus['collectionId']; readonly name: string }
+type Collection = Pick<KnowledgeCollection, 'id' | 'name' | 'wikiPages'>
 
 const scopePageSize = 24
 const rowLabels = { linked: 'librarianLinked', needs_review: 'librarianNeedsReview',
@@ -101,13 +101,16 @@ function LegacyPreview({ collectionId, load, select, t }: Localized & {
  * @param props - collection scope, maintenance and read actions, and localized copy.
  * @returns the librarian workspace.
  */
-export function LibrarianCenter({ collection, collections, actions, pickCollection, checkHealth, pollMs, maxSources, t }: Localized & {
+export function LibrarianCenter({
+  collection, collections, actions, pickCollection, checkHealth, reviewWiki, pollMs, maxSources, t,
+}: Localized & {
   readonly collection: Collection | undefined
   readonly collections: readonly Collection[]
   readonly actions: Pick<KnowledgeFace, 'librarianStatus' | 'runLibrarian' | 'legacySourcePreview' | 'collectionTopics'
   | 'runTopicWiki' | 'searchSources' | 'select'>
   readonly pickCollection: (id: string) => void
   readonly checkHealth: () => void
+  readonly reviewWiki: () => void
   readonly maxSources: number | undefined
   readonly pollMs: number
 }): ReactNode {
@@ -188,6 +191,7 @@ export function LibrarianCenter({ collection, collections, actions, pickCollecti
         </>}
       </section>
       <div className={css.actions}>
+        {collection.wikiPages > 0 && <Button variant="outline" onClick={reviewWiki}>{t('reviewWiki')}</Button>}
         <Button variant="outline" aria-expanded={expanded === 'topics'} aria-controls={panel + '-topics'}
           onClick={() => { setExpanded(expanded === 'topics' ? null : 'topics') }}>{t('librarianTopics')}</Button>
         <Button variant="outline" aria-expanded={expanded === 'preview'} aria-controls={panel + '-preview'}

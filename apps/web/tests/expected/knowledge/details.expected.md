@@ -6,7 +6,8 @@
     - heading "原文定位" [level=3]
     - paragraph: 第 8 行
     - button "复制引用"
-    - text: 特殊依据词：项目申报应附绩效目标。
+    - mark: 特殊依据词
+    - text: ：项目申报应附绩效目标。
     - button "阅读全文"
   - text: 正文可检索 导入的原文件 绩效管理 预算审核
   - term: 来源路径

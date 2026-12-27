@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { z } from 'zod'
 import type { IndexedKnowledge } from './library-index.ts'
+import { knowledgeQuality } from './quality.ts'
 import { confinedKnowledgeFile } from './store.ts'
 import type { CollectionId, KnowledgeId } from './types.ts'
 
@@ -97,7 +98,7 @@ function inspectRecords(request: ScanRequest, checkpoints: ReadonlyMap<Collectio
       const { record, version, unresolved } = inspect(input)
       versions.push(`${source}:${version}`)
       const external = checkpoints.get(input.document.collectionId)
-      if (unresolved || external?.stale.has(source)) issues.add(id)
+      if (unresolved || external?.stale.has(source) || knowledgeQuality(record.document) !== 'readable') issues.add(id)
       if (previousItem && previousItem.dependencies === undefined) {
         // Older checkpoints lack per-page digests. Use any independently observed version as the first baseline.
         const prior = external?.items.get(source)
@@ -136,7 +137,8 @@ function stalePages(records: readonly IndexedKnowledge[], known: ReadonlyMap<Kno
       stale.add(document.id)
     }
     for (const source of sourceIds) {
-      if (!known.has(source)) stale.add(document.id)
+      const dependency = known.get(source)
+      if (!dependency || knowledgeQuality(dependency.document) !== 'readable') stale.add(document.id)
       const backlinks = dependents.get(source)
       if (backlinks === undefined) dependents.set(source, [document.id])
       else backlinks.push(document.id)

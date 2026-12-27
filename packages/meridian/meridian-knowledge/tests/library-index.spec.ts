@@ -124,6 +124,143 @@ describe('shared knowledge source index', () => {
     expect(index.search({ query: '金额' }).items[0]?.match).toMatchObject({ line: 1, column: 7 })
   })
 
+  it('keeps distant terms searchable without presenting intervening pages as a single citation', () => {
+    const index = new KnowledgeIndex(10, 10)
+    const unrelated = '无关材料。\n'.repeat(80)
+    index.replace([record('policy', '政策.pdf', '## Page 1\n住宿费按规定执行。\n' + unrelated + '## Page 5\n限额另见附表。')])
+    const hit = index.search({ query: '住宿费 限额', passageLimit: 3 }).items[0]!
+    expect(hit.match).toMatchObject({ line: 2, endLine: 2, page: 1, excerpt: '住宿费按规定执行。', partial: true })
+    expect(hit.additionalMatches).toMatchObject([{ line: 84, endLine: 84, page: 5, excerpt: '限额另见附表。', partial: true }])
+    expect(index.search({ query: '住宿费 限额' }).items[0]?.additionalMatches).toBeUndefined()
+    expect(() => index.search({ query: '', passageLimit: 0 })).toThrow('passageLimit')
+  })
+
+  it('keeps distinct terms visible despite repeated headers and fits optional excerpts to the response budget', () => {
+    const index = new KnowledgeIndex(10, 10)
+    const entry = record('files', '附件.pdf', '住宿费另见下表。\r\n'.repeat(20) + '## Page 2\r\n限额只适用于会议室。\r\n')
+    index.replace([{ ...entry, document: { ...entry.document, excerpt: '附件目录' } }])
+    const query = { query: '住宿费 限额', passageLimit: 2 }
+    const multi = index.search(query)
+    expect(multi.items[0]?.additionalMatches).toMatchObject([{ line: 22, page: 2, excerpt: '限额只适用于会议室。' }])
+    const single = index.search({ ...query, passageLimit: 1 })
+    const size = Buffer.byteLength(JSON.stringify(single))
+    expect(index.search(query, size)).toEqual(single)
+    expect(index.search(query, Buffer.byteLength(JSON.stringify(multi)))).toEqual(multi)
+    expect(() => index.search(query, size - 1)).toThrow('exceeds the response budget')
+  })
+
+  it('caps excerpts even when a printed document number contains an oversized gap', () => {
+    const index = new KnowledgeIndex(10, 10)
+    index.replace([record('doc', '附件.pdf', '依据示财〔2099〕' + ' '.repeat(5000) + '17号执行')])
+    const match = index.search({ query: '示财〔2099〕17号' }).items[0]?.match
+    expect(match).toMatchObject({ partial: true, clipped: true })
+    expect(match?.excerpt.length).toBeLessThanOrEqual(490)
+    expect(index.search({ query: '依据 执行' }).items[0]?.match).toMatchObject({
+      partial: true, highlights: [{ start: 0, end: 2 }],
+    })
+  })
+
+  it('highlights only visible text for terms extending past the located line or excerpt', () => {
+    const index = new KnowledgeIndex(10, 10)
+    const label = 'A'.repeat(150)
+    const suffix = label.slice(1) + 'B'.repeat(120)
+    index.replace([record('doc', '目录.txt', 'C' + suffix + '\n下文条件')])
+    const phrase = index.search({ query: suffix + '\n下文条件', mode: 'phrase' })
+    expect(phrase.items[0]?.match).toMatchObject({ line: 1, endLine: 1, partial: true, highlights: [{ start: 1, end: 241 }] })
+    const separate = index.search({ query: 'C' + label.slice(1) + ' ' + suffix })
+    expect(separate.items[0]?.match).toMatchObject({ line: 1, partial: true, highlights: [{ start: 0, end: 150 }] })
+  })
+
+  it('prefers a complete local clause, retains an exception, and distinguishes metadata-only matches', () => {
+    const index = new KnowledgeIndex(10, 10)
+    const entry = record('rules', '差旅办法.md', '---\ntags: 示例分类\n---\n# 住宿费\n限额表\n## Page 2\n住宿费每日限额为350元。\n住宿费限额另有规定的，按规定执行。')
+    index.replace([entry, record('scattered', '甲.md', '住宿费\n限额')])
+    const result = index.search({ query: '住宿费 限额', passageLimit: 2 })
+    expect(result.items.map(hit => hit.id)).toEqual(['rules', 'scattered'])
+    expect(result.items[0]?.match).toMatchObject({ page: 2, line: 8, endLine: 8, column: 1, excerpt: '住宿费限额另有规定的，按规定执行。' })
+    expect(result.items[0]?.additionalMatches).toMatchObject([{ line: 7, excerpt: '住宿费每日限额为350元。' }])
+    expect(index.search({ query: '示例分类' }).items[0]).toMatchObject({ matchedBy: 'metadata' })
+    expect(index.search({ query: '差旅', field: 'title' }).items[0]).toMatchObject({ matchedBy: 'title' })
+    expect(index.search({ query: '示财〔2099〕1号' }, undefined, undefined, new Set([entry.document.id])).items[0])
+      .toMatchObject({ matchedBy: 'policy' })
+    expect(index.search({ query: '' }).items[0]?.matchedBy).toBeUndefined()
+  })
+
+  it('highlights overlapping words once and prefers the body over repeated Markdown headings', () => {
+    const index = new KnowledgeIndex(10, 10)
+    index.replace([record('doc', '规程.md', '# 采购\n## 采购\n采购事项应留档。\n采购资料交经办人。\n采购手续另附。')])
+    const hit = index.search({ query: '采购 采购 采购事项' }).items[0]!
+    expect(hit.match).toMatchObject({ line: 3, highlights: [{ start: 0, end: 4 }] })
+    expect(index.search({ query: '采购' }).items[0]?.match?.line).toBe(3)
+    expect(index.search({ query: '采购', passageLimit: 2 }).items[0]?.additionalMatches).toMatchObject([{ line: 4 }])
+    expect(policyNumberTerm('〔2099〕17号')).toBe('〔2099〕17号')
+    index.upsert(record('expense', '出差有关住宿费相关限额.md', '另见附件。'))
+    expect(index.search({ query: '出差住宿费限额', field: 'title' }).items[0]).toMatchObject({ id: 'expense', matchedBy: 'title' })
+  })
+
+  it('constrains focused neighbors by current policy number', () => {
+    const index = new KnowledgeIndex(10, 10)
+    const source = record('policy', '文件.pdf', '以附件为准。')
+    const focus = record('note', '汇编.md', '[[文件.pdf]]')
+    index.replace([source, { ...focus, sourceIds: [source.document.id] }])
+    const request = { field: 'number' as const, focus: focus.document.id }
+    expect(index.graph(request, new Set([source.document.id])).nodes).toHaveLength(2)
+    expect(index.graph(request, new Set()).nodes).toHaveLength(1)
+  })
+
+  it('keeps both sides of an excerpt on Unicode code point boundaries', () => {
+    const index = new KnowledgeIndex(10, 10)
+    const core = '甲'.repeat(69) + '证据' + '乙'.repeat(179)
+    index.replace([record('doc', '示例.md', '首😀' + core + '😀尾')])
+    expect(index.search({ query: '证据' }).items[0]?.match?.excerpt).toBe(core)
+  })
+
+  it('does not show the clipped remainder of one amount as a smaller amount', () => {
+    const index = new KnowledgeIndex(10, 10)
+    const core = '甲'.repeat(66) + '条款' + '乙'.repeat(177)
+    const line = '之前为１，３５０元' + core + '−12.50元。'
+    index.replace([record('numbers', '标准.pdf', line)])
+    const match = index.search({ query: '条款' }).items[0]?.match
+    expect(match).toMatchObject({ excerpt: core, excerptColumn: line.indexOf(core) + 1, clipped: true,
+      highlights: [{ start: 66, end: 68 }] })
+  })
+
+  it('returns exact UTF-16 positions in long and normalized lines without exposing neighboring properties', () => {
+    const index = new KnowledgeIndex(10, 10)
+    const line = '文'.repeat(900) + 'Cafe\u0301 绩效目标' + '尾'.repeat(900)
+    index.replace([record('doc', '资料.md', '---\ntitle: 示例\n---\n' + line)])
+    const { match } = index.search({ query: 'Café 目标' }).items[0]!
+    expect(match).toMatchObject({ column: 901, line: 4, endLine: 4, clipped: true })
+    expect(match!.excerpt.length).toBeLessThanOrEqual(490)
+    expect(line.slice(match!.excerptColumn - 1, match!.excerptColumn - 1 + match!.excerpt.length)).toBe(match!.excerpt)
+    expect(match!.highlights.map(({ start, end }) => match!.excerpt.slice(start, end))).toEqual(['Cafe\u0301', '目标'])
+  })
+
+  it('facets scoped hits before pagination and keeps review decisions aligned with graphs and cursors', () => {
+    const ready = record('source', '原件.pdf', '交通费')
+    const stale = record('wiki', '说明.md', '交通费')
+    const scan = record('scan', '扫描.pdf', '交通费')
+    const missing = record('missing', '交通费.pdf', '')
+    const other = record('other', '另库.md', '交通费')
+    const selected = new Set([ready.document.id, stale.document.id, scan.document.id, missing.document.id])
+    const index = new KnowledgeIndex(10, 10, undefined, id => id === stale.document.id)
+    index.replace([ready, stale, { ...scan, document: { ...scan.document,
+      ocr: { engine: 'windows', unscored: true, pages: 1, reviewPages: 0, vision: false } } },
+    { ...missing, document: { ...missing.document, status: 'unparsed' } }, other])
+    const search = (request: KnowledgeSearch) => index.search(request, undefined, undefined, undefined, selected)
+    const filter = { query: '交通费', quality: 'review' as const, limit: 1 }
+    const first = search(filter)
+    expect(first).toMatchObject({ total: 2, qualityCounts: { readable: 1, review: 2, unavailable: 1 },
+      coverage: { documents: 2, ready: 2 }, items: [{ id: 'scan' }] })
+    expect(search({ ...filter, cursor: first.nextCursor! }).items).toMatchObject([{ id: 'wiki', wikiNeedsReview: true }])
+    expect(() => search({ ...filter, quality: 'readable', cursor: first.nextCursor! })).toThrow('another query')
+    expect(search({ ...filter, quality: 'unavailable' }).items[0]?.id).toBe('missing')
+    expect(search({ ...filter, quality: 'readable' }).items[0]?.id).toBe('source')
+    expect(search({ ...filter, kind: 'source' }).qualityCounts).toEqual({ readable: 1, review: 1, unavailable: 1 })
+    expect(index.graph({ query: filter.query, quality: 'review' }).nodes.map(item => item.id).sort())
+      .toEqual(['scan', 'wiki'])
+  })
+
   it('keeps inferred terms together while allowing explicit terms to match across fields', () => {
     const index = new KnowledgeIndex(10, 10)
     const source = record('source', '原件.md', '---\ntags: 年度\n---\n适用范围另定。')
@@ -157,14 +294,78 @@ describe('shared knowledge source index', () => {
     expect(index.search({ query: '示例财[2099]17号 住宿费' }, undefined, undefined, ids).items[0]?.id).toBe('policy')
   })
 
-  it('applies review and status before sorting and pagination, expiring cursors after review changes', () => {
+  it('matches spaced document numbers in originals while preserving the exact printed text and offsets', () => {
+    const line = '示财　〔 ２０９９ 〕 １７ 号，住宿费最高为３５０元。'
+    const records = [record('exact', '原件.pdf', '## Page 8\n' + line),
+      record('another', '说明.pdf', '示财〔2099〕117号，住宿费最高为1350元。'),
+      ...Array.from({ length: 10 }, (_, n) => record('extra-' + String(n), '示例.pdf', '费用报销'))]
+    for (const budget of [0, 40, 4096]) {
+      const index = new KnowledgeIndex(10, 10, budget)
+      index.replace(records)
+      for (const query of ['示财[2099]17号', '示财【２０９９】１７号', '示财 〔2099〕 17 号', '示财〔2 0 9 9〕1 7号']) {
+        const result = index.search({ query })
+        expect(result.items.map(item => item.id)).toEqual(['exact'])
+        const match = result.items[0]!.match!
+        expect(match).toMatchObject({ line: 2, page: 8, column: 1, excerpt: line })
+        expect(match.highlights.map(range => line.slice(range.start, range.end))).toEqual(['示财　〔 ２０９９ 〕 １７ 号'])
+        const clause = index.search({ query: query + ' 住宿费' }).items[0]?.match
+        expect(clause?.column).toBe(line.indexOf('住宿费') + 1)
+      }
+      expect(index.search({ query: '350元' }).items.map(item => item.id)).toEqual(['exact'])
+    }
+  })
+
+  it('rejects suffixes of other amounts and highlights a subsequent whole amount', () => {
     const index = new KnowledgeIndex(10, 10)
+    index.replace([record('near', '1350元.pdf', '1350元、1,350元、-350元、2.350元和15%。'),
+      record('exact', '原件.pdf', '1350元、350元和５％。')])
+    for (const query of ['350元', '３５０元', '350 元', '5%']) {
+      const result = index.search({ query })
+      expect(result.items.map(item => item.id)).toEqual(['exact'])
+      expect(result.items[0]?.match?.column).toBe(query === '5%' ? 12 : 7)
+    }
+    expect(index.search({ query: '350元', field: 'title' }).total).toBe(0)
+    index.replace([record('scan', '扫描.pdf', '本项为３５０　元，比例 ５ ％，另有一笔350\n元。')])
+    const hit = index.search({ query: '350元 5%' }).items[0]?.match
+    expect(hit?.highlights.map(range => hit.excerpt.slice(range.start, range.end))).toEqual(['３５０　元', '５ ％'])
+    expect(index.search({ query: '350元', passageLimit: 3 }).items[0]?.additionalMatches).toBeUndefined()
+  })
+
+  it('matches comma-grouped amounts without merging unrelated numbers, losing units or changing the printed rate', () => {
+    const index = new KnowledgeIndex(10, 10)
+    const rate = '１,３５０.５０ 元/间'
+    const line = '合同总额1,230,000元，标准为' + rate + '，需按实结算。'
+    index.replace([record('contract', '合同.pdf', line),
+      record('others', '其他.pdf', '350.50元/间，123,00,00元，13,50.50元/间，1350.50万元。')])
+    for (const query of ['1350.50元/间', '1,350.50 元', '1230000元']) {
+      const result = index.search({ query })
+      expect(result.items.map(row => row.id)).toEqual(['contract'])
+      const { match } = result.items[0]!
+      expect(match!.highlights.map(range => line.slice(range.start, range.end)))
+        .toEqual([query === '1230000元' ? '1,230,000元' : query.includes('/') ? rate : rate.slice(0, -2)])
+    }
+    expect(index.search({ query: '350.50元/间' }).items.map(row => row.id)).toEqual(['others'])
+    expect(index.search({ query: '按实结算' }).items[0]?.match?.column).toBe(line.indexOf('按实结算') + 1)
+    expect(index.search({ query: '1230000万元' }).total).toBe(0)
+    expect(index.search({ query: '1350.5元' }).total).toBe(0)
+  })
+
+  it('uses raw offsets when case expansion and composition cancel each other', () => {
+    const index = new KnowledgeIndex(10, 10)
+    index.replace([record('mixed', '示例.txt', 'İ 目标 e\u0301')])
+    expect(index.search({ query: '目标' }).items[0]?.match).toMatchObject({
+      line: 1, column: 3, highlights: [{ start: 2, end: 4 }],
+    })
+  })
+
+  it('applies review and status before sorting and pagination, expiring cursors after review changes', () => {
     const old = record('old', 'A限额.md', '限额摘要')
+    const stale = new Set([old.document.id])
+    const index = new KnowledgeIndex(10, 10, undefined, id => stale.has(id))
     const source = record('source', 'B原件.pdf', '住宿费每晚限额')
     const unavailable = record('bad', 'C限额.pdf', '')
     index.replace([old, source, { ...unavailable, document: { ...unavailable.document, status: 'unparsed' } }])
-    const stale = new Set([old.document.id])
-    const search = (request: KnowledgeSearch) => index.search(request, undefined, undefined, undefined, id => stale.has(id))
+    const search = (request: KnowledgeSearch) => index.search(request)
     const request = { query: '限额', status: 'ready' as const, limit: 1 }
     const first = search(request)
     expect(first).toMatchObject({ total: 2, coverage: { documents: 2, unparsed: 0 }, items: [{ id: 'source' }] })
@@ -183,10 +384,10 @@ describe('shared knowledge source index', () => {
     index.replace(records)
     const selected = new Set(['b', 'c'] as KnowledgeId[])
     const request = { query: '住宿费', limit: 1 }
-    const first = index.search(request, undefined, undefined, undefined, undefined, selected)
+    const first = index.search(request, undefined, undefined, undefined, selected)
     expect(first).toMatchObject({ total: 2, coverage: { documents: 2 }, items: [{ id: 'b' }] })
     expect(() => index.search({ ...request, cursor: first.nextCursor! })).toThrow('another query')
-    expect(index.search(request, undefined, undefined, undefined, undefined, new Set())).toMatchObject({
+    expect(index.search(request, undefined, undefined, undefined, new Set())).toMatchObject({
       total: 0, coverage: { documents: 0 }, items: [] })
     const grep = { pattern: '住宿费', limit: 1 }
     const bounds = { maxBytes: 12_000, scanLines: 100, contextLines: 5, patternCharacters: 512 }
@@ -380,6 +581,7 @@ describe('shared knowledge source index', () => {
     expect(records).toHaveLength(2)
     const wiki = records.find(entry => entry.document.kind === 'wiki')!
     expect(wiki.document).toMatchObject({ title: '支出标准', category: '农业处 / 经建处', tags: ['财政', '预算'], status: 'ready' })
+    expect(wiki.document.excerpt).toBe('专项资金按预算执行。')
     expect(records.find(entry => entry.document.kind === 'source')).toMatchObject({ content: '', document: { status: 'unparsed', bytes: 4 } })
     expect(await readFile(join(path, 'wiki', '标准.md'), 'utf8')).toBe(page)
     const index = new KnowledgeIndex(20, 20)

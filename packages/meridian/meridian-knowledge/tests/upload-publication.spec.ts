@@ -76,7 +76,8 @@ async function library(mode: 'valid' | 'missing' | 'invalid' | 'changed' | 'visu
   ctx.provide('agents', { create })
   ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'fixture', model: 'fixture' }) })
   ctx.provide('workspaceRegistry', {})
-  await ctx.plugin(MeridianKnowledge, { dataDir: join(root, 'data'), roots: [{ id: collectionId, name: '样例', path: join(root, 'sources') }] })
+  await ctx.plugin(MeridianKnowledge, { ocrEngine: 'off', dataDir: join(root, 'data'),
+    roots: [{ id: collectionId, name: '样例', path: join(root, 'sources') }] })
   await ctx.plugin(tools)
   const service = ctx.meridianKnowledge
   const phase = (id: KnowledgeId) => service.curation(id).ingestion?.phase

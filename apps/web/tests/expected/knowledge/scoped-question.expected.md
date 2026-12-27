@@ -10,11 +10,6 @@
   - button "知识图谱"
   - button "整编中心"
   - button "图书管理员"
-- region "整编进度":
-  - button "整编进度"
-  - text: 已整编 0 / 0 份资料
-  - progressbar "整编进度"
-  - text: Agent 正在整编：0 · 等待 Agent 整编：0 · 整编失败，可重试：0
 - navigation "知识库目录":
   - text: 知识库目录
   - button "新建知识库"
@@ -41,6 +36,7 @@
     - heading "政策库" [level=2]
     - button "问知识库" [expanded]
     - paragraph: 本次提问使用已选的 1 份资料
+    - group: 查看本次提问的资料
     - text: 你的问题
     - textbox "你的问题":
       - /placeholder: 项目申报需要哪些绩效材料？请标注原文依据。
@@ -50,12 +46,18 @@
     - combobox "检索范围":
       - option "全文与文号" [selected]
       - option "标题或文件名"
+      - option "整编文号"
     - img
     - searchbox "搜索标题、正文或标签": 特殊依据词
     - button "清空搜索"
     - button "搜索"
+    - group "按正文状态筛选":
+      - button "全部 1" [pressed]
+      - button "可读 1"
+      - button "需核对 0"
+      - button "无正文 0"
+    - group: 检索覆盖详情
     - group: 筛选条件
-  - group: 检索覆盖详情
   - status: 共 1 份资料
   - text: 排序方式
   - combobox "排序方式":
@@ -78,5 +80,7 @@
       - text: 选择 政策乙
       - button "查看 政策乙":
         - strong: 政策乙
-        - text: "政策库 绩效管理 md --- title: 政策乙 category: 绩效管理 tags: [预算审核] --- # 政策乙 特殊依据词：项目申报应附绩效目标。 第 8 行 · 政策乙"
+        - text: 政策库 绩效管理 md
+        - mark: 特殊依据词
+        - text: ：项目申报应附绩效目标。 第 8 行
       - text: Wiki 正文可检索 已导入 Wiki

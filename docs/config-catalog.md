@@ -1834,7 +1834,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/meridian/meridian-knowledge/src/index.ts:64`](../packages/meridian/meridian-knowledge/src/index.ts)
+Source: [`packages/meridian/meridian-knowledge/src/index.ts:65`](../packages/meridian/meridian-knowledge/src/index.ts)
 
 <a id="deepseek-aidsh-meridian-skills"></a>
 

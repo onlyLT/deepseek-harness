@@ -6,9 +6,11 @@ The Meridian sidebar's **Knowledge** page holds original files and Wiki pages fo
 
 ## Find and read documents
 
-Choose a collection from the sidebar or search across all collections. Use **Search scope** to switch between the full index and titles or filenames. Enter a keyword or a recorded policy number, then select **Search**. Filters narrow results by original or Wiki, fiscal area, and file format. The view selector opens the document list, knowledge graph, organization center, or librarian.
+Choose a collection or search across all collections. **Full text and document numbers** finds mentions in originals and Wiki pages. Use **Titles or filenames** for names or **Recorded number** to find a complete number in current policy records. Leave the number blank to list those records. Filters narrow the result by document kind, fiscal area and format.
 
-Open a result in the right-hand drawer to see the matched passage with its page or line number when available. Use **Copy citation** to reuse the passage and its location. The drawer also shows available source text, links, backlinks, and the original download. When a current policy record supplies a document number, issuing authority, issue date, or statement of validity, the drawer shows those fields as recorded in the material. Verify a policy's current effect against the official publication before citing it as in force.
+Open a result to check the passage and its page or line. For example, a query for “lodging” and “limit” can find a travel allowance on one page and an equipment limit on another. Use **Previous passage** and **Next passage** to check each location. Expand **Show context** to check nearby conditions and exceptions. **Read full text** takes you to the highlighted passage in the extracted text. **Copy citation** copies just the displayed passage with its citation. Rerun the search if the passage is unavailable.
+
+Follow links and backlinks in the drawer. **Previous document** returns to the preceding source. Download the original to check figures. The policy record shows any recorded document number, issuer, issue date and statement of validity. Verify the current effect against the official publication.
 
 Use **Sort by** in the document list to order by relevance, name, update time, file size or extraction status. Name, update time and size support both directions. Sorting covers every result in the current filters before pagination, and changing the order returns to the first page. Update time describes the document record, not a policy's issue date.
 
@@ -23,11 +25,11 @@ The status distinguishes a saved original from searchable text:
 
 An error in a Markdown page's YAML metadata does not discard its body. The page remains searchable with a warning; fix the metadata in its original directory and refresh the library to re-read it.
 
-Choose **All terms**, **Any term** or **Exact phrase** for multiword searches. Results show the matched line and section. Coverage includes every document in the current filters, including unavailable or warned text; a zero-match result with incomplete coverage does not mean that the library contains no relevant evidence.
+Choose **All terms**, **Any term** or **Exact phrase** for keyword searches. Text status counts cover all pages. **Readable** means the text has no known warnings. Check **Needs review** for extraction, OCR or source warnings and **No text** for unreadable material. Open search coverage before concluding there is no evidence. An empty result can reflect missing text or a restrictive filter.
 
 ## Ask the knowledge library
 
-Select **Ask the knowledge base** and enter a question to start a chat using the current collection. With **All collections** selected, the question can use all shared collections. To restrict the question to specific documents, select their checkboxes first. Review the displayed scope before submitting. The Agent can read evidence in that scope and is instructed to cite document titles and available page or line numbers. Open the original to verify important quotations and figures.
+Choose **Ask the knowledge base** to search the current collection or all shared collections. To compare sources, select their checkboxes, even on different pages of the same collection. Expand the selection to compare paths, warnings and excerpts. Deselect unwanted documents and choose **Ask about selected documents**. With no selection, the results action uses only the documents listed for that question. Check the scope before submitting. The Agent is asked to cite titles and available page or line numbers. Verify important quotations and amounts against the originals.
 
 ## Configure collection guidance
 
@@ -42,7 +44,7 @@ Select a collection, open **Librarian**, and choose **Topics**. The first page l
 
 Choose **Preview legacy sources** to review the `原文` and `来源` metadata on imported Wiki pages. Expand a row to inspect a matched original or multiple candidates. V3 links an exact match to an original indexed in the same collection. A candidate match calls for review. Resolve missing, ambiguous or invalid metadata in the source library, then scan again. Use **Health check** to review any broken references you want to repair.
 
-**Check source changes** scans the selected collection. The first check establishes a baseline and identifies Wiki pages with missing sources. Later checks compare source versions and approved rules, and show the count of Wiki pages to review. The administrator can set `librarianScanIntervalMs` to run this check on the server while browsers are closed. Its default `0` disables periodic checks. Automatic checks can queue eligible fresh originals for organization under the library's existing settings.
+**Check source changes** scans the selected collection. The first check establishes a baseline and identifies Wiki pages with missing sources. Later checks compare source versions and approved rules, and show the count of Wiki pages to review. Choose **View Wiki pages needing review** to inspect the current documents, including those with extraction warnings. The administrator can set `librarianScanIntervalMs` to run this check on the server while browsers are closed. Its default `0` disables periodic checks. Automatic checks can queue eligible fresh originals for organization under the library's existing settings.
 
 In a named topic, select original documents with searchable text and choose **Update topic Wiki from selected originals**. DSH verifies the cited source lines and publishes a new revision of that topic's Wiki, retaining its previous evidence. Open the generated page to compare its conclusions with the sources. Decisions about combining policy versions or retiring pages remain a separate review task.
 

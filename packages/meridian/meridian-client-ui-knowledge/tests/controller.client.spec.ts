@@ -17,6 +17,7 @@ function bench() {
       token: 'purge-preview' as KnowledgePurgePreview['token'], name: document.name, documents: 1, files: [] })),
     purgeTrash: vi.fn(async () => success(undefined)),
     refresh: vi.fn(async () => success(catalog)),
+    runLibrarian: vi.fn(async () => success({ collectionId, staleWiki: 2 })),
     search: vi.fn(async () => success<KnowledgeSearchResult>({ items: [document, wiki], total: 2 })),
     read: vi.fn(async () => success(detail)),
     graph: vi.fn(async (_query: KnowledgeGraphQuery) => success<KnowledgeGraph>({ nodes: [], edges: [], truncated: false })),
@@ -167,6 +168,38 @@ describe('knowledge controller', () => {
     b.controller.dispose()
   })
 
+  it('rechecks the catalog and results on returning from a completed inspection', async () => {
+    const b = bench()
+    b.face.setView('librarian')
+    await b.face.runLibrarian({ collectionId })
+    expect(b.api.catalog).toHaveBeenCalledOnce()
+    await vi.waitFor(() => { expect(b.state().catalog).toEqual(catalog) })
+    expect(b.api.search).not.toHaveBeenCalled()
+    b.face.setView('list')
+    expect(b.api.search).toHaveBeenCalledOnce()
+    b.controller.dispose()
+  })
+
+  it('keeps the source position when following references without retaining whole documents or cycles', async () => {
+    const b = bench()
+    const location = { line: 3, endLine: 3, excerpt: '原文摘录' }
+    b.face.select(documentId, location)
+    await vi.waitFor(() => { expect(b.state().reading).toBe(false) })
+    b.api.read.mockResolvedValueOnce(success({ ...detail, document: wiki }))
+    b.face.select(otherId)
+    await vi.waitFor(() => { expect(b.state().reading).toBe(false) })
+    expect(b.state().previousDocuments).toEqual([{ id: documentId, title: document.title, location }])
+    b.face.select(documentId, location)
+    await vi.waitFor(() => { expect(b.state().reading).toBe(false) })
+    expect(b.state().previousDocuments).toEqual([])
+    expect(b.api.read).toHaveBeenCalledTimes(3)
+    b.face.select(otherId)
+    await vi.waitFor(() => { expect(b.state().reading).toBe(false) })
+    b.face.closeDetail()
+    expect(b.state().previousDocuments).toEqual([])
+    b.controller.dispose()
+  })
+
   it('keeps evidence during a background read and clears its coordinates when text changes', async () => {
     const b = bench()
     const location = { line: 1 }
@@ -241,6 +274,22 @@ describe('knowledge controller', () => {
     b.face.refresh()
     await vi.waitFor(() => { expect(b.state().busy).toBe(false) })
     expect(b.api.graph).toHaveBeenCalledTimes(graphReads)
+    b.controller.dispose()
+  })
+
+  it('applies the text status filter to both views and clears a focus that may no longer match', async () => {
+    const b = bench()
+    b.face.setView('graph', otherId)
+    const query = { collectionId, query: '申报', quality: 'review' as const }
+    b.face.search(query)
+    expect(b.state().graphFocus).toBeNull()
+    expect(b.api.graph).toHaveBeenLastCalledWith(query)
+    b.face.setGraphFocus(otherId)
+    expect(b.api.graph).toHaveBeenLastCalledWith({ collectionId, quality: 'review', focus: otherId })
+    b.face.search({ ...query, quality: 'readable' })
+    expect(b.state().graphFocus).toBeNull()
+    b.face.setView('list')
+    expect(b.api.search).toHaveBeenLastCalledWith({ ...query, quality: 'readable', limit: PAGE_SIZE, offset: 0 })
     b.controller.dispose()
   })
 

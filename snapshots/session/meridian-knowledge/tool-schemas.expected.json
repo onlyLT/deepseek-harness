@@ -623,7 +623,7 @@
     },
     {
       "name": "knowledge_search",
-      "description": "Search titles, classification and available text with all-word, any-word or exact-phrase semantics. Empty query lists documents. Read matching sources before relying on excerpts. Use Wiki pages marked wikiNeedsReview only for navigation and verify their claims against the current originals. Results include source locations, extraction coverage and nextCursor when more results remain. Repeat the same query and filters with nextCursor. An empty result with outcome=incomplete cannot establish that the library contains no relevant information; unparsed, failed and warned text needs verification.",
+      "description": "Search document numbers, titles, classification and available text. Empty query lists documents. Read the source at match or additionalMatches before citing. A partial passage omits some query terms. matchedBy identifies a hit outside the body. Wiki pages marked wikiNeedsReview are navigation only. qualityCounts precedes the quality filter and pagination. Repeat the query and filters with nextCursor. Check coverage: outcome=incomplete cannot establish absence.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -650,6 +650,28 @@
           "extension": {
             "type": "string",
             "description": "File extension, matching the Web filters."
+          },
+          "field": {
+            "type": "string",
+            "description": "Search all fields, titles and filenames, or only current policy records by complete document number. An empty number query lists numbered records. Use all to find unorganized originals or references.",
+            "enum": [
+              "all",
+              "title",
+              "number"
+            ]
+          },
+          "quality": {
+            "type": "string",
+            "description": "Text without known warnings, text requiring review, or missing text. This does not determine policy validity.",
+            "enum": [
+              "readable",
+              "review",
+              "unavailable"
+            ]
+          },
+          "passage_limit": {
+            "type": "integer",
+            "description": "Maximum local excerpts per document, default 1. Subject to result and byte limits."
           },
           "mode": {
             "type": "string",

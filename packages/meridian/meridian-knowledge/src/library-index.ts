@@ -5,8 +5,9 @@ import { lstat, open, readdir, realpath } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { RE2JS } from 're2js'
+import { knowledgeQuality } from './quality.ts'
 import { LegacySourceIndex, readLegacySources, type LegacySources } from './legacy-sources.ts'
-import { knowledgeLocation, knowledgeReferences, knowledgeSections, type KnowledgeLinkEdit } from './markdown.ts'
+import { knowledgeExcerpt, knowledgeLocation, knowledgeReferences, knowledgeSections, type KnowledgeLinkEdit } from './markdown.ts'
 import { SearchTerms, searchText } from './search-terms.ts'
 import { KnowledgeSearchPostings, type KnowledgeSearchFields } from './search-postings.ts'
 import type {
@@ -101,8 +102,6 @@ function metadata(content: string, legacyWiki: boolean): {
   }
 }
 
-function excerpt(content: string): string { return content.replaceAll(/\s+/gu, ' ').trim().slice(0, 240) }
-
 async function readText(path: string, root: string, limits: KnowledgeScanLimits, signal: AbortSignal): Promise<string> {
   const target = await realpath(path)
   if (!within(root, target)) throw new Error('The source resolves outside its configured collection.')
@@ -177,7 +176,7 @@ export async function scanKnowledgeRoots(
           const content = await readText(path, canonical, limits, signal)
           const meta = metadata(content, legacyWiki)
           records.push({ document: { ...document, status: 'ready', title: meta.title ?? document.title,
-            category: meta.category ?? document.category, tags: meta.tags, excerpt: excerpt(content),
+            category: meta.category ?? document.category, tags: meta.tags, excerpt: knowledgeExcerpt(content),
             ...(meta.importedStatus === undefined ? {} : { importedStatus: meta.importedStatus }),
             ...(meta.error === undefined ? {} : { error: meta.error }) }, path, content, sourceIds: meta.sourceIds,
           ...(meta.legacySources === undefined ? {} : { legacySources: meta.legacySources }) })
@@ -264,11 +263,15 @@ const searchTitles = new Intl.Collator('zh-CN', { numeric: true })
 const uncasedLiteral = /^[\p{Script=Han}\p{Decimal_Number}\p{Punctuation}\p{Zs}]+$/u
 const searchCacheEntries = 64
 
-interface PreparedSearch {
+interface RankedDocuments {
+  readonly records: IndexedKnowledge[]
+  readonly qualityCounts: NonNullable<KnowledgeSearchResult['qualityCounts']>
+}
+
+interface PreparedSearch extends RankedDocuments {
   readonly signature: string
-  readonly records: readonly IndexedKnowledge[]
   readonly terms: SearchTerms
-  readonly locations: Map<KnowledgeId, KnowledgeSearchHit['match']>
+  readonly locations: Map<KnowledgeId, ReturnType<SearchTerms['evidenceFor']>>
 }
 
 /** Mutable index published only after its caller commits a source or metadata update. */
@@ -291,9 +294,10 @@ export class KnowledgeIndex {
    * @param maxSearchResults - maximum records returned by one search page.
    * @param maxGraphNodes - maximum visible graph nodes.
    * @param maxSearchIndexPostings - maximum retained substring key/document pairs, or zero to scan all candidates.
+   * @param stale - Wiki review markers shared by all reads until invalidateSearch().
    */
   constructor(private readonly maxSearchResults: number, private readonly maxGraphNodes: number,
-    maxSearchIndexPostings = 4_194_304) {
+    maxSearchIndexPostings = 4_194_304, private readonly stale?: (id: KnowledgeId) => boolean) {
     this.postings = new KnowledgeSearchPostings(maxSearchIndexPostings)
   }
 
@@ -415,14 +419,16 @@ export class KnowledgeIndex {
    */
   coverage(request: KnowledgeSearch, selected?: ReadonlySet<KnowledgeId>): KnowledgeCoverage {
     const key = JSON.stringify([request.collectionId, request.kind, request.category, request.extension,
-      request.status, selected === undefined ? null : [...selected].sort()])
+      request.status, request.quality, selected === undefined ? null : [...selected].sort()])
     const cached = this.coverageCache.get(key)
     if (cached !== undefined) return { ...cached }
     const counts = { documents: 0, ready: 0, warned: 0, unparsed: 0, unsupported: 0, failed: 0 }
     for (const { document } of this.filtered(request, undefined, selected)) {
+      const quality = knowledgeQuality(document, this.stale?.(document.id))
+      if (request.quality !== undefined && request.quality !== quality) continue
       counts.documents += 1
       counts[document.status] += 1
-      if (document.error !== undefined) counts.warned += 1
+      if (quality === 'review') counts.warned += 1
     }
     if (this.coverageCache.size >= searchCacheEntries) {
       const oldest = this.coverageCache.keys().next().value
@@ -437,48 +443,68 @@ export class KnowledgeIndex {
    * @param maxBytes - complete UTF-8 response budget, when configured.
    * @param project - additional document metadata included before the byte budget is applied.
    * @param policyMatches - current documents matching the query's complete policy number.
-   * @param stale - review markers for this index revision, refreshed through invalidateSearch().
    * @param selected - optional document scope applied before counting and ranking.
    * @returns ranked matching metadata and the total before pagination.
    */
   search(
-    request: KnowledgeSearch, maxBytes?: number, project?: (document: KnowledgeDocument) => KnowledgeSearchHit,
-    policyMatches?: ReadonlySet<KnowledgeId>, stale?: (id: KnowledgeId) => boolean, selected?: ReadonlySet<KnowledgeId>,
+    request: KnowledgeSearch, maxBytes?: number, project?: (document: KnowledgeDocument) => Omit<KnowledgeSearchHit, 'quality'>,
+    policyMatches?: ReadonlySet<KnowledgeId>, selected?: ReadonlySet<KnowledgeId>,
   ): KnowledgeSearchResult {
     const limit = pageLimit(request.limit, this.maxSearchResults)
-    const signature = this.signature(stale ? 'review-search' : 'search', request, policyMatches, selected)
+    const passageLimit = request.passageLimit ?? 1
+    if (!Number.isSafeInteger(passageLimit) || passageLimit < 1) throw new Error('passageLimit must be a positive integer.')
+    const signature = this.signature('search', request, policyMatches, selected)
     const offset = request.cursor === undefined ? request.offset ?? 0 : this.cursorOffset(request.cursor, signature)
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('offset must be a non-negative integer.')
     if (request.cursor !== undefined && request.offset !== undefined) throw new Error('Use cursor or offset, not both.')
-    const prepared = this.prepareSearch(signature, request, policyMatches, stale, selected)
+    const prepared = this.prepareSearch(signature, request, policyMatches, selected)
     const found = prepared.records
     const items = found.slice(offset, offset + limit).map<KnowledgeSearchHit>((record) => {
       const result = project === undefined ? record.document : project(record.document)
-      const document = stale?.(result.id) ? { ...result, wikiNeedsReview: true as const } : result
-      const match = this.searchLocation(record, prepared)
-      return match === undefined ? document : { ...document, match: { ...match } }
+      const document = this.stale?.(result.id) ? { ...result, wikiNeedsReview: true as const } : result
+      const evidence = this.searchEvidence(record, prepared, policyMatches?.has(result.id) === true,
+        Math.min(passageLimit, this.maxSearchResults))
+      return { ...document, quality: knowledgeQuality(document), ...evidence }
     })
     const coverage = this.coverage(request, selected)
     const page = (): KnowledgeSearchResult => {
       const nextOffset = Math.min(found.length, offset + items.length)
       return { items, total: found.length, nextOffset,
         nextCursor: nextOffset < found.length ? this.cursor(signature, nextOffset) : null,
-        truncated: nextOffset < found.length, coverage,
+        truncated: nextOffset < found.length, coverage, qualityCounts: { ...prepared.qualityCounts },
         outcome: found.length > 0 ? 'matches'
-          : request.field !== 'title' && coverage.unparsed + coverage.unsupported + coverage.failed + coverage.warned > 0 ? 'incomplete'
+          : (request.field ?? 'all') === 'all' && coverage.unparsed + coverage.unsupported + coverage.failed + coverage.warned > 0 ? 'incomplete'
             : 'no_match' }
     }
-    while (maxBytes !== undefined && Buffer.byteLength(JSON.stringify(page())) > maxBytes && items.length > 1) items.pop()
-    if (maxBytes !== undefined && Buffer.byteLength(JSON.stringify(page())) > maxBytes && items[0]?.policy !== undefined) {
+    const complete = page()
+    if (maxBytes === undefined || Buffer.byteLength(JSON.stringify(complete)) <= maxBytes) return complete
+    if (items.length > 1) {
+      // The continuation can grow when the last item is removed. Recheck its envelope at each offset.
+      const itemBytes = items.map(item => Buffer.byteLength(JSON.stringify(item)))
+      let bytes = itemBytes.reduce((sum, size) => sum + size, 0)
+      for (const size of itemBytes.reverse()) {
+        if (items.length === 1) break
+        const envelope = Buffer.byteLength(JSON.stringify({ ...page(), items: [] }))
+        if (envelope + bytes + items.length - 1 <= maxBytes) break
+        items.pop()
+        bytes -= size
+      }
+      if (items.length > 1) return page()
+    }
+    if (items[0]?.additionalMatches !== undefined && Buffer.byteLength(JSON.stringify(page())) > maxBytes) {
+      const { additionalMatches: _additionalMatches, ...document } = items[0]
+      items[0] = document
+    }
+    if (items[0]?.policy !== undefined && Buffer.byteLength(JSON.stringify(page())) > maxBytes) {
       const { policy: _policy, ...document } = items[0]
       items[0] = document
     }
-    if (maxBytes !== undefined && Buffer.byteLength(JSON.stringify(page())) > maxBytes) throw new Error('One search result exceeds the response budget; increase maxResponseBytes.')
+    if (Buffer.byteLength(JSON.stringify(page())) > maxBytes) throw new Error('One search result exceeds the response budget; increase maxResponseBytes.')
     return page()
   }
 
   private prepareSearch(signature: string, request: KnowledgeSearch, policyMatches?: ReadonlySet<KnowledgeId>,
-    stale?: (id: KnowledgeId) => boolean, selected?: ReadonlySet<KnowledgeId>): PreparedSearch {
+    selected?: ReadonlySet<KnowledgeId>): PreparedSearch {
     const cached = this.searchCache.get(signature)
     if (cached !== undefined) {
       this.searchCache.delete(signature)
@@ -487,7 +513,7 @@ export class KnowledgeIndex {
     }
     const terms = new SearchTerms(request)
     const prepared: PreparedSearch = { signature, terms, locations: new Map(),
-      records: this.matches(request, policyMatches, undefined, terms, stale, selected) }
+      ...this.matches(request, policyMatches, undefined, terms, selected) }
     if (request.query.length > 4096) return prepared
     // Broad sorted results share a reference budget proportional to the active corpus.
     while (this.searchCache.size >= searchCacheEntries || this.cachedRecords + prepared.records.length > 2 * this.documents.size) {
@@ -501,19 +527,16 @@ export class KnowledgeIndex {
     return prepared
   }
 
-  private searchLocation(record: IndexedKnowledge, search: PreparedSearch): KnowledgeSearchHit['match'] {
+  private searchEvidence(record: IndexedKnowledge, search: PreparedSearch, policy: boolean, limit: number): ReturnType<SearchTerms['evidenceFor']> {
     const id = record.document.id
-    if (search.locations.has(id)) return search.locations.get(id)
+    const cached = search.locations.get(id)
+    if (cached) return cached
     const fields = this.searchable.get(id)
     if (fields === undefined) throw new Error(`Search fields are missing for knowledge document: ${id}`)
-    const first = search.terms.location(record.content, fields.content)
-    const location = first === undefined ? undefined : knowledgeLocation(record.content, first.offset, first.length)
-    if (search.locations.size >= this.maxSearchResults) {
-      const oldest = search.locations.keys().next().value
-      if (oldest !== undefined) search.locations.delete(oldest)
-    }
-    search.locations.set(id, location)
-    return location
+    const evidence = search.terms.evidenceFor(record.content, fields, policy, limit)
+    // Keep a bounded prefix. Evicting it during a long page would miss every entry on a repeated read.
+    if ((search.locations.size + 1) * limit <= this.maxSearchResults) search.locations.set(id, evidence)
+    return evidence
   }
 
   /**
@@ -703,7 +726,7 @@ export class KnowledgeIndex {
     const { field, ...scope } = request
     const search = { ...scope, query: request.query ?? '', ...(field === undefined ? {} : { field }) }
     const rank = (candidates?: Iterable<IndexedKnowledge>): IndexedKnowledge[] => {
-      const found = this.matches(search, policyMatches, candidates)
+      const found = this.matches(search, policyMatches, candidates).records
       if (search.query.trim() !== '') return found
       const degree = (id: KnowledgeId): number =>
         (references.outgoing.get(id)?.size ?? 0) + (references.incoming.get(id)?.size ?? 0)
@@ -787,22 +810,28 @@ export class KnowledgeIndex {
   }
 
   private matches(request: KnowledgeSearch, policyMatches?: ReadonlySet<KnowledgeId>,
-    candidates?: Iterable<IndexedKnowledge>, terms = new SearchTerms(request), stale?: (id: KnowledgeId) => boolean,
-    selected?: ReadonlySet<KnowledgeId>): IndexedKnowledge[] {
+    candidates?: Iterable<IndexedKnowledge>, terms = new SearchTerms(request),
+    selected?: ReadonlySet<KnowledgeId>): RankedDocuments {
     const field: unknown = request.field
-    if (field !== undefined && field !== 'all' && field !== 'title') throw new Error('Unknown knowledge search field.')
+    if (field !== undefined && field !== 'all' && field !== 'title' && field !== 'number') throw new Error('Unknown knowledge search field.')
     const titleOnly = field === 'title'
-    if (candidates === undefined && selected === undefined) {
+    if (candidates === undefined && field === 'number') candidates = this.recordsFor(policyMatches ?? [])
+    else if (candidates === undefined && selected === undefined) {
       const ids = this.postings.candidates(terms.candidates, request.mode === 'any', this.documents.size, titleOnly ? undefined : policyMatches)
       if (ids !== undefined) candidates = this.recordsFor(ids)
     }
     const found: { record: IndexedKnowledge; score: number; stale: boolean }[] = []
+    const qualityCounts = { readable: 0, review: 0, unavailable: 0 }
     for (const record of this.filtered(request, candidates, selected)) {
       const { document } = record
       const text = this.searchable.get(document.id)
       if (text === undefined) throw new Error(`Search fields are missing for knowledge document: ${document.id}`)
       const score = terms.score(text, !titleOnly && policyMatches?.has(document.id) === true)
-      if (score !== undefined) found.push({ record, score, stale: stale?.(document.id) === true })
+      if (score === undefined) continue
+      const needsReview = this.stale?.(document.id) ?? document.wikiNeedsReview === true
+      const quality = knowledgeQuality(document, needsReview)
+      qualityCounts[quality] += 1
+      if (request.quality === undefined || request.quality === quality) found.push({ record, score, stale: needsReview })
     }
     const title = (left: typeof found[number], right: typeof found[number]): number =>
       searchTitles.compare(left.record.document.title, right.record.document.title)
@@ -817,9 +846,10 @@ export class KnowledgeIndex {
       size_asc: (left, right) => left.record.document.bytes - right.record.document.bytes,
       status: (left, right) => status[left.record.document.status] - status[right.record.document.status],
     }
-    return found.sort((left, right) => compare[request.sort ?? 'relevance'](left, right)
+    const records = found.sort((left, right) => compare[request.sort ?? 'relevance'](left, right)
       || title(left, right)
       || left.record.document.id.localeCompare(right.record.document.id, 'en')).map(({ record }) => record)
+    return { records, qualityCounts }
   }
 
   private *recordsFor(ids: Iterable<KnowledgeId>): IterableIterator<IndexedKnowledge> {

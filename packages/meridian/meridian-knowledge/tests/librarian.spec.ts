@@ -43,6 +43,22 @@ describe('knowledge librarian checkpoints', () => {
     return librarian.scan({ collectionId: library, rulesVersion, records }, new AbortController().signal)
   }
 
+  it('propagates uncertain original text through local and cross-collection citations on the first inspection', async () => {
+    const scanPage = { ...sourcePage, document: { ...sourcePage.document,
+      ocr: { engine: 'rapid' as const, pages: 1, reviewPages: 1, unscored: false, vision: false } } }
+    const localOverview = record(overview, 'wiki', 'Local overview', [wiki])
+    const unrelated = record(secondary, 'wiki', 'Unrelated entry')
+    const first = await scan([scanPage, wikiPage, localOverview, unrelated])
+    expect(first.staleWiki).toEqual([wiki, overview])
+    const otherRoot = await mkdtemp(join(root, 'other-'))
+    const otherLibrarian = new KnowledgeLibrarian(otherRoot, 20)
+    await otherLibrarian.initialize()
+    const cross = await otherLibrarian.scan({ collectionId: other, rulesVersion: rules, records: [
+      scanPage, wikiPage, record(overview, 'wiki', 'External overview', [wiki], other),
+    ] }, new AbortController().signal)
+    expect(cross.staleWiki).toEqual([overview])
+  })
+
   it('baselines at adoption and carries review through restart and repeated scans', async () => {
     expect(librarian.status(library)).toMatchObject({ phase: 'idle', checkedAt: null, sources: 0, wikiPages: 0 })
     expect(librarian.staleWikiIds(library)).toEqual([])

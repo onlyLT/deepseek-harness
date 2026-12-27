@@ -15,13 +15,15 @@ it('reads the last published page when disk publication fails', async () => {
   const category = '采购'.repeat(500)
   const document: KnowledgeSearchHit = {
     id: brandString<KnowledgeId>('doc-sample'), collectionId: id, title: '项目'.repeat(500), name: '项目.md',
-    relativePath: 'wiki/项目.md', kind: 'wiki', status: 'ready', extension: '.md', category,
+    relativePath: 'wiki/项目.md', kind: 'wiki', status: 'ready', quality: 'readable', extension: '.md', category,
     tags: [], bytes: 12, updatedAt: '2026-11-01T00:00:00.000Z', readOnly: true, excerpt: '核对项目期限。',
   }
   const published = await resources.updateIndex(id, '测试库', [document])
   const first = await resources.readIndex(id, 0, 500)
   const topics = resources.readTopics(id, undefined, 0, 5)
   expect(topics).toMatchObject({ total: 1, items: [{ title: category.slice(0, 180), preview: { title: document.title.slice(0, 180) } }] })
+  await resources.updateIndex(id, '测试库', [{ ...document, quality: 'review', error: 'Text truncated' }])
+  expect(resources.readTopics(id, undefined, 0, 5).items[0]).not.toHaveProperty('preview')
   const other = { ...document, id: brandString<KnowledgeId>('doc-sample-two'), category: category + '二' }
   await resources.updateIndex(id, '测试库', [document, other])
   const one = resources.readTopics(id, undefined, 0, 2, undefined, 1600)

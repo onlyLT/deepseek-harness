@@ -5525,11 +5525,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeGraphQuery',
-    declaration: 'export interface KnowledgeGraphQuery {\n    readonly collectionId?: CollectionId;\n    readonly query?: string;\n    readonly kind?: KnowledgeKind;\n    readonly category?: string;\n    readonly extension?: string;\n    readonly limit?: number;\n    readonly focus?: KnowledgeId;\n    readonly mode?: KnowledgeQueryMode;\n    readonly field?: KnowledgeSearch[\'field\'];\n    readonly depth?: 1 | 2;\n    readonly relation?: KnowledgeGraphEdge[\'kind\'];\n    readonly direction?: \'incoming\' | \'outgoing\';\n    readonly connectedOnly?: boolean;\n}',
+    declaration: 'export interface KnowledgeGraphQuery {\n    readonly collectionId?: CollectionId;\n    readonly quality?: KnowledgeQuality;\n    readonly query?: string;\n    readonly kind?: KnowledgeKind;\n    readonly category?: string;\n    readonly extension?: string;\n    readonly limit?: number;\n    readonly focus?: KnowledgeId;\n    readonly mode?: KnowledgeQueryMode;\n    readonly field?: KnowledgeSearch[\'field\'];\n    readonly depth?: 1 | 2;\n    readonly relation?: KnowledgeGraphEdge[\'kind\'];\n    readonly direction?: \'incoming\' | \'outgoing\';\n    readonly connectedOnly?: boolean;\n}',
   },
   {
     name: 'KnowledgeGrep',
-    declaration: 'export interface KnowledgeGrep extends Omit<KnowledgeSearch, \'query\' | \'offset\' | \'mode\' | \'field\' | \'sort\'> {\n    readonly pattern: string;\n    readonly regex?: boolean;\n    readonly caseSensitive?: boolean;\n    readonly contextLines?: number;\n}',
+    declaration: 'export interface KnowledgeGrep extends Omit<KnowledgeSearch, \'query\' | \'offset\' | \'mode\' | \'field\' | \'sort\' | \'quality\' | \'passageLimit\'> {\n    readonly pattern: string;\n    readonly regex?: boolean;\n    readonly caseSensitive?: boolean;\n    readonly contextLines?: number;\n}',
   },
   {
     name: 'KnowledgeGrepHit',
@@ -5644,6 +5644,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface KnowledgeOutline {\n    readonly id: KnowledgeId;\n    readonly title: string;\n    readonly characters: number;\n    readonly lines: number;\n    readonly sections: readonly KnowledgeSection[];\n    readonly nextOffset: number | null;\n}',
   },
   {
+    name: 'KnowledgePassage',
+    declaration: 'export interface KnowledgePassage extends KnowledgeLocation {\n    readonly excerptColumn: number;\n    readonly highlights: readonly {\n        readonly start: number;\n        readonly end: number;\n    }[];\n    readonly partial?: true;\n    readonly clipped?: true;\n}',
+  },
+  {
     name: 'KnowledgePolicyMetadata',
     declaration: 'export interface KnowledgePolicyMetadata {\n    readonly documentNumber?: string;\n    readonly issuer?: string;\n    readonly issueDate?: string;\n    readonly validity?: string;\n}',
   },
@@ -5666,6 +5670,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'KnowledgePurgeToken',
     declaration: 'export type KnowledgePurgeToken = Branded<\'KnowledgePurgeToken\'>;',
+  },
+  {
+    name: 'KnowledgeQuality',
+    declaration: 'export type KnowledgeQuality = \'readable\' | \'review\' | \'unavailable\';',
   },
   {
     name: 'KnowledgeQueryMode',
@@ -5693,15 +5701,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeSearch',
-    declaration: 'export interface KnowledgeSearch {\n    readonly status?: KnowledgeStatus;\n    readonly query: string;\n    readonly collectionId?: CollectionId;\n    readonly kind?: KnowledgeKind;\n    readonly category?: string;\n    readonly extension?: string;\n    readonly limit?: number;\n    readonly offset?: number;\n    readonly mode?: KnowledgeQueryMode;\n    readonly field?: \'all\' | \'title\';\n    readonly sort?: KnowledgeSort;\n    readonly cursor?: KnowledgeCursor;\n    readonly maxBytes?: number;\n}',
+    declaration: 'export interface KnowledgeSearch {\n    readonly status?: KnowledgeStatus;\n    readonly quality?: KnowledgeQuality;\n    readonly passageLimit?: number;\n    readonly query: string;\n    readonly collectionId?: CollectionId;\n    readonly kind?: KnowledgeKind;\n    readonly category?: string;\n    readonly extension?: string;\n    readonly limit?: number;\n    readonly offset?: number;\n    readonly mode?: KnowledgeQueryMode;\n    readonly field?: \'all\' | \'title\' | \'number\';\n    readonly sort?: KnowledgeSort;\n    readonly cursor?: KnowledgeCursor;\n    readonly maxBytes?: number;\n}',
   },
   {
     name: 'KnowledgeSearchHit',
-    declaration: 'export interface KnowledgeSearchHit extends KnowledgeDocument {\n    readonly match?: KnowledgeLocation;\n    readonly policy?: KnowledgePolicyMetadata;\n    readonly curationState?: KnowledgeCurationState;\n    readonly ingestion?: KnowledgeIngestion;\n}',
+    declaration: 'export interface KnowledgeSearchHit extends KnowledgeDocument {\n    readonly quality: KnowledgeQuality;\n    readonly match?: KnowledgePassage;\n    readonly additionalMatches?: readonly KnowledgePassage[];\n    readonly matchedBy?: \'title\' | \'policy\' | \'metadata\';\n    readonly policy?: KnowledgePolicyMetadata;\n    readonly curationState?: KnowledgeCurationState;\n    readonly ingestion?: KnowledgeIngestion;\n}',
   },
   {
     name: 'KnowledgeSearchResult',
-    declaration: 'export interface KnowledgeSearchResult {\n    readonly items: readonly KnowledgeSearchHit[];\n    readonly total: number;\n    readonly nextOffset?: number;\n    readonly nextCursor?: KnowledgeCursor | null;\n    readonly truncated?: boolean;\n    readonly coverage?: KnowledgeCoverage;\n    readonly outcome?: \'matches\' | \'no_match\' | \'incomplete\';\n}',
+    declaration: 'export interface KnowledgeSearchResult {\n    readonly items: readonly KnowledgeSearchHit[];\n    readonly total: number;\n    readonly qualityCounts?: Readonly<Record<KnowledgeQuality, number>>;\n    readonly nextOffset?: number;\n    readonly nextCursor?: KnowledgeCursor | null;\n    readonly truncated?: boolean;\n    readonly coverage?: KnowledgeCoverage;\n    readonly outcome?: \'matches\' | \'no_match\' | \'incomplete\';\n}',
   },
   {
     name: 'KnowledgeSection',

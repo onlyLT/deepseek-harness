@@ -21,6 +21,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import { stringify as stringifyYaml } from 'yaml'
 import { knowledgeDataDirectory } from './config.ts'
+import { knowledgeQuality } from './quality.ts'
 import { openLocalOcr, type LocalOcr } from './ocr-engine.ts'
 import { extractDocument, needsVisualSource, withVisualSource, type ExtractRequest } from './extract.ts'
 import { registerUploadIngestionTools, trackUploadRead, validateUploadWiki, type UploadIngestion, type UploadWikiDraft } from './ingestion-tools.ts'
@@ -39,7 +40,7 @@ import { knowledgeHealthPage, missingKnowledgeFile, quarantineKnowledgeFile, sca
   selectHealthRepairs, type KnowledgeHealthPlan } from './health.ts'
 import { KnowledgeFingerprints } from './duplicates.ts'
 import { KnowledgeCollectionResources, starterRules, type KnowledgeCollectionTopics } from './collection-resources.ts'
-import { markdownBody } from './markdown.ts'
+import { knowledgeExcerpt, markdownBody } from './markdown.ts'
 import { confinedKnowledgeFile, isWithinKnowledgeRoot, KnowledgeStore, type KnowledgeRemovals, type StoredKnowledge } from './store.ts'
 import { composeTopicWiki, createTopicWikiTask, finishTopicWiki, topicWikiId, topicWikiPrompt, type TopicWikiTask } from './topic-wiki.ts'
 import type {
@@ -191,7 +192,6 @@ function automaticWikiId(id: KnowledgeId): KnowledgeId {
   const key = [hash.slice(0, 8), hash.slice(8, 12), hash.slice(12, 16), hash.slice(16, 20), hash.slice(20, 32)].join('-')
   return brandString<KnowledgeId>(`doc-${key}`)
 }
-function excerpt(content: string): string { return content.replaceAll(/\s+/gu, ' ').trim().slice(0, 240) }
 function tagsOf(tags: readonly string[]): string[] {
   if (tags.length > 100 || tags.some(tag => tag.trim() === '' || tag.length > 200)) throw new Error('Knowledge tags must contain at most 100 nonempty values of at most 200 characters.')
   return [...new Set(tags.map(tag => tag.trim()))]
@@ -241,7 +241,8 @@ export class MeridianKnowledge extends TypertRemoteService {
    */
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'meridianKnowledge')
-    this.index = new KnowledgeIndex(config.maxSearchResults, config.maxGraphNodes, config.maxSearchIndexPostings)
+    this.index = new KnowledgeIndex(config.maxSearchResults, config.maxGraphNodes, config.maxSearchIndexPostings,
+      id => this.needsReview(id))
     this.roots = config.roots.map(root => ({ ...root, id: root.id as CollectionId }))
     this.store = new KnowledgeStore(knowledgeDataDirectory(config), config)
     this.organization = new KnowledgeOrganization(this.store, this.index, this.roots, () => this.catalog().collections, config)
@@ -650,13 +651,16 @@ export class MeridianKnowledge extends TypertRemoteService {
    */
   searchForAgent(request: KnowledgeSearch, sessionId: SessionId | undefined): KnowledgeSearchResult {
     if (request.collectionId !== undefined) this.requireCollection(request.collectionId)
-    const policyMatches = request.field === 'title' ? undefined : this.organization.matchingPolicyNumbers(policyNumberTerm(request.query, request.mode), request.collectionId)
     return this.index.search({ ...request, mode: request.mode ?? 'all' }, this.responseBytes(request.maxBytes),
       document => ({ ...document, ...this.organization.metadata(document.id), ...this.progress(document.id) }),
-      policyMatches, (id) => {
-        const document = this.index.get(id)?.document
-        return document !== undefined && this.withLibrarianState(document).wikiNeedsReview === true
-      }, sessionId === undefined ? undefined : this.questionSelections.get(sessionId))
+      this.policyMatches(request), sessionId === undefined ? undefined : this.questionSelections.get(sessionId))
+  }
+
+  private policyMatches(request: Pick<KnowledgeGraphQuery, 'field' | 'query' | 'mode' | 'collectionId'>): ReadonlySet<KnowledgeId> | undefined {
+    const query = request.query?.trim()
+    if (request.field === 'number') return this.organization.matchingPolicyNumbers(query || undefined, request.collectionId)
+    if (request.field === 'title' || !query) return undefined
+    return this.organization.matchingPolicyNumbers(policyNumberTerm(query, request.mode), request.collectionId)
   }
 
   /**
@@ -1053,9 +1057,7 @@ export class MeridianKnowledge extends TypertRemoteService {
   @Remote
   graph(request: KnowledgeGraphQuery): KnowledgeGraph {
     if (request.collectionId !== undefined) this.requireCollection(request.collectionId)
-    const policyMatches = request.field === 'title' || request.query === undefined
-      ? undefined : this.organization.matchingPolicyNumbers(policyNumberTerm(request.query, request.mode), request.collectionId)
-    return this.index.graph(request, policyMatches)
+    return this.index.graph(request, this.policyMatches(request))
   }
 
   /**
@@ -1289,7 +1291,7 @@ export class MeridianKnowledge extends TypertRemoteService {
     if (bytes.length > this.config.maxUploadBytes) throw new Error('Wiki page exceeds maxUploadBytes.')
     const file = await this.store.saveFile(id, 'page.md', bytes)
     const document: KnowledgeDocument = { id, collectionId, title, name: 'page.md', relativePath: `wiki/${id}.md`,
-      kind: 'wiki', status: 'ready', extension: 'md', category, tags, bytes: bytes.length, updatedAt, readOnly: false, excerpt: excerpt(body) }
+      kind: 'wiki', status: 'ready', extension: 'md', category, tags, bytes: bytes.length, updatedAt, readOnly: false, excerpt: knowledgeExcerpt(body) }
     await this.commit({ document, path: file.path, content, sourceIds }, file.fileRelative)
     return document
   }
@@ -1384,10 +1386,7 @@ export class MeridianKnowledge extends TypertRemoteService {
         if (previous === undefined) this.assertCapacity()
         const document = await this.saveWikiRevision({ ...publication, tags: previous?.document.tags ?? [] },
           publication.content, publication.sourceIds)
-        if (previous !== undefined) {
-          try { await this.librarian.acknowledgeWiki(task.collectionId, previous) }
-          catch (error) { this.ctx.logger.warn(`Knowledge librarian evidence checkpoint: ${diagnostic(error)}`) }
-        }
+        if (previous !== undefined) await this.acknowledgeWiki(task.collectionId, previous)
         return { document, sessionId }
       }, [task.collectionId])
     } finally {
@@ -1412,7 +1411,8 @@ export class MeridianKnowledge extends TypertRemoteService {
       if (ids !== undefined && (ids.length === 0 || ids.length > this.config.maxWikiSources)) {
         throw new Error(`Select 1 to ${this.config.maxWikiSources} knowledge documents.`)
       }
-      const documents = ids === undefined ? undefined : [...new Set(ids)].map(id => this.requireDocument(id).document)
+      const documents = ids === undefined ? undefined
+        : [...new Set(ids)].map(id => this.withLibrarianState(this.requireDocument(id).document))
       if (collection !== undefined && documents?.some(document => document.collectionId !== collection.id)) {
         throw new Error('All selected documents must belong to the selected knowledge collection.')
       }
@@ -1680,10 +1680,13 @@ export class MeridianKnowledge extends TypertRemoteService {
       || previous.sourceIds.length !== 1 || previous.sourceIds[0] !== source.id) throw new Error('The automatic Wiki target no longer belongs to this source.')
     await this.saveWikiRevision({ id, collectionId: source.collectionId, title: wiki.title, category: source.category, tags: source.tags },
       wiki.content, [source.id])
-    if (previous !== undefined && !needsVisualSource(source)) {
-      try { await this.librarian.acknowledgeWiki(source.collectionId, previous) }
-      catch (error) { this.ctx.logger.warn(`Knowledge librarian evidence checkpoint: ${diagnostic(error)}`) }
-    }
+    if (previous !== undefined && !needsVisualSource(source)) await this.acknowledgeWiki(source.collectionId, previous)
+  }
+
+  private async acknowledgeWiki(collectionId: CollectionId, previous: IndexedKnowledge): Promise<void> {
+    try {
+      if (await this.librarian.acknowledgeWiki(collectionId, previous)) this.index.invalidateSearch()
+    } catch (error) { this.ctx.logger.warn(`Knowledge librarian evidence checkpoint: ${diagnostic(error)}`) }
   }
 
   /**
@@ -1812,7 +1815,8 @@ export class MeridianKnowledge extends TypertRemoteService {
     for (const collection of this.collectionDefinitions()) {
       if (affected !== undefined && !affected.has(collection.id)) continue
       const documents = (buckets.get(collection.id) ?? [])
-        .map(document => ({ ...this.withLibrarianState(document), curationState: this.organization.state(document.id) }))
+        .map(document => this.withLibrarianState(document))
+        .map(document => ({ ...document, quality: knowledgeQuality(document), curationState: this.organization.state(document.id) }))
       this.navigation.set(collection.id, await this.resources.updateIndex(collection.id, collection.name, documents))
     }
   }
@@ -1843,14 +1847,17 @@ export class MeridianKnowledge extends TypertRemoteService {
   }
 
   private withLibrarianState(document: KnowledgeDocument): KnowledgeDocument {
-    if (document.kind !== 'wiki') return document
-    const sources = this.index.get(document.id)?.sourceIds ?? []
-    const needsReview = this.librarian.isWikiStale(document.collectionId, document.id) || sources.some((id) => {
+    return this.needsReview(document.id) ? { ...document, wikiNeedsReview: true } : document
+  }
+
+  private needsReview(documentId: KnowledgeId): boolean {
+    const record = this.index.get(documentId)
+    if (record?.document.kind !== 'wiki') return false
+    return this.librarian.isWikiStale(record.document.collectionId, documentId) || record.sourceIds.some((id) => {
       const source = this.index.get(id)?.document
-      return source === undefined || source.status !== 'ready' || source.error !== undefined || source.ocr?.unscored
+      return source === undefined || knowledgeQuality(source) !== 'readable'
         || this.librarian.isWikiStale(source.collectionId, id)
     })
-    return needsReview ? { ...document, wikiNeedsReview: true } : document
   }
 
   private startLibrarianTimer(): void {
@@ -1960,7 +1967,7 @@ export class MeridianKnowledge extends TypertRemoteService {
       }
       return { ...original, ...(result.ocrPages ? { ocrPages: result.ocrPages } : {}),
         document: { ...document, ...(result.ocr ? { ocr: result.ocr } : {}),
-          status: result.status === 'ready' ? 'ready' : 'unsupported', excerpt: excerpt(result.text),
+          status: result.status === 'ready' ? 'ready' : 'unsupported', excerpt: knowledgeExcerpt(result.text),
           ...(error === undefined ? {} : { error }) }, content: result.text }
     } catch (error) {
       this.lifetime.signal.throwIfAborted()

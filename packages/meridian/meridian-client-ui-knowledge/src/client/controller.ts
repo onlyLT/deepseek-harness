@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {
   CollectionId, KnowledgeCatalog, KnowledgeCursor, KnowledgeClassification, KnowledgeCollectionCreate,
   KnowledgeGraph, KnowledgeGraphQuery, KnowledgeId, KnowledgeRead,
-  KnowledgeLocation, KnowledgeSearch, KnowledgeSearchResult, KnowledgeTrash, KnowledgeUpload, KnowledgeWikiRun,
+  KnowledgePassage, KnowledgeSearch, KnowledgeSearchResult, KnowledgeTrash, KnowledgeUpload, KnowledgeWikiRun,
   KnowledgeCollectionGuide, KnowledgeCollectionSettings, KnowledgeCuration, KnowledgeCurationDraft, KnowledgeCurationReview,
   KnowledgeIngestion,
   KnowledgeRuleDraft, KnowledgeRuleDraftWrite, KnowledgeCollectionIndex,
@@ -27,16 +27,20 @@ const emptyResult: KnowledgeSearchResult = { items: [], total: 0 }
 
 function isSameGraphSearch(left: KnowledgeSearch, right: KnowledgeSearch): boolean {
   return left.query === right.query && left.collectionId === right.collectionId && left.kind === right.kind
+    && left.quality === right.quality
     && left.category === right.category && left.extension === right.extension && left.field === right.field && left.mode === right.mode
 }
 
 function isSameSearch(left: KnowledgeSearch, right: KnowledgeSearch): boolean {
   return isSameGraphSearch(left, right) && left.sort === right.sort && left.cursor === right.cursor && left.maxBytes === right.maxBytes
-    && (left.offset ?? 0) === (right.offset ?? 0)
+    && (left.offset ?? 0) === (right.offset ?? 0) && left.passageLimit === right.passageLimit
 }
 
 /** Coordinates within the complete extracted text; a health finding may identify a single line. */
-export type KnowledgeDetailLocation = Pick<KnowledgeLocation, 'line'> & Partial<Pick<KnowledgeLocation, 'endLine' | 'heading' | 'page' | 'column' | 'excerpt'>>
+export type KnowledgeDetailLocation = Pick<KnowledgePassage, 'line'> & Partial<KnowledgePassage> & {
+  readonly additionalMatches?: readonly KnowledgePassage[]
+  readonly sourceUpdatedAt?: string
+}
 
 /** Relationship traversal controls shared by the canvas and its Host query. */
 export type KnowledgeGraphOptions = Pick<KnowledgeGraphQuery, 'depth' | 'relation' | 'direction' | 'connectedOnly'>
@@ -66,6 +70,7 @@ export interface KnowledgeState {
   readonly trash: KnowledgeTrash | null
   readonly trashLoading: boolean
   readonly previousPages: readonly KnowledgeSearch[]
+  readonly previousDocuments: readonly { id: KnowledgeId; title: string; location: KnowledgeDetailLocation | null }[]
 }
 
 /** Plain callbacks and one private observable bound to the page by Slots. */
@@ -151,7 +156,7 @@ export class KnowledgeController {
     result: emptyResult, searching: false, searchFailure: null, selectedId: null, location: null, detail: null,
     reading: false,
     graph: null, graphLoading: false, graphFocus: null, graphOptions: {}, graphFailure: null,
-    busy: false, failure: null, trash: null, trashLoading: false, previousPages: [],
+    busy: false, failure: null, trash: null, trashLoading: false, previousPages: [], previousDocuments: [],
   })
   private disposed = false
   private progressTimer: ReturnType<typeof setTimeout> | undefined
@@ -228,10 +233,11 @@ export class KnowledgeController {
       }),
       scanHealth: async request => valueOf(await this.ctx.remote.meridianKnowledge.healthCheck(request)),
       librarianStatus: async request => valueOf(await this.ctx.remote.meridianKnowledge.librarianStatus(request)),
-      runLibrarian: async request => valueOf(await this.ctx.remote.meridianKnowledge.runLibrarian(request)),
+      runLibrarian: request => this.writeOrganization(async () => valueOf(await this.ctx.remote.meridianKnowledge.runLibrarian(request))),
       legacySourcePreview: async request => valueOf(await this.ctx.remote.meridianKnowledge.legacySourcePreview(request)),
       collectionTopics: async request => valueOf(await this.ctx.remote.meridianKnowledge.collectionTopics(request)),
-      runTopicWiki: async (request, signal) => valueOf(await this.ctx.remote.meridianKnowledge.runTopicWiki(request, signal)),
+      runTopicWiki: (request, signal) => this.writeOrganization(async () =>
+        valueOf(await this.ctx.remote.meridianKnowledge.runTopicWiki(request, signal))),
       repairHealth: request => this.writeOrganization(async () => {
         const receipt = valueOf(await this.ctx.remote.meridianKnowledge.repairHealth(request))
         const { selectedId } = this.store.getSnapshot()
@@ -322,7 +328,7 @@ export class KnowledgeController {
 
   private clearDetail(): void {
     this.readGeneration += 1
-    this.patch({ selectedId: null, location: null, detail: null, reading: false })
+    this.patch({ selectedId: null, location: null, detail: null, reading: false, previousDocuments: [] })
   }
 
   private async loadTrash(): Promise<void> {
@@ -380,7 +386,7 @@ export class KnowledgeController {
     const current = this.store.getSnapshot()
     const searchChanged = !isSameSearch(normalized, current.request)
     const collectionChanged = normalized.collectionId !== current.request.collectionId
-    const focusChanged = collectionChanged || normalized.query !== current.request.query
+    const focusChanged = collectionChanged || normalized.query !== current.request.query || normalized.quality !== current.request.quality
     if (collectionChanged) this.clearDetail()
     if (this.view === 'graph' || this.view === 'librarian') {
       this.listStale ||= searchChanged
@@ -488,11 +494,20 @@ export class KnowledgeController {
     const current = this.store.getSnapshot()
     const previous = location === undefined && current.selectedId === id ? current.detail : null
     const target = location === undefined && current.selectedId === id ? current.location : location ?? null
+    let previousDocuments = current.previousDocuments
+    if (current.detail && current.selectedId !== id && location !== undefined) {
+      const { document } = current.detail
+      const prior = previousDocuments.findIndex(entry => entry.id === id)
+      previousDocuments = prior === -1
+        ? [...previousDocuments, { id: document.id, title: document.title, location: current.location }]
+        : previousDocuments.slice(0, prior)
+    }
     this.patch({ selectedId: id, location: target, detail: previous, reading: previous === null, failure: null })
     try {
       const detail = valueOf(await this.ctx.remote.meridianKnowledge.read(id))
       if (generation === this.readGeneration) {
-        this.patch({ detail, location: previous !== null && previous.content !== detail.content ? null : target, reading: false })
+        const changed = previous !== null && previous.content !== detail.content
+        this.patch({ detail, previousDocuments, location: changed ? null : target, reading: false })
       }
     } catch (error) {
       if (generation === this.readGeneration) { this.patch({ reading: false }); this.fail(error) }
@@ -502,13 +517,14 @@ export class KnowledgeController {
   private async loadGraph(): Promise<void> {
     if (this.disposed || this.view !== 'graph') return
     const { graph, request, graphFocus, graphOptions, graphLoading, graphFailure } = this.store.getSnapshot()
-    const { collectionId, query, kind, category, extension, field, mode } = request
+    const { collectionId, query, kind, category, extension, field, mode, quality } = request
     const { depth, relation, direction, connectedOnly } = graphOptions
     const queryGraph: KnowledgeGraphQuery = {
       ...(collectionId === undefined ? {} : { collectionId }),
       ...(kind === undefined ? {} : { kind }),
       ...(category === undefined ? {} : { category }),
       ...(extension === undefined ? {} : { extension }),
+      ...(quality === undefined ? {} : { quality }),
       ...(relation === undefined ? {} : { relation }),
       ...(graphFocus === null ? {
         query, ...(field === undefined ? {} : { field }), ...(mode === undefined ? {} : { mode }),

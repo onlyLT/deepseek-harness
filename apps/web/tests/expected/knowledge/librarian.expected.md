@@ -17,6 +17,7 @@
     - definition: "0"
     - term: 待核对 Wiki
     - definition: "1"
+  - button "查看需核对的 Wiki"
   - button "主题目录"
   - button "预览旧来源" [expanded]
   - term: 原件可定位

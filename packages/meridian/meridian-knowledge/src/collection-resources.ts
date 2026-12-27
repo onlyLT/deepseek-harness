@@ -185,7 +185,7 @@ export class KnowledgeCollectionResources {
       const topicId = `topic-${digest(JSON.stringify([id, category]))}`
       const items = group.map(topicPreview)
       const wikis = items.filter(document => document.kind === 'wiki')
-      const preview = wikis.find(document => !document.wikiNeedsReview && document.status === 'ready' && document.excerpt.length > 0)
+      const preview = items.find((item, index) => item.kind === 'wiki' && group[index]?.quality === 'readable' && item.excerpt.length > 0)
       topics.push({ id: topicId, title: shortLabel(category), documents: group.length, wikiPages: wikis.length,
         ...(preview === undefined ? {} : { preview }) })
       topicDocuments.set(topicId, { category: category.length <= 200 && group.every(document => document.category === category)

@@ -108,13 +108,24 @@ describe('shared knowledge tools', () => {
     expect(listed.value).toEqual({ collections: library.catalog().collections })
     const result = await call('knowledge_search', {
       query: '采购', collection_id: COLLECTION, kind: 'wiki', sort: 'updated_desc', limit: 5, offset: 0,
+      field: 'all', quality: 'review', passage_limit: 3,
     })
     expect(result.isError).not.toBe(true)
     expect(result.value).toEqual({ items: [DOCUMENT], total: 1 })
     expect(library.search).toHaveBeenCalledWith({
       query: '采购', collectionId: COLLECTION, kind: 'wiki', sort: 'updated_desc', limit: 5, offset: 0, maxBytes: 65_536,
+      field: 'all', quality: 'review', passageLimit: 3,
     })
     expect(result.content).toEqual([{ type: 'text', text: JSON.stringify(result.value) }])
+  })
+
+  it('keeps field matches and excerpts separate from the generic document preview', async () => {
+    const { library, call } = await fixture()
+    const hit = { ...DOCUMENT, quality: 'readable', matchedBy: 'title' }
+    library.search.mockReturnValueOnce({ items: [hit], total: 1 })
+    const result = await call('knowledge_search', { query: '采购', field: 'title' })
+    expect(result.value).toMatchObject({ items: [{ id: ID, matchedBy: 'title' }] })
+    expect(JSON.stringify(result.content)).not.toContain(DOCUMENT.excerpt)
   })
 
   it('paginates read text with explicit continuation and full source identity', async () => {
@@ -205,6 +216,8 @@ describe('shared knowledge tools', () => {
       ['knowledge_read', { id: ID, unresolved_offset: -1 }],
       ['knowledge_search', { query: '', limit: 1.5 }],
       ['knowledge_search', { query: '', sort: 'unknown' }],
+      ['knowledge_search', { query: '示例', quality: 'approved' }],
+      ['knowledge_search', { query: '示例', passage_limit: 0 }],
       ['knowledge_classify', { id: ID, category: '  ', tags: [] }],
       ['knowledge_write_wiki', { collection_id: COLLECTION, title: 'x', content: '', source_ids: [] }],
     ] as const) {

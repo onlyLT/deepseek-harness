@@ -175,13 +175,16 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'knowledge_search',
-    description: 'Search titles, classification and available text with all-word, any-word or exact-phrase semantics. Empty query lists documents. Read matching sources before relying on excerpts. Use Wiki pages marked wikiNeedsReview only for navigation and verify their claims against the current originals. Results include source locations, extraction coverage and nextCursor when more results remain. Repeat the same query and filters with nextCursor. An empty result with outcome=incomplete cannot establish that the library contains no relevant information; unparsed, failed and warned text needs verification.',
+    description: 'Search document numbers, titles, classification and available text. Empty query lists documents. Read the source at match or additionalMatches before citing. A partial passage omits some query terms. matchedBy identifies a hit outside the body. Wiki pages marked wikiNeedsReview are navigation only. qualityCounts precedes the quality filter and pagination. Repeat the query and filters with nextCursor. Check coverage: outcome=incomplete cannot establish absence.',
     parameters: {
       query: { type: 'string', required: true, description: 'Search terms, or an empty string to list.' },
       collection_id: { type: 'string', description: 'Optional exact id from knowledge_list.' },
       kind: { type: 'string', enum: ['source', 'wiki'], description: 'Original sources or Wiki pages.' },
       category: { type: 'string', description: 'Exact fiscal category, matching the Web filters.' },
       extension: { type: 'string', description: 'File extension, matching the Web filters.' },
+      field: { type: 'string', enum: ['all', 'title', 'number'], description: 'Search all fields, titles and filenames, or only current policy records by complete document number. An empty number query lists numbered records. Use all to find unorganized originals or references.' },
+      quality: { type: 'string', enum: ['readable', 'review', 'unavailable'], description: 'Text without known warnings, text requiring review, or missing text. This does not determine policy validity.' },
+      passage_limit: { type: 'integer', description: 'Maximum local excerpts per document, default 1. Subject to result and byte limits.' },
       mode: { type: 'string', enum: ['all', 'any', 'phrase'], description: 'Defaults to all. Phrase matches the complete query text.' },
       sort: { type: 'string', enum: ['relevance', 'title_asc', 'title_desc', 'updated_desc', 'updated_asc', 'size_desc', 'size_asc', 'status'], description: 'Global order before pagination; defaults to relevance. updated uses record time, not policy issue date. Repeat with nextCursor.' },
       cursor: { type: 'string', description: 'Opaque nextCursor. Repeat query and filters; do not also send offset.' },
@@ -197,6 +200,9 @@ export function apply(ctx: Context, config: Config = {}): void {
         ...(args.kind === undefined ? {} : { kind: args.kind }),
         ...(args.category === undefined ? {} : { category: args.category }),
         ...(args.extension === undefined ? {} : { extension: args.extension }),
+        ...(args.field === undefined ? {} : { field: args.field }),
+        ...(args.quality === undefined ? {} : { quality: args.quality }),
+        ...(args.passage_limit === undefined ? {} : { passageLimit: integer(args.passage_limit, 'passage_limit', 1) }),
         ...(args.mode === undefined ? {} : { mode: args.mode }),
         ...(args.sort === undefined ? {} : { sort: args.sort }),
         ...(args.cursor === undefined ? {} : { cursor: args.cursor as KnowledgeCursor }),
@@ -205,7 +211,12 @@ export function apply(ctx: Context, config: Config = {}): void {
         maxBytes: Math.max(1024, maxResultBytes),
       }
       const result = exec.agent === undefined ? library.search(search) : library.searchForAgent(search, exec.agent.session.id)
-      const value = JSON.parse(JSON.stringify({ ...result, items: result.items.map(documentValue) })) as Record<string, JsonValue>
+      const items = result.items.map((item) => {
+        if (!item.match && !item.matchedBy) return documentValue(item)
+        const { excerpt: _preview, ...hit } = item
+        return hit
+      })
+      const value = JSON.parse(JSON.stringify({ ...result, items })) as Record<string, JsonValue>
       return Promise.resolve(bounded(value))
     },
     presentCall: args => ({ card: 'generic', title: 'Search knowledge', kind: 'search', rawInput: args.query }),

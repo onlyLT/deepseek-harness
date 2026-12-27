@@ -77,7 +77,13 @@ Collection settings store purpose, one business template, optional controlled ta
 
 Chinese keywords can match within one field after word segmentation. The index recognizes common travel-expense questions and alternative year brackets in document numbers. Exact phrases bypass segmentation. Relevance favors nearby evidence and places pages flagged for review after current matches. Scoped questions apply their document selection to search, line matches, coverage and references before pagination. Refresh compares local and cross-library dependencies without launching model work. Imported checkpoints without external versions establish that baseline at first inspection.
 
+`field: 'number'` searches only current completed policy records by full document number. An empty query lists those records. Full text also finds mentions in imported files and originals awaiting organization. Alternative year brackets, full-width digits and horizontal spacing within numbers or before currency and percentage units match without changing the cited text. Amounts and percentages must match from the first digit. `1350元` matches `1,350元`, while `350元` does not.
+
 Search supports `all`, `any` and `phrase`, with the same collection, kind, category and extension filters as the UI. Coverage counts precede keyword matching; missing or warned text prevents an absence claim. `knowledge_grep` scans live extracted text with bounded RE2 expressions, context, lines, headings and PDF pages. Continue its cursor even after an empty page. `knowledge_outline` and line-positioned `knowledge_read` navigate large indexes without loading them into a workspace. Markdown references use CommonMark parsing; diagnostics distinguish invalid, missing, outside and ambiguous targets.
+
+Search and graph share the `quality` filter. `readable` is ready text without known warnings. `review` includes ready text with extraction errors, uncertain or unscored OCR, and Wiki pages flagged for review. Other documents are `unavailable`. Inspections propagate source warnings through citations, including cross-collection dependencies. Topic summaries omit warned Wiki previews. These flags do not establish legal validity. `qualityCounts` counts the keyword matches before filtering by quality and paging. `coverage` counts the filtered scope before keyword matching.
+
+Search returns one located passage by default. `passageLimit` requests up to `maxSearchResults` per document, subject to the page byte budget. `match` and `additionalMatches` contain independent single-line excerpts. `excerptColumn` is one-based. Highlight ranges are half-open UTF-16 offsets within each excerpt. `partial` identifies incomplete term coverage and `clipped` marks a shortened line. When no passage applies, `matchedBy` identifies a title, policy number or metadata match. See the [retrieval decision](../../../.agents/notes/implemented/feature/2026-12-27-meridian-search-evidence.md).
 
 A client may send a stable `batchItemId` with each file in a batch. A retry of that slot with the same name and bytes returns its saved outcome, including after sealing. A different file in that slot is rejected. Existing clients that omit the slot retain per-request admission.
 
@@ -105,7 +111,7 @@ Text, Markdown, CSV/TSV, JSON, XML, YAML, and HTML can be read directly. PDF ext
 
 A topic citation must support the explicit monetary amounts and percentages that precede it. A year in a document number is part of that number. Direct Wiki writes check amounts against the cited originals. Standard and project drafts check units and cited operands before using calculated amounts. General arithmetic checks establish only numerical equality. Verify applicability, populations, dates, complex table headers and amounts in Chinese words separately.
 
-Search matches titles, filenames, classification, tags, relative paths, admitted text, and complete document numbers from current policy curation. The Web title field limits matching to titles and filenames. Document number lookup allows alternate year brackets and whitespace. Document details show the document number, issuer, issue date, and validity description recorded in current completed policy curation. These fields appear in search results when they fit the response budget. Wiki links and explicit source ids produce outgoing references, backlinks, and graph edges. Source references that cannot be resolved inside the indexed collections grant no filesystem access. Imported YAML metadata errors do not discard an otherwise readable body.
+Search matches titles, filenames, classification, tags, relative paths, admitted text, and complete document numbers from current policy curation. The title field limits matching to titles and filenames. Document details show the document number, issuer, issue date, and validity description recorded in current completed policy curation. These fields appear in search results when they fit the response budget. Wiki links and explicit source ids produce outgoing references, backlinks, and graph edges. Source references that cannot be resolved inside the indexed collections grant no filesystem access. Imported YAML metadata errors do not discard an otherwise readable body.
 
 The legacy-source preview examines imported Wiki fields `原文` and `来源` one collection at a time. An exact indexed original ID or path confined to the collection can supply a live source relationship. Title matches can supply review candidates. The preview lists missing, ambiguous, and invalid source metadata alongside live source relationships.
 
@@ -171,7 +177,7 @@ Schema text is stable while the plugin configuration and tool declarations are u
 
 #### What the model sees
 
-Results carry document ids, titles, relative source paths, classification, extraction status, and requested text or references. Read results include offsets for continuing a bounded text window; each reference list has its own total, continuation offset, and truncation flag. Parser, metadata, and unresolved-reference diagnostics remain explicit; unsupported content is not reported as empty evidence.
+Results carry document ids, titles, relative source paths, classification, extraction status, and requested text or references. Read results include offsets for continuing a bounded text window; each reference list has its own total, continuation offset, and truncation flag. Parser, metadata, and unresolved-reference diagnostics remain explicit; unsupported content is not reported as empty evidence. For a keyword hit, `knowledge_search` sends the located evidence or field label and omits the generic document preview. Use `passage_limit` to request more excerpts.
 
 #### Token effect
 
@@ -232,7 +238,7 @@ Each proposal uses an ordinary persistent Session; the initial request and tool 
 
 #### What the model sees
 
-The initial question opens a regular Session. Its logged user message carries the selected source IDs and the question. Knowledge tool execution is read-only for the question and verifies each requested document or collection against the selected scope. The model receives titles, retrieved passages, and available page and line positions through the tool results and is asked to cite them. The model can retrieve all collections when no scope is requested. A restored Session uses the ordinary chat tool configuration.
+The initial question opens a regular Session. Its logged user message carries the question and each selected source’s ID, title, kind, extraction state and text status. Knowledge tool execution is read-only for the question and verifies each requested document or collection against the selected scope. The model receives titles, retrieved passages, and available page and line positions through the tool results and is asked to cite them. It must check units and exceptions before combining evidence on amounts. The model can retrieve all collections when no scope is requested. A restored Session uses the ordinary chat tool configuration.
 
 #### Token effect
 

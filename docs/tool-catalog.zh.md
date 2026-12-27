@@ -531,7 +531,7 @@ Source: [`packages/meridian/meridian-knowledge/src/tools.ts`](../packages/meridi
 
 ### `knowledge_search`
 
-按全部词、任一词或完整短语匹配标题、分类和已有正文。空查询列出资料。使用摘录前先阅读命中来源。标记为 wikiNeedsReview 的 Wiki 用于定位资料，其中的陈述须对照当前原件核实。结果包含原文位置、解析覆盖，以及有剩余结果时的 nextCursor。续读时保持查询和筛选不变。outcome=incomplete 的空结果不足以判断库内是否有相关资料，待解析、失败和有警告的正文仍须核实。
+检索文号、标题、分类和可用正文。空查询列出资料。引用前按 match 或 additionalMatches 的位置阅读原文。partial 表示当前片段只包含部分检索词。matchedBy 表明命中来自正文以外的字段。标记为 wikiNeedsReview 的 Wiki 仅供导航。qualityCounts 在正文状态筛选和分页前统计。使用 nextCursor 时保持查询和筛选不变。检查覆盖范围，outcome=incomplete 不能证明库内没有依据。
 
 ```json
 {
@@ -560,6 +560,28 @@ Source: [`packages/meridian/meridian-knowledge/src/tools.ts`](../packages/meridi
     "extension": {
       "type": "string",
       "description": "File extension, matching the Web filters."
+    },
+    "field": {
+      "type": "string",
+      "description": "Search all fields, titles and filenames, or only current policy records by complete document number. An empty number query lists numbered records. Use all to find unorganized originals or references.",
+      "enum": [
+        "all",
+        "title",
+        "number"
+      ]
+    },
+    "quality": {
+      "type": "string",
+      "description": "Text without known warnings, text requiring review, or missing text. This does not determine policy validity.",
+      "enum": [
+        "readable",
+        "review",
+        "unavailable"
+      ]
+    },
+    "passage_limit": {
+      "type": "integer",
+      "description": "Maximum local excerpts per document, default 1. Subject to result and byte limits."
     },
     "mode": {
       "type": "string",

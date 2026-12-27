@@ -186,14 +186,14 @@ export class KnowledgeOrganization {
 
   /**
    * Match a complete document number, allowing alternate year brackets and spacing.
-   * @param query - raw search text.
+   * @param query - complete document number, or undefined to list records with a published number.
    * @param collectionId - optional collection scope.
    * @returns live policy identities with a current matching document number.
    */
-  matchingPolicyNumbers(query: string, collectionId?: CollectionId): ReadonlySet<KnowledgeId> {
-    const number = normalizedPolicyNumber(query)
+  matchingPolicyNumbers(query: string | undefined, collectionId?: CollectionId): ReadonlySet<KnowledgeId> {
+    const candidates = query === undefined ? this.policyNumbers.values() : [this.policyNumbers.get(normalizedPolicyNumber(query)) ?? []]
     const matches = new Set<KnowledgeId>()
-    for (const id of this.policyNumbers.get(number) ?? []) {
+    for (const group of candidates) for (const id of group) {
       const document = this.index.get(id)?.document
       if (document === undefined || (collectionId !== undefined && document.collectionId !== collectionId)) continue
       if (this.metadata(id).policy?.documentNumber !== undefined) matches.add(id)

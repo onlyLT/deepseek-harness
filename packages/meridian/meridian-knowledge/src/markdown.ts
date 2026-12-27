@@ -19,14 +19,34 @@ export interface KnowledgeLinkEdit {
   readonly replacement: string
 }
 
+const properties = /^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/u
+
+/**
+ * Locate the first character after the YAML properties, preserving the original line positions.
+ * @param content - full document text.
+ * @returns the body offset, or zero for a document without a property block.
+ */
+export function bodyOffset(content: string): number {
+  return properties.exec(content)?.[0].length ?? 0
+}
+
+/**
+ * Preview searchable content without repeating the document header or YAML properties.
+ * @param content - admitted text from a mounted file, upload or Wiki page.
+ * @returns the first 240 UTF-16 units of normalized body text, without splitting a surrogate pair.
+ */
+export function knowledgeExcerpt(content: string): string {
+  return content.slice(bodyOffset(content)).trimStart().replace(/^#[ \t]+[^\n]*\n/u, '')
+    .replaceAll(/\s+/gu, ' ').trim().slice(0, 240).replace(/[\uD800-\uDBFF]$/u, '')
+}
+
 /**
  * Preserve source line numbers and offsets while excluding YAML properties from Markdown parsing.
  * @param content - original document text.
  * @returns Markdown body with property text replaced by spaces.
  */
 export function markdownBody(content: string): string {
-  return content.replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/u,
-    value => value.replaceAll(/[^\r\n]/gu, match => ' '.repeat(match.length)))
+  return content.replace(properties, value => value.replaceAll(/[^\r\n]/gu, match => ' '.repeat(match.length)))
 }
 
 function displayText(node: Nodes): string {

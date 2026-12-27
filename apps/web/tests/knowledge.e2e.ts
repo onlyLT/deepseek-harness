@@ -407,6 +407,102 @@ it('permanently deletes only confirmed recycle-bin files and collections from lo
   expect(tripwire.pageErrors).toEqual([])
 })
 
+it('separates page-level evidence, copies one clause and exposes review and text gaps', async () => {
+  if (scaffold === undefined) throw new Error('Knowledge test Host is not running.')
+  const originals = join(dirname(policyPath), '..', 'originals')
+  await mkdir(originals)
+  await writeFile(join(originals, '虚构差旅办法.txt'),
+    '## Page 1\n住宿费按规定执行。\n' + '其他说明。\n'.repeat(80) + '## Page 5\n限额另见附表。\n附表仅适用于设备。\n')
+  await writeFile(join(originals, '无正文附件.pdf'), 'fixture')
+  await writeFile(join(dirname(policyPath), '需核对附件.md'), '---\ntags: [\n---\n请核实识读结果。')
+  const panel = page.locator('[data-knowledge]')
+  const status = panel.getByRole('group', { name: '按正文状态筛选' })
+  await panel.getByRole('button', { name: '刷新', exact: true }).click()
+  await status.getByRole('button', { name: '全部 5', exact: true }).waitFor()
+  await status.getByRole('button', { name: '需核对 1', exact: true }).click()
+  await panel.getByRole('button', { name: '查看 需核对附件' }).waitFor()
+  await status.getByRole('button', { name: '全部 5', exact: true }).click()
+  await search(page, '住宿费 限额')
+  await panel.getByText('查看 2 处命中', { exact: true }).waitFor()
+  await panel.getByRole('button', { name: '查看 虚构差旅办法' }).click()
+  const evidence = panel.getByRole('region', { name: '原文定位' })
+  await evidence.getByText('第 1 页 · 第 2 行', { exact: true }).waitFor()
+  await evidence.getByRole('button', { name: '下一处' }).click()
+  await evidence.getByText('第 5 页 · 第 84 行', { exact: true }).waitFor()
+  await evidence.getByRole('button', { name: '查看上下文' }).click()
+  await evidence.getByText(/附表仅适用于设备/u).waitFor()
+  await compareOrRefreshGolden(join(dirname(EXPECTED), 'passages.expected.md'),
+    await captureStableAria(page, '[data-knowledge-detail] [aria-label="原文定位"]', scaffold.workspaceCwd), MODE)
+  await evidence.getByRole('button', { name: '阅读全文' }).click()
+  const marked = panel.getByRole('region', { name: '阅读全文' }).locator('mark')
+  await marked.waitFor()
+  expect(await marked.textContent()).toBe('限额另见附表。')
+  await expect.poll(() => marked.evaluate((node) => {
+    const box = node.getBoundingClientRect()
+    return node === document.activeElement && box.top > 100 && box.bottom < window.innerHeight
+  })).toBe(true)
+  await panel.getByRole('button', { name: '返回原文定位' }).click()
+  await evidence.getByText('第 5 页 · 第 84 行', { exact: true }).waitFor()
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await evidence.getByRole('button', { name: '复制引用' }).click()
+  await evidence.getByText('已复制', { exact: true }).waitFor()
+  expect((await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\r\n', '\n'))
+    .toBe('虚构差旅办法 · 第 5 页 · 第 84 行\noriginals/虚构差旅办法.txt\n\n限额另见附表。')
+  await panel.getByRole('button', { name: '关闭资料详情' }).click()
+  await panel.getByRole('checkbox', { name: '选择 虚构差旅办法' }).check()
+  await search(page, '不存在的条目')
+  await panel.getByRole('button', { name: '查看无正文的资料' }).click()
+  await panel.getByRole('button', { name: '查看 无正文附件' }).waitFor()
+  await panel.getByText('已选择 1 份资料', { exact: true }).click()
+  await panel.getByRole('button', { name: '从已选资料移除 虚构差旅办法' }).click()
+  expect(await panel.getByRole('button', { name: '问所选资料' }).count()).toBe(0)
+  expect(tripwire.pageErrors).toEqual([])
+})
+
+it('distinguishes a current policy number from other documents citing it', async () => {
+  if (scaffold === undefined) throw new Error('Knowledge test Host is not running.')
+  const service = scaffold.ctx.meridianKnowledge
+  const originals = join(dirname(policyPath), '..', 'originals')
+  const documentNumber = '样例财〔2099〕17号'
+  const line = '样例机关发布 ' + documentNumber + '，于2099年3月1日印发并注明试行。'
+  await mkdir(originals)
+  await writeFile(join(originals, '示例住宿规定.txt'), '示例住宿规定\n' + line + '\n')
+  await writeFile(join(dirname(projectPath), '差旅引用清单.md'), '依据 ' + documentNumber + ' 编制。')
+  await service.refresh()
+  const [policy] = service.search({ query: '示例住宿规定', field: 'title' }).items
+  if (policy === undefined) throw new Error('Missing the numbered policy fixture.')
+  const { id, collectionId } = policy
+  const guide = await service.openCollection(collectionId)
+  await service.saveCollectionSettings({ ...guide.settings, profile: 'policy' })
+  const draft = await service.saveCuration({ id, fields: [
+    { key: 'documentNumber', value: documentNumber }, { key: 'issuer', value: '样例机关' },
+    { key: 'issueDate', value: '2099年3月1日' }, { key: 'validity', value: '试行' },
+    { key: 'documentType', value: '政策依据' }, { key: 'budgetClauses', value: '相关条款参阅附件。' },
+    { key: 'sourceLocation', value: '第2行' },
+  ], evidence: [{ id, line: 2, endLine: 2, quote: line }], calculations: [], note: '' })
+  await service.completeCuration({ id, revision: draft.record!.revision })
+  const panel = page.locator('[data-knowledge]')
+  const fields = panel.getByLabel('检索范围', { exact: true })
+  const results = panel.locator('[data-knowledge-document]')
+  const query = panel.getByRole('searchbox')
+  const searchButton = panel.getByRole('button', { name: '搜索', exact: true })
+  await fields.selectOption('number')
+  await panel.getByText('匹配整编文号', { exact: true }).waitFor()
+  await query.fill('样例财〔2099〕18号')
+  await searchButton.click()
+  await expect.poll(() => results.count()).toBe(0)
+  await query.fill('样例财 【２０９９】 １７号')
+  await searchButton.click()
+  await panel.getByRole('button', { name: '查看 示例住宿规定' }).waitFor()
+  await expect.poll(() => results.count()).toBe(1)
+  await fields.selectOption('all')
+  await panel.getByRole('button', { name: '查看 差旅引用清单' }).waitFor()
+  await expect.poll(() => results.count()).toBe(2)
+  expect(await results.first().innerText()).toContain('示例住宿规定')
+  expect(await results.last().innerText()).toContain('依据 ' + documentNumber + ' 编制。')
+  expect(tripwire.pageErrors).toEqual([])
+})
+
 it('switches search fields, copies source evidence and asks from the selected policy', async () => {
   if (scaffold === undefined) throw new Error('Knowledge test Host is not running.')
   const host = scaffold.ctx
@@ -507,6 +603,8 @@ it('searches imported Wiki text and follows cross-collection references in both 
   await page.screenshot({ path: join(evidenceDir, 'details.png'), animations: 'disabled' })
   await detail.getByRole('button', { name: '项目甲', exact: true }).click()
   await detail.getByRole('button', { name: '政策乙', exact: true }).waitFor()
+  await detail.getByRole('button', { name: '返回「政策乙」', exact: true }).click()
+  await detail.getByRole('region', { name: '原文定位' }).getByText('第 8 行', { exact: true }).waitFor()
   await detail.getByRole('button', { name: '关闭资料详情', exact: true }).click()
   await search(page, '')
   await panel.getByRole('button', { name: '知识图谱', exact: true }).click()
