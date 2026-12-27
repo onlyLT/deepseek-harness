@@ -426,7 +426,8 @@ describe('knowledge page', () => {
 
   it('requires a shared-deletion acknowledgement and exact collection name before deleting a library', async () => {
     const b = bench()
-    fireEvent.click(screen.getByRole('button', { name: '删除知识库「政策库」' }))
+    fireEvent.click(screen.getByRole('button', { name: '管理知识库「政策库」' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '删除知识库「政策库」' }))
     const dialog = screen.getByRole('dialog', { name: '删除知识库' })
     const submit = within(dialog).getByRole<HTMLButtonElement>('button', { name: '确认移入回收站' })
     expect(submit.disabled).toBe(true)
@@ -491,6 +492,93 @@ describe('knowledge page', () => {
     expect(b.callbacks.search).toHaveBeenLastCalledWith({ query: '', offset: 40, limit: 40 })
     fireEvent.click(screen.getByRole('button', { name: '查看 支出标准' }))
     expect(b.callbacks.select).toHaveBeenCalledWith(documentId)
+  })
+
+  it('keeps a scoped search reversible and never steals slash from an editor', () => {
+    const request = { query: '补助', collectionId, kind: 'source' as const, category: '预算', extension: 'pdf',
+      mode: 'phrase' as const, quality: 'readable' as const }
+    const b = bench({ request, result: { items: [], total: 0 } })
+    const input = screen.getByRole<HTMLInputElement>('searchbox')
+    fireEvent.keyDown(globalThis.document, { key: '/' })
+    expect(globalThis.document.activeElement).toBe(input)
+    expect(fireEvent.keyDown(input, { key: '/' })).toBe(true)
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+    expect(b.callbacks.search).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(b.callbacks.search).toHaveBeenCalledWith({ ...request, query: '', offset: 0 })
+    const filters = screen.getByRole('button', { name: '筛选条件（已用 5 项）' })
+    fireEvent.click(filters)
+    expect(filters.getAttribute('aria-expanded')).toBe('true')
+    const category = screen.getByLabelText(zh.category)
+    fireEvent.keyDown(category, { key: 'Tab' })
+    fireEvent.keyDown(category, { key: 'Escape' })
+    expect(globalThis.document.activeElement).toBe(filters)
+    expect(filters.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(screen.getByRole('button', { name: '移除筛选「PDF」' }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ ...request, extension: undefined, offset: 0 })
+    fireEvent.click(screen.getByRole('button', { name: '移除筛选「完整短语」' }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ ...request, mode: 'all', offset: 0 })
+    fireEvent.click(screen.getByRole('button', { name: zh.searchClearFilters }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ collectionId, query: '补助', offset: 0 })
+    fireEvent.click(screen.getByRole('button', { name: zh.resetResults }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ collectionId, query: '', offset: 0 })
+  })
+
+  it('leaves slash to open documents and clears a single status without changing the current library', () => {
+    const request = { collectionId, query: '', quality: 'review' as const }
+    const b = bench({ request, detail, result: { total: 1, items: [{ ...wiki, excerpt: wiki.title }] } })
+    const input = screen.getByRole<HTMLInputElement>('searchbox')
+    fireEvent.keyDown(globalThis.document, { key: '/' })
+    expect(globalThis.document.activeElement).not.toBe(input)
+    act(() => { b.state.set({ ...b.state.getSnapshot(), detail: null }) })
+    fireEvent.keyDown(globalThis.document, { key: '/' })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(globalThis.document.activeElement).not.toBe(input)
+    fireEvent.click(screen.getByRole('button', { name: '筛选条件（已用 1 项）' }))
+    fireEvent.change(screen.getByLabelText(zh.kind), { target: { value: 'wiki' } })
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ ...request, kind: 'wiki', offset: 0 })
+    fireEvent.change(screen.getByLabelText(zh.queryMode), { target: { value: 'any' } })
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ ...request, mode: 'any', offset: 0 })
+    fireEvent.click(within(screen.getByRole('group', { name: zh.qualityGroup })).getByRole('button', { name: zh.qualityAll }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ collectionId, query: '', offset: 0 })
+  })
+
+  it('selects the visible page without losing earlier selections and keeps citations in compact mode', () => {
+    const match = { line: 1, endLine: 1, column: 1, excerpt: '报销上限', excerptColumn: 1, highlights: [] }
+    const first = { ...document, match }
+    const second = { ...wiki, excerpt: '预算编制 ## Page 1 见[原件](../raw/file.pdf) 和 [[附件]]' }
+    const b = bench({ result: { items: [first, second], total: 2 } })
+    expect(screen.getByText('见原件 和 附件')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: zh.compactRows }))
+    expect(screen.queryByText('见原件 和 附件')).toBeNull()
+    expect(screen.getByText('报销上限')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: zh.showPreviews }))
+    const all = screen.getByRole<HTMLInputElement>('checkbox', { name: zh.selectPage })
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 支出标准' }))
+    expect(all.indeterminate).toBe(true)
+    act(() => { b.state.set({ ...b.state.getSnapshot(), result: { items: [second], total: 2 } }) })
+    expect(all.indeterminate).toBe(false)
+    fireEvent.click(all)
+    expect(screen.getByText('已选择 2 份资料')).toBeTruthy()
+    fireEvent.click(all)
+    fireEvent.click(screen.getByText('已选择 1 份资料'))
+    expect(screen.getByRole('button', { name: '核对 支出标准' })).toBeTruthy()
+  })
+
+  it('switches task tabs by key and opens a library directly from the librarian', async () => {
+    const b = bench()
+    fireEvent.click(screen.getByRole('button', { name: zh.organizationCenter }))
+    const needed = await screen.findByRole('tab', { name: /需要整编/u })
+    const completed = screen.getByRole('tab', { name: /已完成整编/u })
+    fireEvent.keyDown(needed, { key: 'ArrowRight' })
+    expect(completed.getAttribute('aria-selected')).toBe('true')
+    expect(globalThis.document.activeElement).toBe(completed)
+    fireEvent.keyDown(completed, { key: 'ArrowLeft' })
+    expect(needed.getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: zh.librarian }))
+    const picker = within(screen.getByRole('region', { name: zh.librarian }))
+    fireEvent.click(picker.getByRole('button', { name: /^政策库/u }))
+    expect(b.callbacks.search).toHaveBeenLastCalledWith({ collectionId, query: '', offset: 0, limit: 40 })
   })
 
   it('restores the submitted query when the panel remounts', () => {
@@ -894,7 +982,7 @@ describe('knowledge page', () => {
   })
 
   it('renders the sidebar icon at the requested size', () => {
-    const view = render(<KnowledgePanelIcon {...({ size: 20 } as Parameters<typeof KnowledgePanelIcon>[0])} />)
+    const view = render(<KnowledgePanelIcon size={20} />)
     expect(view.container.querySelector('svg')?.getAttribute('width')).toBe('20')
   })
 

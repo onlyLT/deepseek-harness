@@ -142,57 +142,59 @@ export function KnowledgeGraph({
   }
 
   return <section data-knowledge-graph className={css.panel} aria-label={t('graph')}>
-    <div className={css.header}>
-      <div className={css.heading}>
-        <h3>{focalNode === undefined ? t('graphOverview') : t('graphFocused', { title: focalNode.title })}</h3>
-        {graph !== null && <span>{t('graphCounts', { nodes: String(nodes.length), edges: String(edges.length) })}</span>}
+    <div className={css.controls}>
+      <div className={css.header}>
+        <div className={css.heading}>
+          <h3>{focalNode === undefined ? t('graphOverview') : t('graphFocused', { title: focalNode.title })}</h3>
+          {graph !== null && <span>{t('graphCounts', { nodes: String(nodes.length), edges: String(edges.length) })}</span>}
+        </div>
+        {focus !== null && <Button size="sm" onClick={() => { showFocus(null) }}>{t('graphClearFocus')}</Button>}
       </div>
-      {focus !== null && <Button size="sm" onClick={() => { showFocus(null) }}>{t('graphClearFocus')}</Button>}
-    </div>
 
-    <div className={css.filters}>
-      <label>
-        <span>{t('graphRelationType')}</span>
-        <select value={options.relation ?? ''} onChange={(event) => {
-          const { relation: _relation, ...rest } = options
-          const relation = event.currentTarget.value as NonNullable<GraphOptions['relation']> | ''
-          setOptions(relation === '' ? rest : { ...rest, relation })
-        }}>
-          <option value="">{t('graphAllRelations')}</option>
-          <option value="link">{t('graphWikiLink')}</option>
-          <option value="source">{t('graphSourceCitation')}</option>
-        </select>
-      </label>
-      {focus === null
-        ? <label className={css.connected}>
-          <input type="checkbox" checked={options.connectedOnly ?? false} onChange={(event) => {
-            setOptions({ ...options, connectedOnly: event.currentTarget.checked })
-          }} />
-          {t('graphConnectedOnly')}
+      <div className={css.filters}>
+        <label>
+          <span>{t('graphRelationType')}</span>
+          <select value={options.relation ?? ''} onChange={(event) => {
+            const { relation: _relation, ...rest } = options
+            const relation = event.currentTarget.value as NonNullable<GraphOptions['relation']> | ''
+            setOptions(relation === '' ? rest : { ...rest, relation })
+          }}>
+            <option value="">{t('graphAllRelations')}</option>
+            <option value="link">{t('graphWikiLink')}</option>
+            <option value="source">{t('graphSourceCitation')}</option>
+          </select>
         </label>
-        : <>
-          <label>
-            <span>{t('graphDirection')}</span>
-            <select value={options.direction ?? ''} onChange={(event) => {
-              const { direction: _direction, ...rest } = options
-              const direction = event.currentTarget.value as NonNullable<GraphOptions['direction']> | ''
-              setOptions(direction === '' ? rest : { ...rest, direction })
-            }}>
-              <option value="">{t('graphBothDirections')}</option>
-              <option value="incoming">{t('graphIncoming')}</option>
-              <option value="outgoing">{t('graphOutgoing')}</option>
-            </select>
+        {focus === null
+          ? <label className={css.connected}>
+            <input type="checkbox" checked={options.connectedOnly ?? false} onChange={(event) => {
+              setOptions({ ...options, connectedOnly: event.currentTarget.checked })
+            }} />
+            {t('graphConnectedOnly')}
           </label>
-          <label>
-            <span>{t('graphDepth')}</span>
-            <select value={options.depth ?? 1} onChange={(event) => {
-              setOptions({ ...options, depth: event.currentTarget.value === '2' ? 2 : 1 })
-            }}>
-              <option value="1">{t('graphOneHop')}</option>
-              <option value="2">{t('graphTwoHops')}</option>
-            </select>
-          </label>
-        </>}
+          : <>
+            <label>
+              <span>{t('graphDirection')}</span>
+              <select value={options.direction ?? ''} onChange={(event) => {
+                const { direction: _direction, ...rest } = options
+                const direction = event.currentTarget.value as NonNullable<GraphOptions['direction']> | ''
+                setOptions(direction === '' ? rest : { ...rest, direction })
+              }}>
+                <option value="">{t('graphBothDirections')}</option>
+                <option value="incoming">{t('graphIncoming')}</option>
+                <option value="outgoing">{t('graphOutgoing')}</option>
+              </select>
+            </label>
+            <label>
+              <span>{t('graphDepth')}</span>
+              <select value={options.depth ?? 1} onChange={(event) => {
+                setOptions({ ...options, depth: event.currentTarget.value === '2' ? 2 : 1 })
+              }}>
+                <option value="1">{t('graphOneHop')}</option>
+                <option value="2">{t('graphTwoHops')}</option>
+              </select>
+            </label>
+          </>}
+      </div>
     </div>
 
     {failure !== null && <div className={css.feedback} role="alert">

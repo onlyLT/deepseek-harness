@@ -1,15 +1,16 @@
 /** Collection-scoped maintenance status, topic navigation and read-only source review. */
 import { useEffect, useId, useState, type ReactNode } from 'react'
-import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutline14, IconChevronRightOutline14, IconFolderOpenOutline16, IconRefreshOutline14, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { KnowledgeCollection, KnowledgeLegacySourcePreview, KnowledgeLibrarianStatus } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { KnowledgeFace } from './controller.ts'
 import { TopicBrowser } from './TopicBrowser.tsx'
 import css from './KnowledgePage.module.css'
+import center from './Centers.module.css'
 
 type Localized = PropsLocale<'meridianKnowledge'>
 type LegacyRow = KnowledgeLegacySourcePreview['items'][number]
-type Collection = Pick<KnowledgeCollection, 'id' | 'name' | 'wikiPages'>
+type Collection = Pick<KnowledgeCollection, 'id' | 'name' | 'wikiPages' | 'sources'>
 
 const scopePageSize = 24
 const rowLabels = { linked: 'librarianLinked', needs_review: 'librarianNeedsReview',
@@ -84,7 +85,7 @@ function LegacyPreview({ collectionId, load, select, t }: Localized & {
   if (page.total === 0) return <p className={css.muted}>{t('librarianPreviewEmpty')}</p>
   const nextOffset = page.nextOffset ?? null
   return <div className={css.librarianStack}>
-    <dl className={css.librarianMetrics}>{(Object.keys(rowLabels) as (keyof typeof rowLabels)[]).map(state => <div key={state}>
+    <dl className={center.totals}>{(Object.keys(rowLabels) as (keyof typeof rowLabels)[]).map(state => <div key={state}>
       <dt>{t(rowLabels[state])}</dt><dd>{page.summary[state]}</dd>
     </div>)}</dl>
     <ul className={css.librarianRows}>{page.items.map(item => <LegacyFinding key={item.id} item={item} select={select} t={t} />)}</ul>
@@ -151,25 +152,30 @@ export function LibrarianCenter({
   const statusText = t(running ? 'librarianRunning' : failure !== null ? 'librarianFailed'
     : status === null ? 'loading' : phaseLabels[status.phase])
   const checkedAt = status?.checkedAt
-  return <section className={css.librarianStack} aria-label={t('librarian')} data-knowledge-librarian>
-    <div className={css.sectionHeader}><h2>{t('librarian')}</h2></div>
-    {collection === undefined ? <label className={css.librarianPicker}>{t('collections')}
-      <select className={css.select} value="" onChange={(event) => { pickCollection(event.target.value) }}>
-        <option value="" disabled>{t('librarianSelectCollection')}</option>
-        {collections.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select>
-    </label> : <>
+  return <section className={center.library} aria-label={t('librarian')} data-knowledge-librarian>
+    {collection === undefined ? <>
+      <div className={css.sectionHeader}><h2>{t('librarian')}</h2></div>
+      <p className={css.muted}>{t(collections.length ? 'librarianSelectCollection' : 'noDocuments')}</p>
+      <div className={center.picker}>
+        {collections.map(item => <button key={item.id} type="button" onClick={() => { pickCollection(item.id) }}>
+          <IconFolderOpenOutline16 />
+          <strong>{item.name}</strong>
+          <span>{t('collectionStats', { sources: String(item.sources), wiki: String(item.wikiPages) })}</span>
+          <IconChevronRightOutline14 />
+        </button>)}
+      </div>
+    </> : <>
       <section className={css.librarianStack} aria-label={t('librarianStatus')}>
         <div className={css.librarianRowHeader}>
-          <h3>{collection.name}</h3>
+          <h2 className={center.collection}>{collection.name}</h2>
           <div className={css.actions}>
-            <Button variant="outline" onClick={checkHealth}>{t('librarianCheckHealth')}</Button>
-            <Button variant="primary" disabled={running || operation !== null} onClick={() => {
+            <Button onClick={checkHealth}>{t('librarianCheckHealth')}</Button>
+            <Button variant="primary" icon={<IconRefreshOutline14 />} disabled={running || operation !== null} onClick={() => {
               setFailure(null); setOperation('run')
             }}>{t('librarianRun')}</Button>
           </div>
         </div>
-        <div className={css.librarianState} role="status">
+        <div className={center.state} role="status" data-phase={failure !== null ? 'failed' : running ? 'running' : status?.phase}>
           <span>{statusText}</span>
           {checkedAt !== undefined && checkedAt !== null && <span>{t('librarianCheckedAt')} <time dateTime={checkedAt}>
             {new Date(checkedAt).toLocaleString()}
@@ -180,22 +186,22 @@ export function LibrarianCenter({
           <Button size="sm" onClick={() => { setFailure(null); setOperation('status') }}>{t('retry')}</Button>
         </div>}
         {status !== null && <>
-          <dl className={css.librarianMetrics}>
+          <dl className={center.totals}>
             <div><dt>{t('librarianSources')}</dt><dd>{status.sources}</dd></div>
             <div><dt>{t('librarianWikiPages')}</dt><dd>{status.wikiPages}</dd></div>
             <div><dt>{t('librarianChanged')}</dt><dd>{status.changed}</dd></div>
-            <div><dt>{t('librarianRemoved')}</dt><dd>{status.removed}</dd></div>
-            <div><dt>{t('librarianStaleWiki')}</dt><dd>{status.staleWiki}</dd></div>
+            <div><dt>{t('librarianRemoved')}</dt><dd className={status.removed > 0 ? center.failed : undefined}>{status.removed}</dd></div>
+            <div><dt>{t('librarianStaleWiki')}</dt><dd className={status.staleWiki > 0 ? center.review : undefined}>{status.staleWiki}</dd></div>
           </dl>
           {status.rulesChanged && <p className={css.notice}>{t('librarianRulesChanged')}</p>}
         </>}
       </section>
-      <div className={css.actions}>
-        {collection.wikiPages > 0 && <Button variant="outline" onClick={reviewWiki}>{t('reviewWiki')}</Button>}
-        <Button variant="outline" aria-expanded={expanded === 'topics'} aria-controls={panel + '-topics'}
-          onClick={() => { setExpanded(expanded === 'topics' ? null : 'topics') }}>{t('librarianTopics')}</Button>
-        <Button variant="outline" aria-expanded={expanded === 'preview'} aria-controls={panel + '-preview'}
-          onClick={() => { setExpanded(expanded === 'preview' ? null : 'preview') }}>{t('librarianPreview')}</Button>
+      <div className={center.tools}>
+        <Button aria-expanded={expanded === 'topics'} aria-controls={panel + '-topics'}
+          onClick={() => { setExpanded(expanded === 'topics' ? null : 'topics') }}>{t('librarianTopics')}<IconChevronDownOutline14 /></Button>
+        <Button aria-expanded={expanded === 'preview'} aria-controls={panel + '-preview'}
+          onClick={() => { setExpanded(expanded === 'preview' ? null : 'preview') }}>{t('librarianPreview')}<IconChevronDownOutline14 /></Button>
+        {collection.wikiPages > 0 && <Button onClick={reviewWiki}>{t('reviewWiki')}<IconChevronRightOutline14 /></Button>}
       </div>
       <div id={panel + '-topics'} hidden={expanded !== 'topics'}>
         {expanded === 'topics' && <TopicBrowser id={collection.id} load={collectionTopics} publish={runTopicWiki}

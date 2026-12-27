@@ -1,11 +1,12 @@
 /** Verbatim, independently checked search passages and linked source citations in the document drawer. */
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Button, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutline14, IconChevronLeftOutline14, IconChevronRightOutline14, IconCopyOutline16, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { KnowledgeRead } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { KnowledgeDetailLocation } from './controller.ts'
 import { HighlightedText } from './SearchPreview.tsx'
 import css from './KnowledgePage.module.css'
+import reader from './Reader.module.css'
 
 interface CheckedPassage {
   text: string
@@ -80,43 +81,59 @@ export function SourceEvidence({ detail, location: first, heading, openText, t }
     manual.current?.focus()
     manual.current?.select()
   }, [feedback])
-  return <section className={css.evidence} aria-label={t('sourceEvidence')}>
+  const excerpt = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const target = excerpt.current
+    const box = target?.parentElement
+    if (box) box.scrollTop = target.offsetTop - box.clientHeight / 3
+  }, [showContext, passage, position])
+  const contextLine = showContext && checked?.clipped ? lines.slice(location.line - 1, end).join('\n') : ''
+  return <section className={`${css.evidence} ${reader.evidence}`} aria-label={t('sourceEvidence')}>
     <div className={css.evidenceHeader}>
-      <div>
+      <div className={reader.position}>
         <h3 ref={heading} tabIndex={-1}>{t('sourceEvidence')}</h3>
         <p className={css.muted} aria-live="polite">{context}</p>
       </div>
-      {passage.trim() !== '' && <Button size="sm" variant="outline" onClick={() => {
+      {passage.trim() !== '' && <Button size="sm" variant="outline" icon={<IconCopyOutline16 size={14} />} onClick={() => {
         void writeClipboard(citation).then((copied) => { setCopy({ citation, copied }) })
       }}>{t('copyCitation')}</Button>}
     </div>
-    {total > 1 && <div className={css.matchNavigation}>
-      <Button size="sm" disabled={position === 0} onClick={() => { setPosition(position - 1) }}>{t('previousMatch')}</Button>
-      <span>{t('matchPosition', { current: String(position + 1), total: String(total) })}</span>
-      <Button size="sm" disabled={position + 1 === total} onClick={() => { setPosition(position + 1) }}>{t('nextMatch')}</Button>
-    </div>}
     {passage.trim() === '' ? <p className={css.muted}>{t('evidenceUnavailable')}</p> : <>
       {location.partial && <p className={css.muted}>{t('partialHint')}</p>}
       {checked?.clipped && <p className={css.muted}>{t('clippedHint')}</p>}
-      <pre className={`${css.sourceText} ${css.evidenceText}`}><HighlightedText text={passage} highlights={location.highlights} /></pre>
-      {(before || after || checked?.clipped) && <div className={css.adjacentText}>
-        <button type="button" className={css.textButton} aria-expanded={showContext}
-          onClick={() => { setShowContext(!showContext) }}>{t(showContext ? 'hideContext' : 'showContext')}</button>
-        {showContext && <pre className={css.sourceText}>{[before, ...lines.slice(location.line - 1, end), after].filter(Boolean).join('\n')}</pre>}
-      </div>}
+      <pre className={`${css.sourceText} ${css.evidenceText} ${reader.quote}`}>
+        {showContext && before && before + '\n'}
+        {checked && contextLine.slice(0, checked.offset)}
+        <span ref={excerpt}><HighlightedText text={passage} highlights={location.highlights} /></span>
+        {checked && contextLine.slice(checked.offset + passage.length)}
+        {showContext && after && '\n' + after}
+      </pre>
     </>}
+    <div className={reader.browse}>
+      {passage.trim() !== '' && (before || after || checked?.clipped) && <button type="button"
+        className={css.textButton} aria-expanded={showContext} onClick={() => { setShowContext(!showContext) }}>
+        {t(showContext ? 'hideContext' : 'showContext')}<IconChevronDownOutline14 />
+      </button>}
+      <button type="button" className={css.textButton} onClick={() => {
+        if (!checked) {
+          openText()
+          return
+        }
+        const start = lines.slice(0, location.line - 1).reduce((length, line) => length + line.length + 1, 0)
+          + checked.offset
+        openText({ start, end: start + passage.length })
+      }}>{t('readFullText')}</button>
+      {total > 1 && <div className={`${css.matchNavigation} ${reader.navigation}`}>
+        <Button size="sm" className={reader.icon} disabled={position === 0} icon={<IconChevronLeftOutline14 />}
+          aria-label={t('previousMatch')} title={t('previousMatch')} onClick={() => { setPosition(position - 1) }} />
+        <span>{t('matchPosition', { current: String(position + 1), total: String(total) })}</span>
+        <Button size="sm" className={reader.icon} disabled={position + 1 === total} icon={<IconChevronRightOutline14 />}
+          aria-label={t('nextMatch')} title={t('nextMatch')} onClick={() => { setPosition(position + 1) }} />
+      </div>}
+    </div>
     {feedback === true && <p role="status" className={css.muted}>{t('copied')}</p>}
     {feedback === false && <label className={css.citationFallback}>
       {t('copyCitationManual')}<textarea ref={manual} readOnly rows={4} value={citation} onFocus={(event) => { event.currentTarget.select() }} />
     </label>}
-    <button type="button" className={css.textButton} onClick={() => {
-      if (!checked) {
-        openText()
-        return
-      }
-      const start = lines.slice(0, location.line - 1).reduce((length, line) => length + line.length + 1, 0)
-        + checked.offset
-      openText({ start, end: start + passage.length })
-    }}>{t('readFullText')}</button>
   </section>
 }

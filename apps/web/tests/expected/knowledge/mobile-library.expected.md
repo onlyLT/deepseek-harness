@@ -1,0 +1,55 @@
+- banner:
+  - heading "财政共享知识库" [level=1]
+  - button "刷新":
+    - img
+  - button "体检"
+  - button "上传资料"
+- navigation "知识库视图":
+  - button "资料列表" [pressed]
+  - button "知识图谱"
+  - button "整编中心"
+  - button "图书管理员"
+- navigation "知识库目录":
+  - button "切换知识库，当前为「项目库」":
+    - img
+    - strong: 项目库
+    - text: "1"
+- main:
+  - region "资料检索":
+    - heading "项目库" [level=2]
+    - search:
+      - combobox "检索范围":
+        - option "全文与文号" [selected]
+        - option "标题或文件名"
+        - option "整编文号"
+      - searchbox "搜索标题、正文或标签"
+      - button "搜索":
+        - img
+    - button "问知识库":
+      - img
+    - group "按正文状态筛选":
+      - button "全部 1" [pressed]
+      - button "可读 1"
+      - button "需核对 0"
+      - button "无正文 0"
+    - button "筛选条件"
+    - checkbox "选择本页全部资料"
+    - status: 共 1 份资料
+    - group
+    - combobox "排序方式":
+      - option "相关度（默认）" [selected]
+      - option "名称（升序）"
+      - option "名称（降序）"
+      - option "更新时间（最新优先）"
+      - option "更新时间（最早优先）"
+      - option "文件大小（从大到小）"
+      - option "文件大小（从小到大）"
+      - option "解析状态"
+    - button "显示资料摘要"
+  - list:
+    - listitem:
+      - checkbox "选择 项目甲"
+      - text: 选择 项目甲
+      - button "查看 项目甲":
+        - strong: 项目甲
+        - text: 已导入 Wiki 项目预算 MD

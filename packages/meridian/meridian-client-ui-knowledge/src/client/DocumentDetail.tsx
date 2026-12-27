@@ -1,6 +1,6 @@
 /** Safe document text, extraction status, source metadata and resolved links. */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Button, MarkdownText, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronLeftOutline14, IconCloseOutline16, IconDownloadOutline16, IconTrashOutline16, MarkdownText, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { KnowledgeDocument, KnowledgeId, KnowledgeRead } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import type { KnowledgeDetailLocation, KnowledgeState } from './controller.ts'
@@ -8,6 +8,7 @@ import { fieldKeys } from './locales.ts'
 import { UploadTime } from './UploadTime.tsx'
 import { SourceEvidence } from './SourceEvidence.tsx'
 import css from './KnowledgePage.module.css'
+import reader from './Reader.module.css'
 
 /** Detail data and page-owned actions. */
 interface DetailProps extends PropsLocale<'meridianKnowledge'> {
@@ -92,7 +93,7 @@ function topicReferences(detail: KnowledgeRead): { document: KnowledgeDocument; 
 }
 
 /**
- * Render original text or untrusted Wiki Markdown beside explicit references.
+ * Keep the reader controls in reach while scrolling the document and its source evidence.
  * @param props - the selected document and its actions.
  * @returns the detail pane.
  */
@@ -119,19 +120,74 @@ export function DocumentDetail({
     : <ul className={css.references}>{items.map(item => <li key={item.id}>
       <button className={css.textButton} type="button" onClick={() => { select(item.id) }}>{item.title}</button>
     </li>)}</ul>
-  return <aside data-knowledge-detail className={css.detail} aria-label={t('documentDetail')} onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); close() } }}>
-    <div className={css.detailHeader}>
-      <div><Tag>{t(document.kind)}</Tag><h2 ref={heading} tabIndex={-1}>{document.title}</h2></div>
-      <div className={css.actions}>
-        {active && <Button size="sm" variant="outline" onClick={() => { setReading(undefined) }}>{t('backToPassage')}</Button>}
-        {!active && previous && <Button size="sm" variant="outline" aria-label={t('returnToDocument', { title: previous.title })}
-          onClick={() => { select(previous.id, previous.location ?? undefined) }}>{t('previousDocument')}</Button>}
-        {returnToHealth !== undefined && <Button size="sm" variant="outline" onClick={returnToHealth}>{t('healthResume')}</Button>}
-        <Button size="sm" onClick={close}>{t('closeDetail')}</Button>
+  return <aside data-knowledge-detail className={`${css.detail} ${reader.drawer}`} aria-label={t('documentDetail')}
+    onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); close() } }}>
+    <div className={reader.header}>
+      <div className={reader.title}>
+        <Tag>{t(document.kind)}</Tag>
+        <h2 ref={heading} tabIndex={-1} title={document.title}>{document.title}</h2>
       </div>
+      <a className={reader.download} href={`/api/knowledge/source?id=${encodeURIComponent(document.id)}`}
+        aria-label={t('downloadOriginal')} title={t('downloadOriginal')} download>
+        <IconDownloadOutline16 /><span>{t('downloadOriginal')}</span>
+      </a>
+      <Button size="sm" className={reader.icon} aria-label={t('closeDetail')} title={t('closeDetail')}
+        icon={<IconCloseOutline16 />} onClick={close} />
+      {(active || previous || returnToHealth) && <div className={reader.back}>
+        {active && <Button icon={<IconChevronLeftOutline14 />} size="sm" onClick={() => { setReading(undefined) }}>{t('backToPassage')}</Button>}
+        {!active && previous && <Button size="sm" icon={<IconChevronLeftOutline14 />}
+          aria-label={t('returnToDocument', { title: previous.title })} title={previous.title}
+          onClick={() => { select(previous.id, previous.location ?? undefined) }}>{t('previousDocument')}</Button>}
+        {returnToHealth !== undefined && <Button size="sm" onClick={returnToHealth}>{t('healthResume')}</Button>}
+      </div>}
     </div>
-    {document.wikiNeedsReview && <p className={css.notice}>{t('wikiReviewHint')}</p>}
-    <div hidden={active !== undefined}>
+    <div className={reader.scroll} key={document.id}>
+      {document.wikiNeedsReview && <p className={css.notice}>{t('wikiReviewHint')}</p>}
+      <div hidden={active !== undefined}>
+        {location !== null && <SourceEvidence key={JSON.stringify([document.id, location.line, location.column, location.excerpt])}
+          detail={detail} location={location} heading={evidenceHeading}
+          openText={(range) => {
+            if (range) setReading({ detail, location, ...range })
+            else fullText.current?.focus()
+          }} t={t} />}
+        <div className={reader.meta}>
+          <Tag>{t(document.status)}</Tag>
+          {document.readOnly && <Tag>{t('readOnly')}</Tag>}
+          {document.category !== '' && <Tag>{document.category}</Tag>}
+          {document.tags.map(tag => <Tag key={tag}>{tag}</Tag>)}
+        </div>
+        <dl className={`${css.metadata} ${reader.path}`}><dt>{t('originalPath')}</dt><dd>{document.relativePath}</dd></dl>
+        <div className={reader.info}>
+          <UploadTime document={document} t={t} />
+          <details><summary>{t('advancedOperations')}</summary><div className={css.actions}>
+            {document.kind === 'source' && <Button size="sm" disabled={busy} onClick={() => { parse(document.id) }}>{t(document.status === 'ready' ? 'reparse' : 'parse')}</Button>}
+            <Button size="sm" disabled={busy} onClick={(event) => { classify(event.currentTarget) }}>{t('classify')}</Button>
+          </div></details>
+        </div>
+        {detail.policy !== undefined && <section>
+          <h3>{t('policyRecordedMetadata')}</h3>
+          <dl className={`${css.metadata} ${css.policyMetadata}`}>{policyFields.map((field) => {
+            const value = detail.policy?.[field]
+            return value === undefined ? null : <div key={field}><dt>{t(fieldKeys[field])}</dt><dd>{value}</dd></div>
+          })}{detail.policy.validity === undefined && <div><dt>{t('fieldValidity')}</dt><dd>{t('fieldNotInSource')}</dd></div>}</dl>
+          <p className={css.muted}>{t('policyValidityHint')}</p>
+        </section>}
+        <OcrEvidence key={document.id} detail={detail} t={t} />
+        {visualWiki ? <p className={css.notice}>{t('visualWikiHint')}</p>
+          : document.status !== 'ready' && <p className={css.notice}>{t(document.status === 'unparsed' ? 'parseHint' : document.status === 'failed' ? 'failedHint' : 'unsupportedHint')}</p>}
+        {document.error !== undefined && <section><h3>{t('documentWarning')}</h3><p className={css.error}>{document.error}</p></section>}
+      </div>
+      <section className={css.documentContent} ref={fullText} tabIndex={location === null ? undefined : -1}
+        aria-label={location === null ? undefined : t('readFullText')}>
+        {active ? <pre className={css.sourceText}>{detail.content.slice(0, active.start)}<mark className={css.highlight}
+          ref={anchor} tabIndex={-1}>{detail.content.slice(active.start, active.end)}</mark>{detail.content.slice(active.end)}</pre> : <>
+          {frontmatter !== undefined && <details className={css.documentProperties}>
+            <summary>{t('documentProperties')}</summary><pre className={css.sourceText}>{frontmatter}</pre>
+          </details>}
+          {body === '' ? <p className={css.muted}>{t('emptyText')}</p>
+            : markdown ? <MarkdownText text={body} labels={labels} /> : <pre className={css.sourceText}>{body}</pre>}
+        </>}
+      </section>
       {citations.length > 0 && <section>
         <h3>{t('locatedEvidence')}</h3>
         <ul className={css.references}>{citations.map((citation, index) => <li key={index}>
@@ -142,59 +198,23 @@ export function DocumentDetail({
           </button>
         </li>)}</ul>
       </section>}
-      {location !== null && <SourceEvidence key={JSON.stringify([document.id, location.line, location.column, location.excerpt])}
-        detail={detail} location={location} heading={evidenceHeading}
-        openText={(range) => {
-          if (range) setReading({ detail, location, ...range })
-          else fullText.current?.focus()
-        }} t={t} />}
-      <div className={css.actions}><Tag>{t(document.status)}</Tag>{document.readOnly && <Tag>{t('readOnly')}</Tag>}
-        {document.category !== '' && <Tag>{document.category}</Tag>}{document.tags.map(tag => <Tag key={tag}>{tag}</Tag>)}
+      <div className={reader.links}>
+        <section><h3>{t('links')}</h3>{refs(detail.links)}</section>
+        <section><h3>{t('backlinks')}</h3>{refs(detail.backlinks)}</section>
       </div>
-      {detail.policy !== undefined && <section>
-        <h3>{t('policyRecordedMetadata')}</h3>
-        <dl className={`${css.metadata} ${css.policyMetadata}`}>{policyFields.map((field) => {
-          const value = detail.policy?.[field]
-          return value === undefined ? null : <div key={field}><dt>{t(fieldKeys[field])}</dt><dd>{value}</dd></div>
-        })}{detail.policy.validity === undefined && <div><dt>{t('fieldValidity')}</dt><dd>{t('fieldNotInSource')}</dd></div>}</dl>
-        <p className={css.muted}>{t('policyValidityHint')}</p>
+      {detail.unresolvedLinks !== undefined && detail.unresolvedLinks.length > 0 && <section>
+        <h3>{t('unresolvedLinks')}</h3><p className={css.muted}>{t('unresolvedHint')}</p>
+        <ul className={css.references}>{detail.referenceIssues !== undefined && detail.referenceIssues.length > 0
+          ? detail.referenceIssues.map((issue, index) => <li key={index}>{issue.target} · {t(issue.reason === 'outside' ? 'referenceOutside' : issue.reason === 'ambiguous' ? 'referenceAmbiguous' : issue.reason === 'invalid' ? 'referenceInvalid' : 'referenceMissing')}{issue.line === undefined ? '' : ` · ${t('sourceLine', { line: String(issue.line) })}`}</li>)
+          : detail.unresolvedLinks.map(link => <li key={link}>{link}</li>)}</ul>
       </section>}
-      <dl className={css.metadata}><dt>{t('originalPath')}</dt><dd>{document.relativePath}</dd></dl>
-      <p className={css.muted}><UploadTime document={document} t={t} /></p>
-      <a className={css.download} href={`/api/knowledge/source?id=${encodeURIComponent(document.id)}`} download>{t('downloadOriginal')}</a>
-      <div className={css.actions}>
-        <Button size="sm" variant="outline" disabled={busy} onClick={organize}>{t('curationTitle')}</Button>
-        <Button size="sm" variant="primary" disabled={busy} onClick={buildWiki}>{t('buildWiki')}</Button>
-        <Button size="sm" onClick={focusGraph}>{t('graphFocus')}</Button>
-        <Button size="sm" disabled={busy} onClick={remove}>{t('deleteDocument')}</Button>
-      </div>
-      <details><summary>{t('advancedOperations')}</summary><div className={css.actions}>
-        {document.kind === 'source' && <Button size="sm" disabled={busy} onClick={() => { parse(document.id) }}>{t(document.status === 'ready' ? 'reparse' : 'parse')}</Button>}
-        <Button size="sm" disabled={busy} onClick={(event) => { classify(event.currentTarget) }}>{t('classify')}</Button>
-      </div></details>
-      <OcrEvidence key={document.id} detail={detail} t={t} />
-      {visualWiki ? <p className={css.notice}>{t('visualWikiHint')}</p>
-        : document.status !== 'ready' && <p className={css.notice}>{t(document.status === 'unparsed' ? 'parseHint' : document.status === 'failed' ? 'failedHint' : 'unsupportedHint')}</p>}
-      {document.error !== undefined && <section><h3>{t('documentWarning')}</h3><p className={css.error}>{document.error}</p></section>}
     </div>
-    <section className={css.documentContent} ref={fullText} tabIndex={location === null ? undefined : -1}
-      aria-label={location === null ? undefined : t('readFullText')}>
-      {active ? <pre className={css.sourceText}>{detail.content.slice(0, active.start)}<mark className={css.highlight}
-        ref={anchor} tabIndex={-1}>{detail.content.slice(active.start, active.end)}</mark>{detail.content.slice(active.end)}</pre> : <>
-        {frontmatter !== undefined && <details className={css.documentProperties}>
-          <summary>{t('documentProperties')}</summary><pre className={css.sourceText}>{frontmatter}</pre>
-        </details>}
-        {body === '' ? <p className={css.muted}>{t('emptyText')}</p>
-          : markdown ? <MarkdownText text={body} labels={labels} /> : <pre className={css.sourceText}>{body}</pre>}
-      </>}
-    </section>
-    <section><h3>{t('links')}</h3>{refs(detail.links)}</section>
-    <section><h3>{t('backlinks')}</h3>{refs(detail.backlinks)}</section>
-    {detail.unresolvedLinks !== undefined && detail.unresolvedLinks.length > 0 && <section>
-      <h3>{t('unresolvedLinks')}</h3><p className={css.muted}>{t('unresolvedHint')}</p>
-      <ul className={css.references}>{detail.referenceIssues !== undefined && detail.referenceIssues.length > 0
-        ? detail.referenceIssues.map((issue, index) => <li key={index}>{issue.target} · {t(issue.reason === 'outside' ? 'referenceOutside' : issue.reason === 'ambiguous' ? 'referenceAmbiguous' : issue.reason === 'invalid' ? 'referenceInvalid' : 'referenceMissing')}{issue.line === undefined ? '' : ` · ${t('sourceLine', { line: String(issue.line) })}`}</li>)
-        : detail.unresolvedLinks.map(link => <li key={link}>{link}</li>)}</ul>
-    </section>}
+    {!active && <div className={reader.tools}>
+      <Button size="sm" variant="outline" disabled={busy} onClick={organize}>{t('curationTitle')}</Button>
+      <Button size="sm" aria-label={t('graphFocus')} title={t('graphFocus')} onClick={focusGraph}>{t('graph')}</Button>
+      <Button size="sm" disabled={busy} onClick={buildWiki}>{t('buildWiki')}</Button>
+      <Button size="sm" disabled={busy} className={`${reader.icon} ${reader.remove}`} aria-label={t('deleteDocument')}
+        title={t('deleteDocument')} icon={<IconTrashOutline16 />} onClick={remove} />
+    </div>}
   </aside>
 }

@@ -1,13 +1,18 @@
 - region "原文定位":
   - heading "原文定位" [level=3]
   - paragraph: 第 5 页 · 第 84 行
-  - button "复制引用"
-  - button "上一处"
-  - text: 第 2 处，共 2 处
-  - button "下一处" [disabled]
+  - button "复制引用":
+    - img
+    - text: 复制引用
   - paragraph: 这里仅包含部分检索词。请分别核对各处的条件和例外。
   - mark: 限额
-  - text: 另见附表。
-  - button "收起上下文" [expanded]
-  - text: 限额另见附表。 附表仅适用于设备。
+  - text: 另见附表。 附表仅适用于设备。
+  - button "收起上下文" [expanded]:
+    - text: 收起上下文
+    - img
   - button "阅读全文"
+  - button "上一处":
+    - img
+  - text: 第 2 处，共 2 处
+  - button "下一处" [disabled]:
+    - img

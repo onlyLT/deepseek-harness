@@ -1,9 +1,10 @@
 - region "图书管理员":
-  - heading "图书管理员" [level=2]
   - region "维护状态":
-    - heading "政策库" [level=3]
+    - heading "政策库" [level=2]
     - button "查看体检"
-    - button "检查来源变化"
+    - button "检查来源变化":
+      - img
+      - text: 检查来源变化
     - status:
       - text: 来源检查完成 上次检查
       - time: {{checked-at}}
@@ -17,9 +18,15 @@
     - definition: "0"
     - term: 待核对 Wiki
     - definition: "1"
-  - button "查看需核对的 Wiki"
-  - button "主题目录"
-  - button "预览旧来源" [expanded]
+  - button "主题目录":
+    - text: 主题目录
+    - img
+  - button "预览旧来源" [expanded]:
+    - text: 预览旧来源
+    - img
+  - button "查看需核对的 Wiki":
+    - text: 查看需核对的 Wiki
+    - img
   - term: 原件可定位
   - definition: "1"
   - term: 来源待核对

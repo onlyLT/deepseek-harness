@@ -161,7 +161,7 @@ export function useKnowledgeGraphCanvas(props: Props): CanvasControls {
         frame = undefined
         cy.resize()
         const focus = drawnFocus.current
-        if (focus !== null && !containsVisibleNode(cy, focus)) fitGraph(cy)
+        if (focus === null || !containsVisibleNode(cy, focus)) fitGraph(cy)
       })
     })
     observer?.observe(host)

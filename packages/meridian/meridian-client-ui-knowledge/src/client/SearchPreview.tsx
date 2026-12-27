@@ -37,7 +37,14 @@ export function SearchPreview({ hit, t }: Copy & { hit: KnowledgeSearchHit }): R
     const label = t(matchedBy === 'title' ? 'matchedTitle' : matchedBy === 'policy' ? 'matchedPolicy' : 'matchedMetadata')
     return <span className={css.documentMeta}>{label}</span>
   }
-  if (!match) return hit.excerpt === '' || hit.excerpt.startsWith('---') ? null : <span className={css.excerpt}>{hit.excerpt}</span>
+  if (!match) {
+    if (!hit.excerpt || hit.excerpt.startsWith('---')) return null
+    const text = hit.excerpt.replace(/(^|\s)## Page \d+(?=\s|$)/gu, '$1')
+      .replace(/\[([^\]\n]+)\]\([^)\n]+\)/gu, '$1').replace(/\[\[([^\]\n]+)\]\]/gu, '$1')
+      .replaceAll(/\s+/gu, ' ').trim()
+    const preview = text.startsWith(hit.title + ' ') ? text.slice(hit.title.length + 1) : text
+    return preview && preview !== hit.title ? <span className={css.excerpt}>{preview}</span> : null
+  }
   return <>
     <span className={css.excerpt}><HighlightedText text={match.excerpt} highlights={match.highlights} /></span>
     <span className={css.matchMeta}>

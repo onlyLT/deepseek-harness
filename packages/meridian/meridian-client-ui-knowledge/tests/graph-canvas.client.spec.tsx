@@ -4,6 +4,7 @@ import type { Core, CytoscapeOptions } from 'cytoscape'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CollectionId, KnowledgeGraph, KnowledgeGraphNode, KnowledgeId } from '@deepseek-ai/dsh-meridian-knowledge/types'
 import { useKnowledgeGraphCanvas } from '../src/client/graph-canvas.ts'
+import * as layout from '../src/client/graph-layout.ts'
 
 const engine = vi.hoisted(() => ({ instances: [] as Core[], unavailable: false }))
 vi.mock('cytoscape', async (base) => {
@@ -128,7 +129,34 @@ describe('knowledge graph canvas', () => {
     for (const name of ['Zoom', 'Pan', 'Center', 'Fit']) fireEvent.click(screen.getByRole('button', { name }))
   })
 
-  it('coalesces canvas resizes and releases a pending resize on unmount', () => {
+  it('shortens crowded overview labels and restores a changed title when the scope narrows', () => {
+    const title = '年度预算'.repeat(14)
+    const many = { ...graph, nodes: [{ ...book, title }, source, ...Array.from({ length: 30 }, (_, i) => node('exhibit-' + String(i)))] }
+    const view = render(<Canvas graph={many} selected={null} focus={null} onSelect={vi.fn()} />)
+    const core = engine.instances[0]!
+    const first = core.getElementById(book.id)
+    expect(first.data('label')).toBe(title.slice(0, 48) + '…')
+    expect(first.hasClass('overview-label')).toBe(false)
+    view.rerender(<Canvas graph={graph} selected={null} focus={null} onSelect={vi.fn()} />)
+    expect(first.data('label')).toBe(book.title)
+    expect(first.hasClass('overview-label')).toBe(true)
+    vi.spyOn(core, 'fit').mockReturnValue(core)
+    core.zoom(0.75)
+    fireEvent.click(screen.getByRole('button', { name: 'Fit' }))
+    expect(core.zoom()).toBe(0.75)
+  })
+
+  it('reports a missing position instead of placing a new document over a different node', () => {
+    const positions = vi.spyOn(layout, 'knowledgeGraphPositions').mockReturnValueOnce(new Map())
+    try {
+      expect(() => render(<Canvas graph={graph} selected={null} focus={null} onSelect={vi.fn()} />))
+        .toThrow('The graph layout has no position for a new document.')
+    } finally {
+      positions.mockRestore()
+    }
+  })
+
+  it('coalesces canvas resizes, preserves visible focus and fits the overview on resize', () => {
     let notify: (() => void) | undefined
     const disconnect = vi.fn()
     const schedule = vi.fn<(callback: FrameRequestCallback) => number>().mockReturnValue(12)
@@ -151,6 +179,15 @@ describe('knowledge graph canvas', () => {
     schedule.mock.calls[0]?.[0](0)
     expect(resize).toHaveBeenCalledTimes(1)
     expect(fit).toHaveBeenCalledTimes(1)
+    core.center(core.getElementById(book.id))
+    notify?.()
+    schedule.mock.calls[1]?.[0](0)
+    expect(fit).toHaveBeenCalledOnce()
+    view.rerender(<Canvas graph={graph} selected={null} focus={null} onSelect={vi.fn()} />)
+    fit.mockClear()
+    notify?.()
+    schedule.mock.calls[2]?.[0](0)
+    expect(fit).toHaveBeenCalledOnce()
     notify?.()
     view.unmount()
     expect(cancel).toHaveBeenCalledWith(12)

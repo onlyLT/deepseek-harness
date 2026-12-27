@@ -1,24 +1,25 @@
 - complementary "资料详情":
   - text: Wiki
   - heading "政策乙" [level=2]
-  - button "关闭资料详情"
+  - link "下载原文件":
+    - /url: /api/knowledge/source?id=src-ce04739ecfa7c1de818f3b1249927f1b45d260d0b50ec06c639cce563be3c1f9
+    - img
+    - text: 下载原文件
+  - button "关闭资料详情":
+    - img
   - region "原文定位":
     - heading "原文定位" [level=3]
     - paragraph: 第 8 行
-    - button "复制引用"
+    - button "复制引用":
+      - img
+      - text: 复制引用
     - mark: 特殊依据词
     - text: ：项目申报应附绩效目标。
     - button "阅读全文"
   - text: 正文可检索 导入的原文件 绩效管理 预算审核
   - term: 来源路径
   - definition: wiki/政策乙.md
-  - paragraph: 上传时间：本地导入资料
-  - link "下载原文件":
-    - /url: /api/knowledge/source?id=src-ce04739ecfa7c1de818f3b1249927f1b45d260d0b50ec06c639cce563be3c1f9
-  - button "整编结果"
-  - button "让智能体构建 Wiki"
-  - button "查看此资料的关联图谱"
-  - button "删除资料"
+  - text: 上传时间：本地导入资料
   - group: 解析与分类维护
   - region "阅读全文":
     - group: 文档属性
@@ -30,3 +31,8 @@
   - list:
     - listitem:
       - button "项目甲"
+  - button "整编结果"
+  - button "查看此资料的关联图谱": 知识图谱
+  - button "让智能体构建 Wiki"
+  - button "删除资料":
+    - img
